@@ -1,8 +1,7 @@
-"""Set a manuscript repository up for Scriptorium, check the setup, preview it,
-and build the stamped copy sent to coauthors.
+"""Set an existing manuscript repository up for Scriptorium, preview it, and build
+the stamped copy sent to coauthors. (`scriptorium new` scaffolds a fresh one.)
 
     scriptorium init --journal rsc [--data-dir outputs] [--python PATH] [--force]
-    scriptorium doctor
     scriptorium preview [--to html|pdf] [extra quarto preview args]
     scriptorium send [--allow-dirty]
 
@@ -10,9 +9,6 @@ and build the stamped copy sent to coauthors.
 paper does not depend on Scriptorium to build) and copies the figure helpers to
 code/figlib.py if the paper has none. It changes nothing else; it prints the
 _quarto.yml and .gitignore lines to add.
-
-`doctor` checks everything figure cells rely on: caching rather than freeze,
-the Python environment, figlib, setup cells, export() calls and figure blocks.
 
 `preview` runs `quarto preview` on the root document and re-renders whenever a
 file it includes is saved. Quarto's own preview watches only the root file, so
@@ -36,10 +32,9 @@ import sys
 import time
 from pathlib import Path
 
-from . import cells as qmdcells
 from . import config as kitconfig
 from . import texdiff
-from .project import find_root, included, main_document
+from .project import find_root, included
 
 TEMPLATE = kitconfig.PACKAGE_DATA / "figlib.py"
 
@@ -142,85 +137,6 @@ def cmd_init(a) -> int:
     return 0
 
 
-def check(ok: bool, good: str, bad: str, problems: list[str]) -> None:
-    print(("  ok    " + good) if ok else ("  FIX   " + bad))
-    if not ok:
-        problems.append(bad)
-
-
-def cmd_doctor(a) -> int:
-    cfg = kitconfig.load()
-    repo = Path(cfg["repo"])
-    problems: list[str] = []
-    work = cfg["work_dir"]
-    print(f"scriptorium doctor: {repo}")
-    check(kitconfig.config_path(repo).exists(), f"{kitconfig.config_path(repo).name} present",
-          f"no {kitconfig.CONFIG_NAME}: run `scriptorium init`", problems)
-    root = repo / (cfg.get("root") or find_root() or "manuscript.qmd")
-    check(root.exists(), f"root document {root.name}", f"root document {root} not found", problems)
-
-    q = repo / "_quarto.yml"
-    qt = q.read_text() if q.exists() else ""
-    check(not re.search(r"^\s*freeze:", qt, re.M), "no `freeze:` in _quarto.yml",
-          "_quarto.yml sets freeze, which ignores edits to included partials: remove it, use `execute: cache: true`",
-          problems)
-    check(bool(re.search(r"^\s*cache:\s*true", qt, re.M)), "execute: cache: true",
-          "_quarto.yml lacks `execute: cache: true`: every render re-runs every cell", problems)
-
-    for fmt, ext in (("pdf", "pdf"), ("html", "png")):
-        if re.search(rf"^\s+{fmt}:", qt, re.M):
-            block = qt[re.search(rf"^\s+{fmt}:", qt, re.M).end():]
-            nxt = re.search(r"^\s{2}\w[\w-]*:", block, re.M)
-            block = block[:nxt.start()] if nxt else block
-            check(f"default-image-extension: {ext}" in block, f"{fmt}: default-image-extension: {ext}",
-                  f"_quarto.yml {fmt} format lacks `default-image-extension: {ext}` (figures/<label> needs it)", problems)
-
-    python = cfg.get("python") or sys.executable
-    r = subprocess.run([python, "-c", "import matplotlib, pandas, jupyter_cache, tomllib"],
-                       capture_output=True, text=True)
-    check(r.returncode == 0, f"{python} has matplotlib, pandas, jupyter-cache",
-          f"{python} is missing a package: {r.stderr.strip().splitlines()[-1] if r.stderr.strip() else '?'}",
-          problems)
-
-    lib = repo / cfg["figures"]["lib"]
-    check(lib.exists(), f"figure helpers at {cfg['figures']['lib']}", f"no {cfg['figures']['lib']}: run `scriptorium init`",
-          problems)
-    gi = (repo / ".gitignore").read_text() if (repo / ".gitignore").exists() else ""
-    check(work in gi and ".jupyter_cache" in gi, f".gitignore covers {work}/ and .jupyter_cache/",
-          f".gitignore should list {work}/ and .jupyter_cache/", problems)
-
-    tex = texdiff.tex_env()
-    check(bool(texdiff.which("latexdiff", tex)), "latexdiff found (scriptorium diff)",
-          "latexdiff not found, so `scriptorium diff` cannot mark changes: `tlmgr install latexdiff`", problems)
-
-    files = main_document(root)
-    root_has_setup = any(c.is_setup for c in qmdcells.cells(root)) if root.exists() else False
-    for f in files:
-        cs = qmdcells.cells(f)
-        figs = [c for c in cs if c.label and c.label.startswith("fig-")]
-        if not figs:
-            continue
-        name = f.relative_to(repo) if f.is_relative_to(repo) else f
-        check(root_has_setup or any(c.is_setup for c in cs), f"{name}: setup cell",
-              f"{name}: figure cells but no setup cell (`from figlib import *`; run_cell and Positron need it)",
-              problems)
-        for c in cs:
-            if c.is_setup and c.options.get("label"):
-                check(False, "", f"{name}:{c.start}: drop `#| label: {c.options['label']}` from the setup cell; "
-                      "Quarto needs labels unique across all sections, and every section has one", problems)
-        text = f.read_text(errors="ignore")
-        for c in figs:
-            if "export(" not in c.source:
-                check(False, "", f"{name}:{c.start} {c.label} never calls export()", problems)
-            if c.options.get("output") != "false":
-                check(False, "", f"{name}:{c.start} {c.label}: add `#| output: false`, so the figure shown is "
-                      "the exported file (stable .tex paths)", problems)
-            if not re.search(rf"!\[[^\]]*\]\(figures/{re.escape(c.label)}(\.\w+)?\)", text):
-                check(False, "", f"{name}: no `![](figures/{c.label})` line in the {c.label} block", problems)
-    print(f"\n{len(problems)} thing(s) to fix" if problems else "\nall good")
-    return 1 if problems else 0
-
-
 def cmd_preview(a, extra: list[str]) -> int:
     cfg = kitconfig.load()
     repo = Path(cfg["repo"])
@@ -228,7 +144,7 @@ def cmd_preview(a, extra: list[str]) -> int:
     cmd = ["quarto", "preview", str(root.relative_to(repo))] + (["--to", a.to] if a.to else []) + extra
     print("running: " + " ".join(cmd))
     print(f"forwarding saves of the files {root.name} includes; Ctrl-C to stop")
-    child = subprocess.Popen(cmd, cwd=repo)
+    child = subprocess.Popen(cmd, cwd=repo, env=texdiff.quarto_env(cfg.get("python")))
     seen: dict[Path, float] = {}
     last_scan = 0.0
     files: list[Path] = []
@@ -309,8 +225,6 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     p.add_argument("--style-guide", help="path to the writing style guide the drafter follows")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_init)
-    p = sub.add_parser("doctor")
-    p.set_defaults(fn=cmd_doctor)
     p = sub.add_parser("send", aliases=["review-build"], help="render the stamped PDF to send a reviewer")
     p.add_argument("--allow-dirty", action="store_true", help="stamp even with uncommitted changes")
     p.set_defaults(fn=cmd_review_build)

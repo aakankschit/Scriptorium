@@ -1,0 +1,27 @@
+---
+title: [[ title | to_json(ensure_ascii=False) ]]
+running-head: [[ short_title | to_json(ensure_ascii=False) ]]
+date: today
+keywords:
+  - TODO(draft) add keywords
+abstract: |
+  TODO(draft) Write the abstract last, once the results are settled.
+---
+
+<!--
+  This file holds the front matter and the list of sections, nothing else.
+  The prose lives in sections/, one partial per section: edit those.
+  Authors and affiliations are in _authors.yml, shared with the SI.
+-->
+
+{{< include sections/_introduction.qmd >}}
+
+{{< include sections/_methods.qmd >}}
+
+{{< include sections/_results.qmd >}}
+
+{{< include sections/_discussion.qmd >}}
+
+{{< include sections/_conclusions.qmd >}}
+
+{{< include sections/_backmatter.qmd >}}

@@ -1,0 +1,45 @@
+# OS and editors
+.DS_Store
+._*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Rendering and Scriptorium working files (all regenerable)
+/.quarto/
+_output/
+.jupyter_cache/
+**/*.quarto_ipynb
+.scriptorium/
+/manuscript.tex
+/SI.tex
+/*_files/
+_outline.html
+_outline.pdf
+
+# LaTeX auxiliary files
+*.aux
+*.log
+*.bbl
+*.blg
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# Raw data too large for git or LFS: archived elsewhere and fetched (see data/raw/README.md)
+data/raw/*
+!data/raw/README.md
+
+# Secrets. Tool configs often hold API keys or tokens: never commit them.
+.env
+.env.*
+.mcp.json
+.claude.json
+.claude.json.bak*
+.claude/settings.local.json
+.codex/
+client_secret*.json

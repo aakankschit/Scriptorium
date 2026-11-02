@@ -1,0 +1,14 @@
+# The paper template as bundled with the installed package. `scriptorium new` uses
+# it only when it cannot find the git repository Scriptorium was installed from;
+# a paper made from it cannot be updated (Copier merges updates from git history).
+# The questions live in questions.yml, shared with copier.yml at the repository root.
+---
+!include questions.yml
+---
+_subdirectory: template
+
+# Where the template's [% include %]s find the package's own data files.
+data_prefix:
+  type: str
+  default: ""
+  when: false

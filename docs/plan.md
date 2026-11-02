@@ -41,8 +41,8 @@ The Claude Code plugin becomes a thin layer over the CLI for the judgment steps:
 ```
 Scriptorium/
 ├── pyproject.toml              # package `scriptorium`, console script `scriptorium`; extras: [google]
-├── copier.yml                  # template questions; _subdirectory: template; custom delimiters
-├── template/                   # the paper repo template (below)
+├── copier.yml                  # Copier entry point for git sources (what `update` merges from);
+│                               # includes src/scriptorium/data/questions.yml, _subdirectory → data/template
 ├── src/scriptorium/
 │   ├── cli.py                  # single argparse entrypoint, subcommand groups
 │   ├── config.py               # ← kitconfig.py (scriptorium.toml; walks up from cwd)
@@ -60,7 +60,12 @@ Scriptorium/
 │   │   └── sends.py            # NEW: send registry, tags, per-coauthor baselines
 │   ├── diff/texdiff.py         # ← texdiff.py + review.py diff, generalised (--since/--for)
 │   ├── publish/gdocs.py        # NEW: OAuth login, upload-with-conversion, update in place, share
-│   └── profiles/*.toml         # ← profiles/ (rsc, acs, generic) + bundled CSLs
+│   └── data/                   # package data, also the bundled Copier template (offline `new`)
+│       ├── copier.yml, questions.yml   # bundled entry point + the questions both entry points share
+│       ├── template/           # the paper repo template (below)
+│       ├── profiles/*.toml     # ← profiles/ (rsc, acs, generic), dotted keys so the template can include them
+│       ├── csl/                # RSC and ACS citation styles
+│       └── figlib.py           # single source: `init` copies it, the template includes it
 ├── plugin/                     # Claude Code plugin (← manuscript-kit agents/, skills/, hooks/)
 │   ├── .claude-plugin/plugin.json
 │   ├── skills/  review-intake, review-walk, qmd-figure, send-round, respond
@@ -179,8 +184,9 @@ Each phase is one commit or PR, and I'll check in with you between phases.
    - Fix the `tomllib`/`requires-python` mismatch: require 3.11 or newer.
    - Turn `tests/test_review.py` and `tests/test_figures.py` into pytest, with markers that skip when Quarto or LaTeX is missing.
    - Done when the existing end-to-end tests pass through the new CLI.
-2. **Template.**
+2. **Template.** *(done: branch `phase-2-template`)*
    - `copier.yml` plus `template/`, `scaffold.py` (`new`, `update`), and doctor checks for LFS, env, secrets and large files.
+   - As built: the template lives in the package (`src/scriptorium/data/template/`) so it ships in the wheel; the root `copier.yml` points into it for git sources. Journal profiles, CSLs and figlib each have one source, pulled in by Jinja includes.
    - Done when a fresh scaffold passes doctor and renders a PDF that includes the example figure cell.
 3. **Sends and per-coauthor diffs.**
    - `sends.py`, tags, `diff --since/--for`, SI included in diffs, `status`.

@@ -5,13 +5,11 @@ name = "American Chemical Society"
 csl = "american-chemical-society.csl"
 checked = false
 
-[figure]
-single_column_cm = 8.25
-double_column_cm = 17.78
-dpi = 600
-submission_format = "tiff"
-font_size_pt = 7
+figure.single_column_cm = 8.25
+figure.double_column_cm = 17.78
+figure.dpi = 600
+figure.submission_format = "tiff"
+figure.font_size_pt = 7
 
-[graphical_abstract]
-width_cm = 8.25
-height_cm = 4.45
+graphical_abstract.width_cm = 8.25
+graphical_abstract.height_cm = 4.45

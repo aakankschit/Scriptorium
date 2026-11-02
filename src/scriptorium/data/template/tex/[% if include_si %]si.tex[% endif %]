@@ -1,0 +1,6 @@
+% Supporting Information numbering: sections, figures, tables and
+% equations read S1, S2, ... so they can't be confused with the paper's.
+\renewcommand{\thesection}{S\arabic{section}}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\theequation}{S\arabic{equation}}

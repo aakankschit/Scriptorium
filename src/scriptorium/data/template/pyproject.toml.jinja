@@ -1,0 +1,24 @@
+# This paper's Python environment: what its figure cells and pipeline need.
+# `uv sync` builds .venv from it (and writes uv.lock: commit that too).
+# Add the science packages your analysis uses with `uv add <package>`.
+[project]
+name = [[ slug | to_json(ensure_ascii=False) ]]
+version = "0.1.0"
+description = "Figures and analysis for the paper"
+requires-python = ">=[[ python_version ]]"
+dependencies = [
+    # Quarto's Jupyter engine and its cell cache
+    "ipykernel>=6.29",
+    "jupyter-cache>=1.0",
+    "nbclient>=0.10",
+    "nbformat>=5.10",
+    "pyyaml>=6.0",
+    # figures and tables
+    "matplotlib>=3.8",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "pyarrow>=16",
+]
+
+[tool.uv]
+package = false

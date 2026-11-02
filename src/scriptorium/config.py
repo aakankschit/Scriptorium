@@ -10,7 +10,7 @@ which match the layout `scriptorium new` scaffolds.
 
     root = "manuscript.qmd"          # the root document (default: found by its includes)
     reviews_dir = "reviews"
-    python = "/path/to/python"       # the interpreter Quarto's Jupyter kernel uses
+    python = ".venv/bin/python"      # the interpreter Quarto's Jupyter kernel uses (relative: to the repo)
     journal = "rsc"                  # a profile in scriptorium's data/profiles/ folder
     style_guide = "~/path/guide.md"  # the writing guide the drafter agent follows
 
@@ -99,6 +99,18 @@ def merge(base: dict, over: dict) -> dict:
     return out
 
 
+def resolve_python(repo: Path, python: str | None) -> str | None:
+    """A configured interpreter path, made absolute: `~` expanded, and a relative
+    path such as `.venv/bin/python` taken from the repository root. A bare command
+    name (`python3`) is left for PATH lookup."""
+    if not python:
+        return None
+    p = Path(python).expanduser()
+    if p.is_absolute() or len(p.parts) == 1:
+        return str(p)
+    return str(repo / p)
+
+
 def load(start: Path | None = None) -> dict:
     """Defaults, overlaid with the repository's file, with the journal profile resolved
     into `journal_profile` (the named profile, overlaid with any local table)."""
@@ -108,6 +120,7 @@ def load(start: Path | None = None) -> dict:
     if path.exists():
         cfg = merge(cfg, tomllib.loads(path.read_text()))
     cfg["journal_profile"] = merge(profile(cfg.get("journal")), cfg.get("journal_profile") or {})
+    cfg["python"] = resolve_python(repo, cfg.get("python"))
     cfg["repo"] = str(repo)
     cfg["work_dir"] = work_dir_name(repo)
     return cfg

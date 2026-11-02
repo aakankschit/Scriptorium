@@ -1,0 +1,124 @@
+# The questions and settings shared by both Copier entry points: copier.yml at the
+# Scriptorium repository root (used when the template comes from git, which is
+# what `scriptorium update` needs) and data/copier.yml (the copy bundled with the
+# package). Each of those sets only `_subdirectory` and `data_prefix`.
+
+# Quarto uses {{< ... >}} for shortcodes, so the template's own Jinja tags are
+# [[ variable ]] and [% block %] instead of the usual braces.
+_envops:
+  block_start_string: "[%"
+  block_end_string: "%]"
+  variable_start_string: "[["
+  variable_end_string: "]]"
+  comment_start_string: "[#"
+  comment_end_string: "#]"
+  trim_blocks: true
+  lstrip_blocks: true
+_templates_suffix: .jinja
+_answers_file: .copier-answers.yml
+_min_copier_version: "9.4"
+_exclude:
+  - "__pycache__"
+  - "*.py[co]"
+  - ".DS_Store"
+  - "~*"
+# Prose, data and figures belong to the paper once written: template updates never
+# touch them. Everything else (Quarto config, tex/, figlib, AGENTS.md, .gitignore)
+# is merged three ways by `scriptorium update`, keeping your edits.
+_skip_if_exists:
+  - "sections/**"
+  - "STATUS.md"
+  - "_outline.qmd"
+  - "references.bib"
+  - "data/**"
+  - "figures/**"
+
+title:
+  type: str
+  help: Working title of the paper
+  default: TODO working title
+  validator: "[% if not title.strip() %]Give the paper a working title[% endif %]"
+
+short_title:
+  type: str
+  help: Running head printed on each page (one line)
+  default: "[[ title[:60] ]]"
+  validator: "[% if short_title | length > 60 %]Keep the running head to 60 characters[% endif %]"
+
+slug:
+  type: str
+  help: Short name for the repository and its Python environment (lowercase, hyphens)
+  default: "[[ title | lower | regex_replace('[^a-z0-9]+', '-') | trim('-') ]]"
+  validator: >-
+    [% if not (slug | regex_search('^[a-z0-9][a-z0-9-]*$')) %]Use lowercase letters, digits and hyphens[% endif %]
+
+journal:
+  type: str
+  help: Journal family, which sets figure widths, dpi and the citation style
+  choices:
+    Generic preprint (no journal yet): generic
+    Royal Society of Chemistry: rsc
+    American Chemical Society: acs
+  default: generic
+
+journal_name:
+  type: str
+  help: Target journal, as you would write it (optional)
+  default: ""
+
+author_name:
+  type: str
+  help: Your name, as it should appear on the paper
+  default: TODO lead author
+
+author_email:
+  type: str
+  help: Your email (optional)
+  default: ""
+
+author_orcid:
+  type: str
+  help: Your ORCID, e.g. 0000-0002-1825-0097 (optional)
+  default: ""
+  validator: >-
+    [% if author_orcid and not (author_orcid | regex_search('^\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX]$')) %]An ORCID looks like 0000-0002-1825-0097[% endif %]
+
+affiliation:
+  type: str
+  help: Your affiliation (department, institution)
+  default: TODO affiliation
+
+pi_name:
+  type: str
+  help: Senior or corresponding author, if not you (optional)
+  default: ""
+
+pi_email:
+  type: str
+  help: Their email
+  default: ""
+  when: "[[ pi_name != '' ]]"
+
+include_si:
+  type: bool
+  help: Include a Supporting Information document?
+  default: true
+
+python_version:
+  type: str
+  help: Python version for the paper's figure and analysis environment
+  default: "3.13"
+  validator: >-
+    [% if not (python_version | regex_search('^3\\.\\d+$')) %]Give a version like 3.13[% endif %]
+
+use_lfs:
+  type: bool
+  help: Keep figure exports, binary tables and review PDFs in Git LFS?
+  default: true
+
+# Derived, never asked: the citation style for the journal family. Must match the
+# `csl` key in that journal's profile (the tests check).
+csl:
+  type: str
+  default: "[% if journal == 'rsc' %]royal-society-of-chemistry.csl[% elif journal == 'acs' %]american-chemical-society.csl[% endif %]"
+  when: false

@@ -1,0 +1,30 @@
+# Authors and affiliations for the manuscript and the SI (see metadata-files in
+# _quarto.yml). Add coauthors here, in author order. Schema:
+# https://quarto.org/docs/journals/authors.html
+author:
+  - name: [[ author_name | to_json(ensure_ascii=False) ]]
+[% if author_email %]
+    email: [[ author_email | to_json(ensure_ascii=False) ]]
+[% endif %]
+[% if author_orcid %]
+    orcid: [[ author_orcid | to_json(ensure_ascii=False) ]]
+[% endif %]
+    affiliations:
+      - ref: aff1
+[% if not pi_name %]
+    attributes:
+      corresponding: true
+[% else %]
+  - name: [[ pi_name | to_json(ensure_ascii=False) ]]
+[% if pi_email %]
+    email: [[ pi_email | to_json(ensure_ascii=False) ]]
+[% endif %]
+    affiliations:
+      - ref: aff1
+    attributes:
+      corresponding: true
+[% endif %]
+
+affiliations:
+  - id: aff1
+    name: [[ affiliation | to_json(ensure_ascii=False) ]]

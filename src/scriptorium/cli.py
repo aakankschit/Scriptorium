@@ -18,8 +18,10 @@ send versions to coauthors, and work through their comments.
 usage: scriptorium <command> [options]      (run from the paper's folder)
 
 Paper setup
+  new PATH             scaffold a new paper repository from the template
+  update               merge template changes into this paper, keeping your edits
   init                 set an existing paper up: scriptorium.toml, code/figlib.py
-  doctor               check caching, the Python env, setup cells and figure blocks
+  doctor               check the env, caching, figure cells, Git LFS and secrets
   preview              quarto preview that also re-renders when a section is saved
   config               print the paper's merged settings
 
@@ -83,6 +85,18 @@ def _ledger(argv: list[str]) -> int:
     return ledger.main([*front, *rest], prog="scriptorium ledger")
 
 
+def _scaffold(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import scaffold
+        return scaffold.main([sub, *argv], prog="scriptorium")
+    return run
+
+
+def _doctor(argv: list[str]) -> int:
+    from . import doctor
+    return doctor.main(argv, prog="scriptorium doctor")
+
+
 def _config(argv: list[str]) -> int:
     from . import config
     return config.main(argv)
@@ -120,8 +134,10 @@ def _fig(argv: list[str]) -> int:
 
 
 COMMANDS: dict[str, Callable[[list[str]], int]] = {
+    "new": _scaffold("new"),
+    "update": _scaffold("update"),
     "init": _kit("init"),
-    "doctor": _kit("doctor"),
+    "doctor": _doctor,
     "preview": _kit("preview"),
     "send": _kit("send"),
     "config": _config,

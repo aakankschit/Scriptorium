@@ -1,0 +1,24 @@
+# Scriptorium settings for this paper. `scriptorium config` prints every value in force.
+root = "manuscript.qmd"
+reviews_dir = "reviews"
+# The interpreter Quarto runs figure cells with: this paper's own environment,
+# made from pyproject.toml by `uv sync`.
+python = ".venv/bin/python"
+journal = "[[ journal ]]"
+
+[figures]
+dir = "figures"
+formats = ["pdf", "png"]
+data_dirs = ["data/processed"]
+lib = "code/figlib.py"
+max_cell_seconds = 10
+
+[doctor]
+# A file this large that git would store outside LFS is flagged.
+large_file_mb = 50
+
+# Figure sizes for the journal, copied from Scriptorium's `[[ journal ]]` profile so the
+# paper builds without Scriptorium installed. Check them against the journal's
+# current author guidelines before submission.
+[journal_profile]
+[% include data_prefix ~ "profiles/" ~ journal ~ ".toml" %]

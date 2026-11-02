@@ -5,14 +5,12 @@ name = "Royal Society of Chemistry"
 csl = "royal-society-of-chemistry.csl"
 checked = false
 
-[figure]
-single_column_cm = 8.3
-double_column_cm = 17.1
-dpi = 600
-submission_format = "tiff"
-font_size_pt = 7
+figure.single_column_cm = 8.3
+figure.double_column_cm = 17.1
+figure.dpi = 600
+figure.submission_format = "tiff"
+figure.font_size_pt = 7
 
-[graphical_abstract]
-width_cm = 8.0
-height_cm = 4.0
-text_max_chars = 250
+graphical_abstract.width_cm = 8.0
+graphical_abstract.height_cm = 4.0
+graphical_abstract.text_max_chars = 250

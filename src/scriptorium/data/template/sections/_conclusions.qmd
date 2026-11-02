@@ -1,0 +1,7 @@
+# Conclusions {#sec-conclusions}
+
+<!--
+  Restate what was done and found, in the past tense, then concrete next steps.
+-->
+
+TODO(draft) Expand from _outline.qmd.

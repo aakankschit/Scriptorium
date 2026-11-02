@@ -1,0 +1,50 @@
+project:
+  type: default
+  output-dir: _output
+
+# Authors and affiliations, shared by every document in the project.
+metadata-files:
+  - _authors.yml
+
+bibliography: references.bib
+[% if csl %]
+csl: [[ csl ]]
+[% endif %]
+
+# Sections are numbered by Quarto; refer to them as @sec-methods, never by number.
+number-sections: true
+
+execute:
+  # A cell re-runs only when its code changes. Never use `freeze`: it ignores
+  # edits inside the included section files.
+  cache: true
+  echo: false
+  warning: false
+
+format:
+  pdf:
+    documentclass: article
+    classoption:
+      - "11pt"
+    pdf-engine: lualatex
+    geometry:
+      - margin=1.15in
+    toc: false
+    colorlinks: true
+    fig-pos: H
+    # Keeps manuscript.tex: `scriptorium send` and `scriptorium diff` need it.
+    keep-tex: true
+    # A figure is written `![](figures/fig-x)`; each format picks its own file.
+    default-image-extension: pdf
+    include-in-header:
+      - tex/preprint.tex
+    template-partials:
+      - tex/before-body.tex
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    theme: cosmo
+    default-image-extension: png
+  docx:
+    default-image-extension: png
