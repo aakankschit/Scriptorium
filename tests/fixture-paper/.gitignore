@@ -1,0 +1,4 @@
+.scriptorium/
+.jupyter_cache/
+_output/
+**/*.quarto_ipynb

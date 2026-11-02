@@ -1,0 +1,181 @@
+"""Render a Quarto manuscript to its .tex, and build a latexdiff PDF between two of them.
+Standard library only. Used by `scriptorium diff` and `scriptorium send`.
+
+Why the pieces are the way they are (learned on a 260-page dissertation diff):
+
+* Colour markup, not underline. latexdiff's stock UNDERLINE and CFONT styles wrap
+  changes in ulem's \\uline and \\sout, which cannot span a \\hyperlink (every Quarto
+  citation is one), inline math or \\textsuperscript (numeric citation styles). Any
+  changed sentence with a citation then aborts the build with "Extra }, or forgotten
+  \\endgroup". Colour has no such limit. Deletions are also bracketed, so the markup
+  survives grayscale printing.
+* Compiled in the folder Quarto compiled in. The .tex reaches figures by relative
+  paths and may load a class or style from there; compiling elsewhere silently
+  loses every figure.
+* Headings are not marked up (it corrupts bookmarks and the table of contents);
+  a changed heading still shows as a changed heading.
+* Change bars (changebar) were tried and do not scale: one saved position per change
+  exhausts TeX's memory on a long document.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from .project import output_dir
+
+TEX_GLOBS = ["~/Library/TinyTeX/bin/*", "~/.TinyTeX/bin/*", "/Library/TeX/texbin",
+             "/usr/local/texlive/*/bin/*", "/opt/homebrew/bin", "/usr/local/bin"]
+
+PREAMBLE = r"""%% Scriptorium diff markup: added text blue, deleted text red and in brackets.
+\RequirePackage{xcolor}
+\providecommand{\DIFaddbegin}{}
+\providecommand{\DIFaddend}{}
+\providecommand{\DIFdelbegin}{}
+\providecommand{\DIFdelend}{}
+\providecommand{\DIFadd}[1]{{\protect\color[rgb]{0,0,0.8}#1}}
+\providecommand{\DIFdel}[1]{{\protect\color[rgb]{0.7,0,0}[#1]}}
+\providecommand{\DIFaddbeginFL}{}
+\providecommand{\DIFaddendFL}{}
+\providecommand{\DIFdelbeginFL}{}
+\providecommand{\DIFdelendFL}{}
+\providecommand{\DIFaddFL}[1]{\DIFadd{#1}}
+\providecommand{\DIFdelFL}[1]{\DIFdel{#1}}
+%% Links take the colour of the text around them, so a citation or cross-reference
+%% (blue under colorlinks) is black when unchanged, blue when added, red when deleted.
+\AtBeginDocument{\ifdefined\hypersetup\hypersetup{allcolors=.}\fi}
+"""
+
+# Margin line numbers restarting on each page, so the letter can say "p. 5, line 12".
+# lineno mis-numbers amsmath displays unless they sit in \linenomath; each is patched
+# only if it exists, since a document without amsmath would fail on "align undefined".
+LINENO = r"""
+%% Scriptorium: line numbers
+\usepackage[pagewise,mathlines]{lineno}
+\renewcommand\linenumberfont{\normalfont\tiny\sffamily\color{gray}}
+\setlength\linenumbersep{1.2em}
+\newcommand*\mkPatchLineno[1]{%
+  \ifcsname #1\endcsname
+    \expandafter\let\csname mkold#1\expandafter\endcsname\csname #1\endcsname
+    \expandafter\let\csname mkoldend#1\expandafter\endcsname\csname end#1\endcsname
+    \renewenvironment{#1}{\linenomath\csname mkold#1\endcsname}{\csname mkoldend#1\endcsname\endlinenomath}%
+  \fi}
+\AtBeginDocument{\mkPatchLineno{equation}\mkPatchLineno{equation*}\mkPatchLineno{align}%
+  \mkPatchLineno{align*}\mkPatchLineno{gather}\mkPatchLineno{gather*}\mkPatchLineno{multline}%
+  \mkPatchLineno{multline*}\mkPatchLineno{flalign}\mkPatchLineno{flalign*}}
+"""
+
+STAMP = r"""\AddToHook{shipout/foreground}{\put(18pt,-\dimexpr\paperheight-10pt\relax){%
+\makebox[0pt][l]{\fontsize{5}{6}\selectfont TEXT}}}
+"""
+
+
+def tex_env() -> dict:
+    """PATH with the usual TeX install folders added: TinyTeX is often missing from a
+    non-login shell's PATH even though Quarto finds it."""
+    found: list[str] = []
+    for pattern in TEX_GLOBS:
+        p = Path(pattern).expanduser()
+        if "*" in str(p):
+            head = Path(str(p).split("*")[0])
+            found += [str(d) for d in sorted(head.parent.glob(str(p.relative_to(head.parent)))) if d.is_dir()]
+        elif p.is_dir():
+            found.append(str(p))
+    env = dict(os.environ)
+    env["PATH"] = os.pathsep.join(found + [env.get("PATH", "")])
+    return env
+
+
+def which(tool: str, env: dict) -> str | None:
+    return shutil.which(tool, path=env["PATH"])
+
+
+def quarto_env(python: str | None = None) -> dict:
+    """The environment for `quarto render`: the paper's kernel Python, and never the
+    private environment `uv run` puts first on PATH (it has no Jupyter)."""
+    env = dict(os.environ)
+    if sys.prefix != sys.base_prefix:
+        venv = str(Path(sys.prefix))
+        env["PATH"] = os.pathsep.join(d for d in env.get("PATH", "").split(os.pathsep) if not d.startswith(venv))
+        env.pop("VIRTUAL_ENV", None)
+    if python:
+        env["QUARTO_PYTHON"] = str(Path(python).expanduser())
+    return env
+
+
+def render(repo: Path, root: Path, extra: list[str] = (), python: str | None = None) -> tuple[Path, str]:
+    """`quarto render <root> --to pdf`, keeping the .tex. Returns the .tex and the
+    LaTeX engine Quarto ran (from its log), so a diff compiles the same way."""
+    env = quarto_env(python)
+    cmd = ["quarto", "render", str(root.relative_to(repo)), "--to", "pdf", "-M", "keep-tex:true", *extra]
+    start = time.time()
+    r = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, env=env)
+    log = r.stdout + r.stderr
+    if r.returncode != 0:
+        raise SystemExit(f"quarto render failed in {repo}:\n{log[-3000:]}")
+    cands = [p for p in (repo / f"{root.stem}.tex", root.with_suffix(".tex"),
+                         output_dir(repo) / f"{root.stem}.tex") if p.exists() and p.stat().st_mtime >= start - 1]
+    if not cands:
+        raise SystemExit(f"quarto rendered but kept no {root.stem}.tex")
+    m = re.findall(r"running (pdflatex|xelatex|lualatex|latexmk|tectonic)\b", log)
+    engine = m[0] if m else "lualatex"
+    return cands[0], ("lualatex" if engine in ("latexmk", "tectonic") else engine)
+
+
+def build(old: Path, new: Path, compile_dir: Path, out_dir: Path, engine: str = "lualatex",
+          stamp: str | None = None, lineno: bool = True) -> dict:
+    """latexdiff old -> new, compiled in `compile_dir`. Writes diff.pdf and diff.tex to
+    `out_dir` and returns counts. Raises SystemExit with the first TeX errors on failure."""
+    env = tex_env()
+    for tool in ("latexdiff", engine):
+        if not which(tool, env):
+            raise SystemExit(f"{tool} not found. latexdiff ships with TeX Live and TinyTeX: "
+                             f"`tlmgr install latexdiff`" if tool == "latexdiff" else f"{tool} not found")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pre = out_dir / ".diff-preamble.tex"
+    pre.write_text(PREAMBLE)
+    r = subprocess.run(["latexdiff", "--type=UNDERLINE", f"--preamble={pre}", "--math-markup=whole",
+                        "--exclude-textcmd=chapter,section,subsection,subsubsection,paragraph",
+                        str(old), str(new)], capture_output=True, text=True, env=env)
+    pre.unlink(missing_ok=True)
+    if r.returncode != 0:
+        raise SystemExit(f"latexdiff failed:\n{r.stderr[-2000:]}")
+    text = r.stdout
+    added = len(re.findall(r"\\DIFadd(?:FL)?\{", text))
+    deleted = len(re.findall(r"\\DIFdel(?:FL)?\{", text))
+    # A changed longtable column spec leaves \DIF...end right before \caption, which
+    # in a longtable is a \noalign and must open its row ("Misplaced \noalign").
+    text = re.sub(r"\\DIF(add|del)begin(\s*\\begin\{longtable\}.*?)\\DIF\1end(\s*\\caption)",
+                  r"\2\3", text, flags=re.S)
+    if text.count(r"\begin{document}") != 1:
+        raise SystemExit("the diff has no single \\begin{document}")
+    head = (LINENO if lineno else "") + (STAMP.replace("TEXT", stamp) if stamp else "")
+    text = text.replace(r"\begin{document}", head + "\\begin{document}" + ("\n\\linenumbers" if lineno else ""), 1)
+
+    stem = "_mk_reviewdiff"
+    staged = compile_dir / f"{stem}.tex"
+    staged.write_text(text)
+    try:
+        bib = "biber" if r"\addbibresource" in text else "bibtex" if re.search(r"\\bibliography\{", text) else None
+        for n in range(3):
+            subprocess.run([engine, "-interaction=nonstopmode", "-file-line-error", staged.name],
+                           cwd=compile_dir, capture_output=True, text=True, env=env)
+            if n == 0 and bib and which(bib, env):
+                subprocess.run([bib, stem], cwd=compile_dir, capture_output=True, text=True, env=env)
+        log = compile_dir / f"{stem}.log"
+        errs = re.findall(r"^(?:\S+:\d+: |! ).*", log.read_text(errors="replace"), re.M) if log.exists() else []
+        pdf = compile_dir / f"{stem}.pdf"
+        if not pdf.exists():
+            raise SystemExit("the diff did not compile:\n  " + "\n  ".join(errs[:8] or ["(no log)"]))
+        shutil.move(str(pdf), out_dir / "diff.pdf")
+        (out_dir / "diff.tex").write_text(text)
+    finally:
+        for junk in compile_dir.glob(f"{stem}.*"):
+            junk.unlink(missing_ok=True)
+    return {"added": added, "deleted": deleted, "tex_errors": errs[:8]}

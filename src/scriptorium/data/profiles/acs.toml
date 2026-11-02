@@ -1,0 +1,17 @@
+# American Chemical Society journals (e.g. J. Chem. Inf. Model., J. Med. Chem.).
+# Values from the ACS author guidelines as known when this file was written;
+# check the journal's current guidelines before submission.
+name = "American Chemical Society"
+csl = "american-chemical-society.csl"
+checked = false
+
+[figure]
+single_column_cm = 8.25
+double_column_cm = 17.78
+dpi = 600
+submission_format = "tiff"
+font_size_pt = 7
+
+[graphical_abstract]
+width_cm = 8.25
+height_cm = 4.45

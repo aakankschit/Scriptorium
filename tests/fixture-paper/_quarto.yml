@@ -1,0 +1,16 @@
+project:
+  type: default
+  output-dir: _output
+
+bibliography: references.bib
+
+execute:
+  cache: true
+  echo: false
+
+format:
+  pdf:
+    keep-tex: true
+    default-image-extension: pdf
+  html:
+    default-image-extension: png

@@ -1,0 +1,10 @@
+---
+title: "A fixture paper for Scriptorium"
+abstract: |
+  Adaptive selection recovers more top compounds than legacy selection at the same budget.
+  The advantage grows as the recovery window widens.
+---
+
+{{< include sections/_methods.qmd >}}
+
+{{< include sections/_results.qmd >}}

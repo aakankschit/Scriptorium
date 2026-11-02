@@ -1,0 +1,31 @@
+# Results
+
+```{python}
+#| include: false
+import sys, pathlib
+_here = pathlib.Path.cwd()
+_repo = next((p for p in (_here, *_here.parents) if (p / "scriptorium.toml").exists()), _here)
+sys.path.insert(0, str(_repo / "code"))
+from figlib import *
+```
+
+Recovery rises as the window widens for both methods (@fig-demo).
+
+::: {#fig-demo}
+```{python}
+#| output: false
+df = load("summary")
+fig, ax = plt.subplots(figsize=size("single", aspect=0.7))
+for method, g in df.groupby("method"):
+    ax.plot(g["window"], g["recovery"], marker="o", label=method)
+ax.set_xlabel("Top-N window")
+ax.set_ylabel("Recovery (%)")
+ax.legend(frameon=False)
+export(fig, "fig-demo")
+```
+
+![](figures/fig-demo)
+
+**Recovery across the top-N window.**
+Each line is one method.
+:::

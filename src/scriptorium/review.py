@@ -1,0 +1,1133 @@
+"""Turn a reviewer's annotated PDF into a numbered, source-anchored ledger.
+
+    scriptorium intake annotated.pdf --reviewer "Willem Jespers" --round 3
+    scriptorium locate [--round WJ3] [--all]
+    scriptorium reply-pdf WJ3 [--author "A. Author"]
+    scriptorium diff WJ3 [--base COMMIT|file.tex]
+
+`intake` reads every annotation (highlights and their comments, sticky notes,
+free text, carets, strike-outs, ink, reply threads), pairs each sticky note
+with the highlight beside it, numbers the comments in page order
+(`WJ3.01`, `WJ3.02`, ...), crops the page around each one to a PNG, and
+anchors each to the source line it refers to. With one sentence per line,
+that line is the sentence the reviewer marked.
+
+Anchoring matches the marked sentence on the page against every prose line of
+the sources. Struck-out text in a latexdiff PDF is recognised by its colour
+and left out, margin line numbers are ignored, and the page's position in the
+document breaks ties between near-identical sentences. Anything uncertain is
+flagged `needs_review` with its top candidates, for an agent or a person.
+
+`locate` moves every anchor to where its sentence sits now, after edits, and
+marks it `same`, `moved`, `edited` or `gone`.
+
+`reply-pdf` writes the reviewer's own PDF back with every comment prefixed by
+its ID and your response threaded under it as a reply, as PDF viewers show
+replies.
+
+`diff` builds the latexdiff PDF of every change since the version the reviewer
+read (added text blue, deleted text red in brackets, line numbers in the
+margin), finds each comment in it, and writes the comment's ID in the margin
+beside it, coloured by status, so open comments show where rework remains.
+The letter and the replied PDF then cite "diff p. 5, line 12" for each comment.
+
+Run from the manuscript repository's root. `--commit` anchors against the
+sources as they stood at that commit (the version the reviewer read), then
+carries each anchor forward to the working tree. A PDF made by
+`scriptorium send` carries that commit in a stamp, which intake reads itself.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+
+try:
+    import pymupdf
+    from rapidfuzz import fuzz, process
+except ImportError:
+    sys.exit("scriptorium's review commands need PyMuPDF and RapidFuzz: reinstall scriptorium, "
+             "or `pip install pymupdf rapidfuzz numpy`.")
+
+from . import __version__ as VERSION
+from . import ledger as L
+from . import texdiff
+MARKUP = {"Highlight", "Underline", "Squiggly", "StrikeOut"}
+POINT = {"Text", "FreeText", "Caret"}
+PAIR_REACH = 80.0  # points: how far a sticky note may sit from the highlight it explains
+SKIP = {"Popup", "Link", "Widget"}
+FRONT_MATTER_PROSE = {"title", "subtitle", "abstract", "keywords", "author", "authors",
+                      "affiliations", "description", "summary", "thanks", "funding"}
+MARGIN_ID = re.compile(r"^[A-Z]{1,4}\d+\.\d{2,3}$")  # comment IDs written into a diff PDF's margin
+ABBREV = {"e.g.", "i.e.", "fig.", "figs.", "eq.", "eqs.", "sec.", "ref.", "refs.", "al.",
+          "vs.", "cf.", "approx.", "no.", "resp.", "etc.", "ca.", "dr.", "prof."}
+
+
+# ---------------------------------------------------------------------------
+# Text normalisation: markdown source and PDF text folded to the same alphabet
+# ---------------------------------------------------------------------------
+
+def fold(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch)).lower()
+    return " ".join(re.findall(r"[a-z0-9]+", s))
+
+
+# A citation group: `[@a]`, `[-@a]`, `[@a; @b, p. 3]`, `[see @a]` (a short prefix
+# only, so a figure caption that happens to hold an `@` is never mistaken for one).
+CITE_BRACKET = re.compile(r"\[[^\[\]@]{0,30}-?@[\w:.-]+[^\[\]]*\]")
+CROSSREF = re.compile(r"-?@(?:fig|tbl|sec|eq|lst|thm|lem|cor|prp|def|exm|exr)-[\w-]+")
+BARE_CITE = re.compile(r"(?<![\w.])-?@[\w:.-]+")
+
+
+def md_text(s: str, front_matter: bool = False) -> str:
+    """The words a markdown line puts on the page, near enough to match."""
+    s = re.sub(r"<!--.*?-->", " ", s)
+    s = re.sub(r"\{\{<.*?>\}\}", " ", s)
+    s = CROSSREF.sub(" ", s)
+    s = CITE_BRACKET.sub(" ", s)
+    s = BARE_CITE.sub(" ", s)
+    s = re.sub(r"\{[#.][^}]*\}", " ", s)
+    s = re.sub(r"\]\([^)]*\)", "]", s)
+    s = re.sub(r"\\[a-zA-Z]+", " ", s)
+    s = re.sub(r"<[^>]+>", " ", s)
+    if front_matter:
+        s = re.sub(r"^\s*-?\s*[\w-]+:\s*[|>]?", " ", s)
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Source index
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Src:
+    file: str
+    line: int
+    raw: str
+    text: str
+    pos: int
+
+
+def read_at(commit: str | None):
+    def reader(path: Path) -> str | None:
+        if not commit:
+            try:
+                return path.read_text(errors="ignore")
+            except OSError:
+                return None
+        r = subprocess.run(["git", "show", f"{commit}:{path.as_posix()}"], capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else None
+    return reader
+
+
+def build_index(files: list[Path], reader) -> list[Src]:
+    out: list[Src] = []
+    for f in files:
+        text = reader(f)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        fm = bool(lines) and lines[0].strip() == "---"
+        fm_key = None
+        in_code = in_comment = False
+        for i, raw in enumerate(lines, 1):
+            st = raw.strip()
+            if fm:
+                if i > 1 and st == "---":
+                    fm = False
+                    continue
+                m = re.match(r"([\w-]+):", raw)
+                if m:
+                    fm_key = m.group(1)
+                if fm_key not in FRONT_MATTER_PROSE:
+                    continue
+            if st.startswith("```") or st.startswith("~~~"):
+                in_code = not in_code
+                continue
+            if in_code:
+                continue
+            body = raw
+            if in_comment:
+                if "-->" not in body:
+                    continue
+                body, in_comment = body.split("-->", 1)[1], False
+            if "<!--" in body and "-->" not in body.split("<!--", 1)[1]:
+                body, in_comment = body.split("<!--", 1)[0], True
+            t = fold(md_text(body, front_matter=fm))
+            if len(t.split()) < 2:
+                continue
+            out.append(Src(str(f), i, raw, t, len(out)))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# PDF pages: words in reading order, struck text and margin numbers marked
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Word:
+    rect: pymupdf.Rect
+    text: str
+    block: int
+    line: int
+    deleted: bool = False
+
+
+@dataclass
+class Page:
+    words: list[Word]                 # everything, for quoting
+    stream: list[int]                 # indices of kept words, reading order
+    sentences: list[tuple[int, int]]  # spans over `stream`, inclusive
+
+
+def is_struck_red(color: int) -> bool:
+    r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
+    return r > 150 and g < 90 and b < 90
+
+
+def diff_mode(doc) -> bool:
+    """latexdiff output: a meaningful share of red text beside blue text."""
+    red = blue = total = 0
+    for page in list(doc)[: min(len(doc), 8)]:
+        for b in page.get_text("dict")["blocks"]:
+            for ln in b.get("lines", []):
+                for s in ln["spans"]:
+                    n = len(s["text"].strip())
+                    total += n
+                    c = s["color"]
+                    if is_struck_red(c):
+                        red += n
+                    elif (c & 255) > 150 and ((c >> 16) & 255) < 90:
+                        blue += n
+    return total > 0 and red / total > 0.005 and blue / total > 0.005
+
+
+FLAGS = pymupdf.TEXT_DEHYPHENATE | pymupdf.TEXT_MEDIABOX_CLIP
+
+
+def furniture_key(text: str, y: float) -> tuple[str, int]:
+    return (re.sub(r"\d+", "#", fold(text)), round(y / 6))
+
+
+def page_furniture(doc) -> set[tuple[str, int]]:
+    """Running heads and feet: lines that recur near the same edge on many pages."""
+    seen: dict[tuple[str, int], set[int]] = {}
+    for page in doc:
+        H = page.rect.height
+        lines: dict[tuple[int, int], list] = {}
+        for x0, y0, x1, y1, w, bno, lno, _ in page.get_text("words", flags=FLAGS):
+            if y1 < 0.11 * H or y0 > 0.9 * H:
+                lines.setdefault((bno, lno), []).append((y0, w))
+        for ws in lines.values():
+            seen.setdefault(furniture_key(" ".join(w for _, w in ws), ws[0][0]), set()).add(page.number)
+    need = max(2, int(0.3 * len(doc)))
+    return {k for k, pages in seen.items() if len(pages) >= need and k[0].strip()}
+
+
+def read_page(page, diff: bool, furniture: set | None = None) -> Page:
+    flags = FLAGS
+    red: list[pymupdf.Rect] = []
+    if diff:
+        for b in page.get_text("dict", flags=flags)["blocks"]:
+            for ln in b.get("lines", []):
+                for s in ln["spans"]:
+                    if is_struck_red(s["color"]) and s["text"].strip():
+                        red.append(pymupdf.Rect(s["bbox"]))
+    words: list[Word] = []
+    for x0, y0, x1, y1, w, bno, lno, _ in page.get_text("words", flags=flags):
+        w = re.sub(r":{2,}", " ", w).strip()  # latexdiff's wavy underline, extracted as colons
+        if not w:
+            continue
+        r = pymupdf.Rect(x0, y0, x1, y1)
+        centre = pymupdf.Point((x0 + x1) / 2, (y0 + y1) / 2)
+        words.append(Word(r, w, bno, lno, deleted=any(centre in rr for rr in red)))
+    width = page.rect.width
+    skip: set[int] = set()
+    if furniture:
+        lines: dict[tuple[int, int], list[int]] = {}
+        for i, w in enumerate(words):
+            lines.setdefault((w.block, w.line), []).append(i)
+        for ids in lines.values():
+            key = furniture_key(" ".join(words[i].text for i in ids), words[ids[0]].rect.y0)
+            if key in furniture:
+                skip.update(ids)
+    stream = [i for i, w in enumerate(words)
+              if not w.deleted and i not in skip
+              and not (w.text.isdigit() and (w.rect.x1 < 0.12 * width or w.rect.x0 > 0.9 * width))
+              and not (MARGIN_ID.match(w.text) and w.rect.x0 > 0.7 * width)]
+    sentences, start = [], 0
+    for k, i in enumerate(stream):
+        w = words[i].text
+        prev = words[stream[k - 1]].text.lower() if k else ""
+        ends = re.search(r"[.?!][\"'”’)\]]*$", w) and w.lower() not in ABBREV \
+            and not re.fullmatch(r"[A-Z]\.", w) \
+            and not (re.fullmatch(r"S?\d+[.:]", w) and prev in ("figure", "fig.", "table", "scheme"))
+        nxt_i = stream[k + 1] if k + 1 < len(stream) else None
+        nxt = words[nxt_i].text if nxt_i is not None else ""
+        new_block = False
+        if nxt_i is not None and words[nxt_i].block != words[i].block:
+            a, b = words[i].rect, words[nxt_i].rect
+            h = max(a.height, 1.0)
+            new_block = abs(b.height - a.height) / h > 0.15 or (b.y0 - a.y1) > 0.9 * h
+        if (ends and (not nxt or re.match(r"[A-Z0-9(\[“\"]", nxt))) or new_block or nxt_i is None:
+            sentences.append((start, k))
+            start = k + 1
+    return Page(words, stream, sentences)
+
+
+def words_in(page: Page, rects: list[pymupdf.Rect]) -> list[int]:
+    """Words under a highlight. Highlights are often thinner than a word's box, so
+    test horizontal cover and whether the mark crosses the word's middle."""
+    hit = []
+    for i, w in enumerate(page.words):
+        r = w.rect
+        mid = (r.y0 + r.y1) / 2
+        for q in rects:
+            cover = min(r.x1, q.x1) - max(r.x0, q.x0)
+            if cover >= 0.5 * max(r.width, 1.0) and q.y0 - 1 <= mid <= q.y1 + 1:
+                hit.append(i)
+                break
+    return hit
+
+
+def line_at(page: Page, y: float) -> list[int]:
+    """The stream words of the text line whose middle is nearest `y`."""
+    lines: dict[tuple[int, int], list[int]] = {}
+    for i in page.stream:
+        w = page.words[i]
+        lines.setdefault((w.block, w.line), []).append(i)
+    if not lines:
+        return []
+    best = min(lines.values(),
+               key=lambda ids: abs((page.words[ids[0]].rect.y0 + page.words[ids[0]].rect.y1) / 2 - y))
+    return best
+
+
+def context_for(page: Page, word_ids: list[int]) -> list[str]:
+    """The sentences that the marked words fall in, as text."""
+    pos = {i: k for k, i in enumerate(page.stream)}
+    ks = sorted(pos[i] for i in word_ids if i in pos)
+    if not ks and word_ids:
+        # every marked word was struck: take the sentence nearest it
+        y = page.words[word_ids[0]].rect.y0
+        ks = [min(range(len(page.stream)), key=lambda k: abs(page.words[page.stream[k]].rect.y0 - y))] \
+            if page.stream else []
+    if not ks:
+        return []
+    out = []
+    for a, b in page.sentences:
+        if b >= ks[0] and a <= ks[-1]:
+            out.append(" ".join(page.words[page.stream[k]].text for k in range(a, b + 1)))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Matching
+# ---------------------------------------------------------------------------
+
+def page_ranges(pages: list[Page], index: list[Src]) -> dict[int, tuple[int, int]]:
+    """Which stretch of the sources each page shows, from its confidently matched sentences."""
+    texts = [s.text for s in index]
+    found: dict[int, list[int]] = {}
+    for pno, pg in enumerate(pages):
+        sents = [fold(" ".join(pg.words[pg.stream[k]].text for k in range(a, b + 1)))
+                 for a, b in pg.sentences]
+        sents = [s for s in sents if len(s.split()) >= 8]
+        if not sents or not texts:
+            continue
+        m = process.cdist(sents, texts, scorer=fuzz.ratio, workers=-1)
+        for row in m:
+            j = int(row.argmax())
+            if row[j] >= 88:
+                found.setdefault(pno, []).append(index[j].pos)
+    ranges: dict[int, tuple[int, int]] = {}
+    for pno, ps in found.items():
+        ps.sort()
+        # drop a lone stray match far from the rest of the page
+        med = ps[len(ps) // 2]
+        ps = [p for p in ps if abs(p - med) <= 120] or ps
+        ranges[pno] = (0 if pno == 0 else ps[0] - 8, ps[-1] + 8)
+    return ranges
+
+
+def expected(ranges: dict[int, tuple[int, int]], pno: int) -> tuple[int, int] | None:
+    near = [ranges[p] for p in (pno - 1, pno, pno + 1) if p in ranges]
+    if not near:
+        known = sorted(ranges)
+        if not known:
+            return None
+        before = [p for p in known if p < pno]
+        after = [p for p in known if p > pno]
+        lo = ranges[before[-1]][1] if before else 0
+        hi = ranges[after[0]][0] if after else 10 ** 9
+        return (lo, hi)
+    return (min(r[0] for r in near) - 3, max(r[1] for r in near) + 3)
+
+
+def lenfactor(needle: str, line: str) -> float:
+    """Penalise only a source line shorter than the text it is matched to: a short
+    line can sit inside almost any sentence, while a sentence sitting inside a long
+    line (a figure caption, a sentence split by an abbreviation) is a real match."""
+    ln, ll = len(needle), len(line)
+    if not ln or not ll:
+        return 0.0
+    if ll >= ln:
+        return 1.0
+    return 0.6 + 0.4 * min(1.0, (ll / ln) / 0.7)
+
+
+def score_lines(index: list[Src], sentences: list[str], quote: str, window) -> list[tuple[float, int]]:
+    texts = [s.text for s in index]
+    sents = [fold(s) for s in sentences if len(fold(s)) >= 20]
+    q = fold(quote)
+    totals = [0.0] * len(index)
+    per_sentence_best: list[int] = []
+    if sents:
+        m = process.cdist(sents, texts, scorer=fuzz.partial_ratio, workers=-1)
+        for si, row in enumerate(m):
+            best_j, best_v = 0, -1.0
+            for j, v in enumerate(row):
+                v = float(v) * lenfactor(sents[si], texts[j])
+                if v > totals[j]:
+                    totals[j] = v
+                if v > best_v:
+                    best_v, best_j = v, j
+            per_sentence_best.append(best_j)
+    if q:
+        if len(q) >= 12:
+            qs = process.cdist([q], texts, scorer=fuzz.partial_ratio, workers=-1)[0]
+        else:
+            qs = [100.0 if f" {q} " in f" {t} " else 0.0 for t in texts]
+        wq = 0.5 if len(q) >= 40 else 0.2 if len(q) >= 12 else 0.1
+        totals = [(1 - wq) * t + wq * float(v) if sents else float(v) * lenfactor(q, texts[j])
+                  for j, (t, v) in enumerate(zip(totals, qs))]
+    raw = list(totals)
+    if window:
+        lo, hi = window
+        totals = [t + 6.0 if lo <= index[j].pos <= hi else t - 12.0 for j, t in enumerate(totals)]
+    # exact ties go to the earlier line in document order (the main text before an SI)
+    ranked = sorted(((t - index[j].pos * 1e-6, j) for j, t in enumerate(totals)), reverse=True)
+    return ranked, per_sentence_best, raw
+
+
+def anchor_for(index, sentences, quote, window) -> tuple[dict | None, list[str]]:
+    if not index or not (sentences or quote):
+        return None, ["needs_review", "no_text"]
+    ranked, per_sentence, raw = score_lines(index, sentences, quote, window)
+    (best, j), flags = ranked[0], []
+    second = next(((t, k) for t, k in ranked[1:]
+                   if index[k].file != index[j].file or abs(index[k].line - index[j].line) > 1), (0.0, -1))
+    # Confidence rests on the text match alone; page position only breaks ties.
+    if raw[j] < 80 or best - second[0] < 3:
+        flags.append("needs_review")
+    s = index[j]
+    end = None
+    same_file = [index[k].line for k in per_sentence if index[k].file == s.file]
+    if same_file and max(same_file) > s.line and max(same_file) - s.line <= 4:
+        end = max(same_file)
+    cands = []
+    for t, k in ranked[:6]:
+        c = {"file": index[k].file, "line": index[k].line, "score": round(min(t, 100.0), 1)}
+        if (c["file"], c["line"]) not in {(x["file"], x["line"]) for x in cands}:
+            cands.append(c)
+    return ({"file": s.file, "line": s.line, "end_line": end, "text": s.raw,
+             "score": round(min(raw[j], 100.0), 1), "method": "fuzzy", "candidates": cands[:3]}, flags)
+
+
+def relocate(anchor: dict, index: list[Src]) -> dict:
+    """Where the anchored sentence sits in `index` now."""
+    target = fold(md_text(anchor.get("text") or ""))
+    if not target or not index:
+        return {"file": anchor["file"], "line": anchor["line"], "state": "gone"}
+    best = None
+    for s in index:
+        r = fuzz.ratio(target, s.text)
+        bonus = (2.0 if s.file == anchor["file"] else 0.0) - min(4.0, abs(s.line - anchor["line"]) / 25)
+        key = r + bonus
+        if best is None or key > best[0]:
+            best = (key, r, s)
+    _, r, s = best
+    if r >= 97:
+        state = "same" if (s.file, s.line) == (anchor["file"], anchor["line"]) else "moved"
+    elif r >= 65:
+        state = "edited"
+    else:
+        return {"file": anchor["file"], "line": anchor["line"], "state": "gone"}
+    return {"file": s.file, "line": s.line, "state": state}
+
+
+# ---------------------------------------------------------------------------
+# Annotations
+# ---------------------------------------------------------------------------
+
+def pdf_date(s: str | None) -> str | None:
+    m = re.match(r"D:(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?", s or "")
+    if not m:
+        return None
+    y, mo, d, h, mi = m.groups()
+    return f"{y}-{mo}-{d}" + (f"T{h}:{mi or '00'}" if h else "")
+
+
+def quads_of(a) -> list[pymupdf.Rect]:
+    v = a.vertices or []
+    out = []
+    for i in range(0, len(v) - 3, 4):
+        out.append(pymupdf.Quad(v[i], v[i + 1], v[i + 2], v[i + 3]).rect)
+    return out or [a.rect]
+
+
+@dataclass
+class Raw:
+    xref: int
+    page: int
+    type: str
+    rect: pymupdf.Rect
+    quads: list
+    content: str
+    author: str
+    created: str | None
+    irt: int | None
+    replies: list = field(default_factory=list)
+    paired: "Raw | None" = None
+    extra: list = field(default_factory=list)
+    used: bool = False
+
+
+def read_annotations(doc, author: str | None) -> list[Raw]:
+    raws: list[Raw] = []
+    for page in doc:
+        for a in page.annots():
+            t = a.type[1]
+            if t in SKIP:
+                continue
+            info = a.info or {}
+            who = (info.get("title") or "").strip()
+            if author and who and who != author:
+                continue
+            irt = doc.xref_get_key(a.xref, "IRT")
+            irt_x = int(irt[1].split()[0]) if irt[0] == "xref" else None
+            raws.append(Raw(a.xref, page.number, t, pymupdf.Rect(a.rect),
+                            quads_of(a) if t in MARKUP else [pymupdf.Rect(a.rect)],
+                            (info.get("content") or "").strip(), who,
+                            pdf_date(info.get("modDate") or info.get("creationDate")), irt_x))
+    by_x = {r.xref: r for r in raws}
+    top = []
+    for r in raws:
+        parent = by_x.get(r.irt) if r.irt else None
+        if parent:
+            while parent.irt and parent.irt in by_x:
+                parent = by_x[parent.irt]
+            parent.replies.append({"author": r.author, "text": r.content, "date": r.created})
+        else:
+            top.append(r)
+    # Pair each sticky note with the bare highlight beside it, nearest pairs first.
+    notes = [n for n in top if n.type in POINT]
+    # Only marks that point at text pair with a note; a strike-out is its own
+    # comment ("delete this") even when it carries no words.
+    bare = [h for h in top if h.type in MARKUP - {"StrikeOut"} and not h.content]
+
+    def gap(n: Raw, h: Raw) -> float:
+        if h.rect.y0 - 6 <= n.rect.y0 <= h.rect.y1 + 6:
+            return 0.0
+        return min(abs(h.rect.y0 - n.rect.y0), abs(h.rect.y1 - n.rect.y0))
+
+    pairs = sorted((gap(n, h), i, j) for i, n in enumerate(notes) for j, h in enumerate(bare)
+                   if n.page == h.page and gap(n, h) <= PAIR_REACH)
+    for _, i, j in pairs:
+        if notes[i].paired is None and not bare[j].used:
+            notes[i].paired, bare[j].used = bare[j], True
+    # A bare highlight left over belongs to the nearest note (a note over two
+    # highlights); with none near, it stands alone as a highlight-only comment.
+    for h in bare:
+        if h.used:
+            continue
+        near = [n for n in notes if n.page == h.page and gap(n, h) <= PAIR_REACH]
+        if near:
+            min(near, key=lambda n: gap(n, h)).extra.append(h)
+            h.used = True
+    # An empty sticky note with nothing under it is a stray click.
+    for n in notes:
+        if not n.content and not n.replies and n.paired is None:
+            n.used = True
+    return [r for r in top if not r.used]
+
+
+# ---------------------------------------------------------------------------
+# intake
+# ---------------------------------------------------------------------------
+
+def initials_of(name: str) -> str:
+    parts = [p for p in re.split(r"[\s.]+", name) if p and p[0].isupper()]
+    return (parts[0][0] + parts[-1][0]).upper() if len(parts) >= 2 else (name[:2] or "RV").upper()
+
+
+def git_describe(commit: str | None) -> dict:
+    def run(*args):
+        r = subprocess.run(["git", *args], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    if commit:
+        sha = run("rev-parse", "--short", commit) or commit
+        return {"commit": sha, "dirty": False, "describe": f"the sources at commit `{sha}`"}
+    head = run("rev-parse", "--short", "HEAD")
+    dirty = bool(run("status", "--porcelain", "--untracked-files=no"))
+    return {"commit": head or None, "dirty": dirty,
+            "describe": f"the working tree at `{head}`" + (" (with uncommitted edits)" if dirty else "")
+            if head else "the working tree"}
+
+
+def crop(doc, c: dict, raw: Raw, word_rects: list, out: Path, zoom: float = 2.5) -> list[int]:
+    page = doc[raw.page]
+    W, H = page.rect.width, page.rect.height
+    marks = word_rects or raw.quads
+    ys = [r.y0 for r in marks] + [r.y1 for r in marks] + [raw.rect.y0, raw.rect.y1]
+    y0, y1 = max(0, min(ys) - 34), min(H, max(ys) + 34)
+    if y1 - y0 < 110:
+        pad = (110 - (y1 - y0)) / 2
+        y0, y1 = max(0, y0 - pad), min(H, y1 + pad)
+    clip = pymupdf.Rect(18, y0, W - 18, y1) & page.rect
+    box = pymupdf.Rect(marks[0])
+    for r in marks[1:]:
+        box |= r
+    box = box + (-2, -2, 2, 2)
+    added = [page.add_rect_annot(box)]
+    if raw.type in POINT and not (raw.rect & page.rect).is_empty:
+        added.append(page.add_rect_annot(pymupdf.Rect(raw.rect) + (-1, -1, 1, 1)))
+    for a in added:
+        a.set_colors(stroke=(0.85, 0.1, 0.1))
+        a.set_border(width=1.4)
+        a.update()
+    try:
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip)
+        pix.save(out)
+        return [pix.width, pix.height]
+    finally:
+        for a in added:
+            page.delete_annot(a)
+
+
+def cmd_intake(a) -> int:
+    pdf = Path(a.pdf).expanduser()
+    doc = pymupdf.open(pdf)
+    diff = diff_mode(doc) if a.diff == "auto" else a.diff == "on"
+    if not a.commit:
+        stamp = re.search(r"(?:scriptorium|manuscript-kit) build ([0-9a-f]{7,40})(\+dirty)?", doc[0].get_text())
+        if stamp:
+            known = subprocess.run(["git", "cat-file", "-e", f"{stamp.group(1)}^{{commit}}"],
+                                   capture_output=True).returncode == 0
+            if stamp.group(2):
+                print(f"  stamped build {stamp.group(1)}+dirty: built from uncommitted text, so anchoring "
+                      "against the working tree")
+            elif known:
+                a.commit = stamp.group(1)
+                print(f"  stamped build {a.commit}: anchoring against the text the reviewer read")
+            else:
+                print(f"  stamped build {stamp.group(1)} is not in this repository; anchoring against the working tree")
+    raws = read_annotations(doc, a.author)
+    if not raws:
+        print("no annotations found", file=sys.stderr)
+        return 1
+    reviewer = a.reviewer or next((r.author for r in raws if r.author), "") or "Reviewer"
+    initials = (a.initials or initials_of(reviewer)).upper()
+    prior = [d for d in (L.load(p) for p in L.rounds(a.reviews_dir)) if d["round"]["initials"] == initials]
+    rnd = a.round or (max((d["round"]["round"] for d in prior), default=0) + 1)
+    prefix = f"{initials}{rnd}"
+    dates = sorted(d for d in (r.created for r in raws) if d)
+    received = a.received or (dates[-1][:10] if dates else
+                              datetime.fromtimestamp(pdf.stat().st_mtime).date().isoformat())
+    last = re.sub(r"[^a-z0-9]+", "-", fold(reviewer.split()[-1])) if reviewer else "reviewer"
+    rd = a.reviews_dir / (a.name or f"{received}_{last}")
+    if not a.name and (rd / "comments.json").exists() and L.load(rd)["round"]["prefix"] != prefix:
+        rd = a.reviews_dir / f"{received}_{last}-r{rnd}"   # another round on the same day
+    if (rd / "comments.json").exists() and not a.force:
+        print(f"error: {rd}/comments.json exists; pass --force to rebuild it", file=sys.stderr)
+        return 1
+    (rd / "crops").mkdir(parents=True, exist_ok=True)
+    if pdf.resolve() != (rd / "annotated.pdf").resolve():
+        shutil.copy2(pdf, rd / "annotated.pdf")
+
+    files = L.source_files(Path(a.root) if a.root else None)
+    index = build_index(files, read_at(a.commit))
+    furniture = page_furniture(doc)
+    pages = [read_page(p, diff, furniture) for p in doc]
+    ranges = page_ranges(pages, index)
+    worktree = build_index(files, read_at(None)) if a.commit else index
+
+    items = []
+    for r in raws:
+        pg = pages[r.page]
+        mark = r.paired or (r if r.type in MARKUP or r.type == "Ink" else None)
+        flags = []
+        if (r.rect & doc[r.page].rect).is_empty:
+            flags.append("off_page")
+        ids, kind = [], "none"
+        if mark:
+            ids = words_in(pg, mark.quads + [q for h in r.extra for q in h.quads])
+            kind = "highlight"
+        if not ids and "off_page" not in flags:
+            ids = line_at(pg, r.rect.y0 + min(r.rect.height / 2, 8))
+            kind = "line"
+        quote = " ".join(pg.words[i].text for i in ids)
+        kept = [i for i in ids if not pg.words[i].deleted]
+        if ids and not kept:
+            flags.append("on_deleted_text")
+        sentences = context_for(pg, ids)
+        match_quote = " ".join(pg.words[i].text for i in kept) or quote
+        anchor, aflags = anchor_for(index, sentences, match_quote, expected(ranges, r.page))
+        y = min((pg.words[i].rect.y0 for i in ids), default=r.rect.y0)
+        comment = r.content
+        if r.type == "StrikeOut" and not comment:
+            comment = "(delete)"
+        if r.type == "Caret" and comment:
+            comment = f"(insert) {comment}"
+        if "off_page" in flags and "needs_review" not in aflags:
+            aflags.append("needs_review")
+        items.append({"_raw": r, "_rects": [pg.words[i].rect for i in ids], "_y": y, "_x": r.rect.x0,
+                      "page": r.page + 1, "type": r.type + ("+Highlight" if r.paired else ""),
+                      "author": r.author, "created": r.created, "comment": comment,
+                      "quote": quote, "quote_kind": kind, "context": " ".join(sentences),
+                      "replies": r.replies, "rect": [round(v, 1) for v in r.rect],
+                      "anchor": anchor, "flags": flags + aflags})
+
+    items.sort(key=lambda c: (c["page"], round(c["_y"]), c["_x"]))
+    width = 2 if len(items) < 100 else 3
+    for n, c in enumerate(items, 1):
+        c["seq"] = n
+        c["id"] = f"{prefix}.{n:0{width}d}"
+    # Near-verbatim repeats of a nearby comment (off-page restatements and the like).
+    # The copy that is off the page (or, failing that, the later one) is the duplicate,
+    # and it takes the original's anchor.
+    for i, c in enumerate(items):
+        for p in items[:i]:
+            if abs(p["page"] - c["page"]) > 1 or len(c["comment"]) < 15 or \
+                    fuzz.ratio(fold(p["comment"]), fold(c["comment"])) < 85:
+                continue
+            off = "off_page" in c["flags"] or "off_page" in p["flags"]
+            if not (off or not c["quote"] or fuzz.ratio(fold(p["quote"]), fold(c["quote"])) >= 90):
+                continue
+            dup, orig = (p, c) if "off_page" in p["flags"] and "off_page" not in c["flags"] else (c, p)
+            if (dup.get("links") or {}).get("duplicate_of"):
+                continue
+            dup["links"] = {"duplicate_of": orig["id"]}
+            dup["flags"] = [f for f in dup["flags"] if f not in ("needs_review", "no_text")] + ["duplicate"]
+            if orig["anchor"]:
+                dup["anchor"] = {**orig["anchor"], "method": "duplicate"}
+            break
+
+    out = []
+    for c in items:
+        raw, rects = c.pop("_raw"), c.pop("_rects")
+        c.pop("_y"), c.pop("_x")
+        if not a.no_crops:
+            c["crop_size"] = crop(doc, c, raw, rects, rd / "crops" / f"{c['id']}.png")
+            c["crop"] = f"crops/{c['id']}.png"
+        anc = c["anchor"]
+        if anc:
+            cur = relocate(anc, worktree) if a.commit else {"file": anc["file"], "line": anc["line"], "state": "same"}
+            c["current"] = {**cur, "checked": date.today().isoformat()}
+        dup = (c.get("links") or {}).get("duplicate_of")
+        out.append({"id": c["id"], "seq": c["seq"], "page": c["page"], "type": c["type"], "xref": raw.xref,
+                    "author": c["author"], "created": c["created"], "comment": c["comment"],
+                    "quote": c["quote"], "quote_kind": c["quote_kind"], "context": c["context"],
+                    "replies": c["replies"], "rect": c["rect"], "crop": c.get("crop"), "crop_size": c.get("crop_size"),
+                    "anchor": anc, "current": c.get("current"),
+                    "kind": None, "status": "duplicate" if dup else "open", "response": "",
+                    "links": c.get("links") or {}, "group": None, "proposal": None,
+                    "resolved_in": None, "flags": c["flags"]})
+
+    data = {"schema": 1, "round": {
+        "prefix": prefix, "reviewer": reviewer, "initials": initials, "round": rnd,
+        "received": received, "pdf": "annotated.pdf", "original": str(pdf),
+        "pdf_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(), "pages": len(doc),
+        "diff_pdf": diff, "matched_against": git_describe(a.commit), "sent": a.commit,
+        "created": date.today().isoformat(), "tool": f"scriptorium {VERSION}"},
+        "comments": out}
+    L.save(rd, data)
+
+    types: dict[str, int] = {}
+    for c in out:
+        types[c["type"]] = types.get(c["type"], 0) + 1
+    review = [c["id"] for c in out if "needs_review" in c["flags"]]
+    print(f"{prefix}: {len(out)} comments from {len(doc)} pages -> {rd}/")
+    print("  " + ", ".join(f"{k} {v}" for k, v in sorted(types.items())))
+    if diff:
+        print("  diff PDF: struck (red) text ignored when anchoring")
+    for flag, label in (("duplicate", "near-verbatim repeats"), ("off_page", "off the page edge"),
+                        ("on_deleted_text", "on struck text only")):
+        ids = [c["id"] for c in out if flag in c["flags"]]
+        if ids:
+            print(f"  {len(ids)} {label}: {', '.join(ids)}")
+    print(f"  {len(out) - len(review)} anchored confidently; "
+          f"{len(review)} need a location check{': ' + ', '.join(review) if review else ''}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# locate
+# ---------------------------------------------------------------------------
+
+def cmd_locate(a) -> int:
+    index = build_index(L.source_files(Path(a.root) if a.root else None), read_at(None))
+    moved = 0
+    for rd in L.rounds(a.reviews_dir):
+        data = L.load(rd)
+        if a.round and a.round not in (rd.name, data["round"]["prefix"]):
+            continue
+        changed = False
+        for c in data["comments"]:
+            if not c.get("anchor") or (not a.all and c["status"] in L.CLOSED):
+                continue
+            cur = {**relocate(c["anchor"], index), "checked": date.today().isoformat()}
+            old = c.get("current") or {}
+            if (old.get("file"), old.get("line"), old.get("state")) != (cur["file"], cur["line"], cur["state"]):
+                moved += 1
+                print(f"  {c['id']}: {old.get('file')}:{old.get('line')} -> "
+                      f"{cur['file']}:{cur['line']} ({cur['state']})")
+            c["current"] = cur
+            changed = True
+        if changed:
+            L.save(rd, data)
+    print(f"{moved} anchor(s) changed")
+    return 0
+
+
+def cmd_reply_pdf(a) -> int:
+    rd = next((r for r in L.rounds(a.reviews_dir)
+               if a.round in (r.name, L.load(r)["round"]["prefix"])), None)
+    if rd is None:
+        print(f"error: no round {a.round} under {a.reviews_dir}/", file=sys.stderr)
+        return 1
+    data = L.load(rd)
+    doc = pymupdf.open(rd / data["round"]["pdf"])
+    replied = 0
+    missing = []
+    for c in data["comments"]:
+        page = doc[c["page"] - 1]
+        xref = c.get("xref")
+        if xref not in {an.xref for an in page.annots()}:
+            # older ledgers carry no xref: find the annotation by its rectangle
+            xref = next((an.xref for an in page.annots()
+                         if all(abs(u - v) <= 1.0 for u, v in zip(an.rect, c["rect"]))), None)
+        if xref is None:
+            missing.append(c["id"])
+            continue
+        annot = page.load_annot(xref)
+        body = (annot.info or {}).get("content") or ""
+        if not body.startswith(f"[{c['id']}]"):
+            annot.set_info(content=f"[{c['id']}] {body}".strip())
+            annot.update()
+        text = c["status"] + (f": {c['response']}" if c.get("response") else "") + L.diff_ref(c, data)
+        r = annot.rect & page.rect if not (annot.rect & page.rect).is_empty else pymupdf.Rect(page.rect.x1 - 30, 20, page.rect.x1 - 10, 40)
+        reply = page.add_text_annot(pymupdf.Point(min(r.x1, page.rect.x1 - 24), max(r.y0, 4)), text, icon="Comment")
+        reply.set_info(title=a.author, content=text)
+        reply.update()
+        doc.xref_set_key(reply.xref, "IRT", f"{xref} 0 R")
+        doc.xref_set_key(reply.xref, "RT", "/R")
+        replied += 1
+    out = rd / "replied.pdf"
+    doc.save(out, garbage=3, deflate=True)
+    print(f"{data['round']['prefix']}: {replied} comments numbered and answered -> {out}")
+    if missing:
+        print(f"  not found in the PDF: {', '.join(missing)}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# diff: the marked-up PDF of every change since the version the reviewer read
+# ---------------------------------------------------------------------------
+
+STATUS_RGB = {"open": (0.78, 0.0, 0.0), "partial": (0.8, 0.45, 0.0), "deferred": (0.8, 0.45, 0.0),
+              "applied": (0.0, 0.5, 0.15), "answered": (0.0, 0.5, 0.15), "noted": (0.0, 0.5, 0.15),
+              "declined": (0.45, 0.45, 0.45)}
+LEGEND = ("Changes since {base}, the version reviewed: added text blue, deleted text red in [brackets]. "
+          "Margin IDs mark review comments: red open, amber partial or deferred, green resolved, grey declined.")
+
+
+def sent_commit(rnd: dict) -> str | None:
+    if rnd.get("sent"):
+        return rnd["sent"]
+    m = rnd.get("matched_against") or {}
+    return m.get("commit") if str(m.get("describe", "")).startswith("the sources at commit") else None
+
+
+def git_out(*args: str, cwd: Path | None = None) -> str:
+    r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=cwd)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def baseline_tex(base: str, reviews_dir: Path, repo: Path, root: Path, work: Path) -> tuple[Path, str]:
+    """The .tex of the version the reviewer read: the copy review-build kept, else that
+    commit rendered again in a temporary worktree."""
+    if base.endswith(".tex"):
+        return Path(base).expanduser().resolve(), base
+    full = git_out("rev-parse", f"{base}^{{commit}}")
+    if not full:
+        raise SystemExit(f"{base} is not a commit in this repository; pass --base with the commit "
+                         "(or the .tex) the reviewer's PDF was built from")
+    for t in sorted((reviews_dir / "sent").glob("*.tex"), reverse=True):
+        tag = t.stem.rsplit("_", 1)[-1]
+        if len(tag) >= 7 and full.startswith(tag):
+            return t, f"{t} (kept when it was sent)"
+    wt = work / "base"
+    if wt.exists():
+        git_out("worktree", "remove", "--force", str(wt))
+    if subprocess.run(["git", "worktree", "add", "--detach", str(wt), full], capture_output=True).returncode:
+        raise SystemExit(f"could not check out {base} into a worktree")
+    try:
+        # Only the text matters; figures come from the current tree when the diff compiles.
+        for d in {"figures", L.settings().get("figures", {}).get("dir", "figures")}:
+            if not (repo / d).is_dir():
+                continue
+            (wt / d).mkdir(parents=True, exist_ok=True)
+            for f in (repo / d).rglob("*"):
+                dest = wt / d / f.relative_to(repo / d)
+                if f.is_file() and not dest.exists():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.symlink_to(f.resolve())
+        print(f"  no .tex was kept for {base}; rendering it again (cells not run) ...")
+        tex, _ = texdiff.render(wt, wt / root.relative_to(repo), ["--no-execute", "-M", "echo:false"],
+                                python=L.settings().get("python"))
+        out = work / "base.tex"
+        shutil.copy2(tex, out)
+    finally:
+        git_out("worktree", "remove", "--force", str(wt))
+    return out, (f"{base}, rendered again now (no .tex was kept when it was sent, so any Quarto or "
+                 "template change since then shows as changed text too)")
+
+
+def colour_rects(page, test) -> list[pymupdf.Rect]:
+    return [pymupdf.Rect(s["bbox"]) for b in page.get_text("dict", flags=FLAGS)["blocks"]
+            for ln in b.get("lines", []) for s in ln["spans"] if s["text"].strip() and test(s["color"])]
+
+
+def is_added_blue(color: int) -> bool:
+    r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
+    return b > 150 and r < 90 and g < 90
+
+
+def margin_numbers(page) -> list[tuple[float, int]]:
+    """lineno's numbers: small digits wholly left of the text block (superscript
+    citation numbers are small too, but sit inside it). (y centre, number)."""
+    spans = [s for b in page.get_text("dict", flags=FLAGS)["blocks"] for ln in b.get("lines", []) for s in ln["spans"]]
+    body = sorted(s["size"] for s in spans if len(s["text"].strip()) > 3)
+    if not body:
+        return []
+    size = body[len(body) // 2]
+    starts = sorted(s["bbox"][0] for s in spans if s["size"] >= 0.9 * size and len(s["text"].strip()) > 1)
+    left = starts[len(starts) // 20] if starts else 0.15 * page.rect.width
+    return [((s["bbox"][1] + s["bbox"][3]) / 2, int(s["text"].strip())) for s in spans
+            if s["text"].strip().isdigit() and s["size"] < 0.8 * size and s["bbox"][2] < left - 2]
+
+
+class DiffText:
+    """The diff PDF's words in reading order, each marked added, deleted or kept, as
+    three streams: as now (no red), as reviewed (no blue), and only red."""
+
+    def __init__(self, doc):
+        self.words: list[tuple[int, pymupdf.Rect, str, str]] = []  # page, rect, folded text, kind
+        self.numbers: list[list[tuple[float, int]]] = []
+        self.right: list[float] = []
+        self.left: list[float] = []
+        furniture = page_furniture(doc)
+        for page in doc:
+            red, blue = colour_rects(page, is_struck_red), colour_rects(page, is_added_blue)
+            pg = read_page(page, False, furniture)
+            numbers = margin_numbers(page)
+            for i in pg.stream:
+                w = pg.words[i]
+                t = fold(w.text.strip("[]"))
+                is_number = w.text.isdigit() and w.rect.x1 < page.rect.width / 4 and \
+                    any(abs((w.rect.y0 + w.rect.y1) / 2 - y) < 1 for y, _ in numbers)
+                if not t or is_number:
+                    continue
+                c = pymupdf.Point((w.rect.x0 + w.rect.x1) / 2, (w.rect.y0 + w.rect.y1) / 2)
+                kind = "del" if any(c in r for r in red) else "add" if any(c in r for r in blue) else "same"
+                self.words.append((page.number, w.rect, t, kind))
+            H = page.rect.height
+            body = [pg.words[i].rect for i in pg.stream if 0.06 * H < pg.words[i].rect.y0 < 0.94 * H]
+            self.right.append(max((r.x1 for r in body), default=page.rect.width * 0.85))
+            self.left.append(min((r.x0 for r in body), default=page.rect.width * 0.15))
+            self.numbers.append(numbers)
+        self.views = {}
+        for name, drop in (("now", "del"), ("reviewed", "add"), ("removed", None)):
+            keep = [k for k, w in enumerate(self.words)
+                    if (w[3] != drop if drop else w[3] == "del")]
+            text, at = [], []
+            for k in keep:
+                at.extend([k] * (len(self.words[k][2]) + 1))
+                text.append(self.words[k][2])
+            self.views[name] = (" ".join(text), at)
+
+    def find(self, sentence: str, view: str) -> tuple[float, int] | None:
+        target = fold(md_text(sentence))
+        text, at = self.views[view]
+        if len(target) < 12 or not text:
+            return None
+        m = fuzz.partial_ratio_alignment(target, text, score_cutoff=80)
+        return (m.score, at[min(m.dest_start, len(at) - 1)]) if m else None
+
+    def line_of(self, k: int) -> int | None:
+        page, rect, _, _ = self.words[k]
+        y = (rect.y0 + rect.y1) / 2
+        near = min(self.numbers[page], key=lambda n: abs(n[0] - y), default=None)
+        return near[1] if near and abs(near[0] - y) < rect.height else None
+
+
+def cmd_diff(a) -> int:
+    repo = Path.cwd()
+    rd = next((r for r in L.rounds(a.reviews_dir) if a.round in (r.name, L.load(r)["round"]["prefix"])), None)
+    if rd is None:
+        print(f"error: no round {a.round} under {a.reviews_dir}/", file=sys.stderr)
+        return 1
+    data = L.load(rd)
+    rnd = data["round"]
+    base = a.base or sent_commit(rnd)
+    if not base:
+        print(f"error: {rnd['prefix']} does not record which commit the reviewer read (its PDF had no "
+              "Scriptorium stamp). Pass --base COMMIT, or --base path/to/the-sent.tex.", file=sys.stderr)
+        return 1
+    root = (Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")).resolve()
+    work = repo / L.settings().get("work_dir", ".scriptorium") / "diff"
+    work.mkdir(parents=True, exist_ok=True)
+    old, old_note = baseline_tex(base, a.reviews_dir, repo, root, work)
+    print(f"  baseline: {old_note}")
+
+    head = git_out("rev-parse", "--short=10", "HEAD")
+    # The ledger itself is not the manuscript: edits under reviews/ do not make the text dirty.
+    dirty = bool(git_out("status", "--porcelain", "--untracked-files=no", "--", ".", f":(exclude){a.reviews_dir}"))
+    tag = (head or "working-tree") + ("+dirty" if dirty else "")
+    print(f"  rendering the current text ({tag}) ...")
+    tex, engine = texdiff.render(repo, root, python=L.settings().get("python"))
+    new = work / "new.tex"
+    shutil.copy2(tex, new)
+    base_short = git_out("rev-parse", "--short=10", base) if not base.endswith(".tex") else Path(base).stem
+    stamp = f"scriptorium build {tag} {date.today().isoformat()} diff from {base_short}"
+    counts = texdiff.build(old, new, tex.parent, rd, engine=engine, stamp=stamp, lineno=not a.no_lineno)
+    print(f"  latexdiff: {counts['added']} additions, {counts['deleted']} deletions")
+    for e in counts["tex_errors"][:3]:
+        print(f"  TeX: {e}")
+
+    # Find each comment in the diff: its sentence as it reads now, else as the reviewer read it.
+    doc = pymupdf.open(rd / "diff.pdf")
+    dt = DiffText(doc)
+    located, missing = [], []
+    for c in data["comments"]:
+        c["diff"] = None
+        anc, cur = c.get("anchor"), c.get("current") or {}
+        if not anc:
+            continue
+        hit, view = None, "now"
+        if cur.get("state") not in (None, "gone"):
+            hit = dt.find(L.read_line(cur["file"], cur["line"]), "now")
+        if not hit and anc.get("text"):
+            for view in ("reviewed", "removed"):
+                hit = dt.find(anc["text"], view)
+                if hit:
+                    break
+        if not hit:
+            missing.append(c["id"])
+            continue
+        k = hit[1]
+        removed = view == "removed" or (view == "reviewed" and dt.words[k][3] == "del")
+        r = dt.words[k][1]
+        c["diff"] = {"page": dt.words[k][0] + 1, "line": dt.line_of(k), "view": "removed" if removed else "now",
+                     "y": round((r.y0 + r.y1) / 2, 1)}
+        located.append(c)
+
+    # Write each ID in the right margin beside its line, coloured by status.
+    by_line: dict[tuple[int, float], list[dict]] = {}
+    for c in located:
+        if c["status"] == "duplicate":
+            continue
+        k = next((key for key in by_line if key[0] == c["diff"]["page"] and abs(key[1] - c["diff"]["y"]) < 4), None)
+        by_line.setdefault(k or (c["diff"]["page"], c["diff"]["y"]), []).append(c)
+    for (pno, y), cs in by_line.items():
+        page = doc[pno - 1]
+        x0 = min(dt.right[pno - 1] + 6, page.rect.width - 30)
+        x = x0
+        for c in cs:
+            label = c["id"]
+            wdt = pymupdf.get_text_length(label, fontname="helv", fontsize=6.5)
+            if x > x0 and x + wdt > page.rect.width - 4:
+                x, y = x0, y + 7.5
+            page.insert_text((x, y + 2.3), label, fontsize=6.5, fontname="helv",
+                             color=STATUS_RGB.get(c["status"], STATUS_RGB["open"]))
+            x += wdt + 3
+    first = doc[0]
+    first.insert_textbox(pymupdf.Rect(dt.left[0], 14, first.rect.width - dt.left[0], 40),
+                         LEGEND.format(base=base_short), fontsize=6.5, fontname="helv", color=(0.3, 0.3, 0.3))
+    doc.save(rd / "diff.pdf.tmp", garbage=3, deflate=True)
+    doc.close()
+    os.replace(rd / "diff.pdf.tmp", rd / "diff.pdf")
+
+    rnd["diff"] = {"pdf": "diff.pdf", "base": base_short, "new": tag, "built": datetime.now().isoformat(timespec="seconds"),
+                   "added": counts["added"], "deleted": counts["deleted"], "sources": L.source_hash()}
+    L.save(rd, data)
+    if head and not dirty:
+        keep = a.reviews_dir / "sent" / f"{date.today().isoformat()}_{head}.tex"
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(new, keep)   # the baseline for the next round, if this diff goes out
+
+    live = [c for c in data["comments"] if c["status"] != "duplicate"]
+    print(f"{rnd['prefix']}: diff.pdf -> {rd}/diff.pdf; {len([c for c in located if c['status'] != 'duplicate'])} "
+          f"of {len(live)} comments marked in its margin")
+    opened = [c for c in live if c["status"] not in L.CLOSED]
+    if opened:
+        print(f"  still to rework ({len(opened)}): " + ", ".join(
+            c["id"] + (f" p.{c['diff']['page']}" if c.get("diff") else "") for c in opened))
+    if missing:
+        print(f"  not found in the diff (no location in the letter): {', '.join(missing)}")
+    if dirty:
+        print("  built from uncommitted edits: commit and build again before sending, so the next "
+              "round's comments anchor to a commit")
+    return 0
+
+
+def main(argv: list[str] | None = None, prog: str | None = None) -> int:
+    ap = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--reviews-dir", type=Path, default=L.default_reviews_dir())
+    ap.add_argument("--root", help="the root .qmd (default: manuscript.qmd, or the one with includes)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("intake", help="extract, number, crop and anchor an annotated PDF")
+    p.add_argument("pdf")
+    p.add_argument("--reviewer", help="full name (default: the annotations' author)")
+    p.add_argument("--initials", help="ID prefix letters (default: from the name)")
+    p.add_argument("--round", type=int, help="this reviewer's round number (default: next)")
+    p.add_argument("--received", help="YYYY-MM-DD (default: the newest annotation's date)")
+    p.add_argument("--commit", help="the commit the reviewer's PDF was built from")
+    p.add_argument("--author", help="keep only annotations by this author")
+    p.add_argument("--diff", choices=("auto", "on", "off"), default="auto",
+                   help="treat red text as struck latexdiff text")
+    p.add_argument("--name", help="round folder name (default: <received>_<lastname>)")
+    p.add_argument("--no-crops", action="store_true")
+    p.add_argument("--force", action="store_true", help="rebuild an existing round")
+    p.set_defaults(fn=cmd_intake)
+
+    p = sub.add_parser("reply-pdf", help="the reviewer's PDF with IDs and your replies threaded in")
+    p.add_argument("round", help="round prefix (WJ3) or folder name")
+    p.add_argument("--author", default="Author response", help="name shown on the replies")
+    p.set_defaults(fn=cmd_reply_pdf)
+
+    p = sub.add_parser("diff", help="latexdiff PDF since the version the reviewer read, comments marked")
+    p.add_argument("round", help="round prefix (WJ3) or folder name")
+    p.add_argument("--base", help="the commit (or the .tex) the reviewer read (default: the round's stamp)")
+    p.add_argument("--no-lineno", action="store_true", help="no line numbers in the margin")
+    p.set_defaults(fn=cmd_diff)
+
+    p = sub.add_parser("locate", help="refresh every anchor against the working tree")
+    p.add_argument("--round")
+    p.add_argument("--all", action="store_true", help="closed comments too")
+    p.set_defaults(fn=cmd_locate)
+
+    a = ap.parse_args(argv)
+    return a.fn(a)

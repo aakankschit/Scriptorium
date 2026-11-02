@@ -1,0 +1,9 @@
+method,window,recovery
+adaptive,25,61.0
+adaptive,50,64.5
+adaptive,100,68.2
+adaptive,250,71.9
+legacy,25,58.8
+legacy,50,61.0
+legacy,100,64.7
+legacy,250,66.8
