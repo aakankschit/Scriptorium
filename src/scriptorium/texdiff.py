@@ -129,9 +129,9 @@ def render(repo: Path, root: Path, extra: list[str] = (), python: str | None = N
 
 
 def build(old: Path, new: Path, compile_dir: Path, out_dir: Path, engine: str = "lualatex",
-          stamp: str | None = None, lineno: bool = True) -> dict:
-    """latexdiff old -> new, compiled in `compile_dir`. Writes diff.pdf and diff.tex to
-    `out_dir` and returns counts. Raises SystemExit with the first TeX errors on failure."""
+          stamp: str | None = None, lineno: bool = True, name: str = "diff") -> dict:
+    """latexdiff old -> new, compiled in `compile_dir`. Writes <name>.pdf and <name>.tex
+    to `out_dir` and returns counts. Raises SystemExit with the first TeX errors on failure."""
     env = tex_env()
     for tool in ("latexdiff", engine):
         if not which(tool, env):
@@ -173,8 +173,8 @@ def build(old: Path, new: Path, compile_dir: Path, out_dir: Path, engine: str = 
         pdf = compile_dir / f"{stem}.pdf"
         if not pdf.exists():
             raise SystemExit("the diff did not compile:\n  " + "\n  ".join(errs[:8] or ["(no log)"]))
-        shutil.move(str(pdf), out_dir / "diff.pdf")
-        (out_dir / "diff.tex").write_text(text)
+        shutil.move(str(pdf), out_dir / f"{name}.pdf")
+        (out_dir / f"{name}.tex").write_text(text)
     finally:
         for junk in compile_dir.glob(f"{stem}.*"):
             junk.unlink(missing_ok=True)

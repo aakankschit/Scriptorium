@@ -71,6 +71,7 @@ plt.rcParams.update({
     "figure.constrained_layout.use": True,
     "pdf.fonttype": 42,  # embed TrueType, as journals ask
     "ps.fonttype": 42,
+    "svg.hashsalt": "figlib",  # fixed SVG element ids, so an unchanged figure is unchanged bytes
 })
 
 _cache: dict[tuple[str, float], pd.DataFrame] = {}
@@ -108,6 +109,10 @@ def size(width: str | float = "single", aspect: float = 0.62, height_cm: float |
     return (w / 2.54, h / 2.54)
 
 
+_UNDATED = {"pdf": {"CreationDate": None}, "svg": {"Date": None}, "eps": {"CreationDate": None},
+            "ps": {"CreationDate": None}}
+
+
 def export(fig, label: str, formats: list[str] | None = None) -> None:
     """Write the figure as figures/<label>.<format> for every configured format,
     plus the journal's submission format at its dpi. Under run_cell (preview)
@@ -122,6 +127,10 @@ def export(fig, label: str, formats: list[str] | None = None) -> None:
         kw: dict = {"dpi": DPI}
         if fmt in ("tif", "tiff"):
             kw["pil_kwargs"] = {"compression": "tiff_lzw"}
+        if fmt in _UNDATED:
+            # No creation date: the same figure gives the same bytes, so re-rendering
+            # leaves git clean instead of showing every PDF as changed.
+            kw["metadata"] = dict(_UNDATED[fmt])
         fig.savefig(out / f"{label}.{fmt}", **kw)
     w_in, h_in = fig.get_size_inches()
     meta = {"label": label, "width_cm": round(w_in * 2.54, 2), "height_cm": round(h_in * 2.54, 2),

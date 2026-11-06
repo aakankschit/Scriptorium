@@ -31,9 +31,15 @@ Figures
   fig diff OLD NEW     does a ported figure reproduce the original?
   fig check            after a render: references, images, renumbering, sizes
 
+Sending versions
+  send --to WJ,DM      stamp, tag and record a version, with a diff for each against
+                       what they last read; kept in reviews/sent/
+  status               who was sent which version, and whose comments are back
+  diff --for WJ        latexdiff PDF (manuscript and SI) since what WJ last read
+  diff --since REF     ... since any send, tag or commit
+
 Review rounds
-  send                 render the stamped PDF to send coauthors, kept in reviews/sent/
-  intake PDF           number, crop and anchor a reviewer's annotated PDF
+  intake PDF --from WJ number, crop and anchor a coauthor's annotated PDF
   locate               move every anchor to where its sentence sits now
   diff ROUND           latexdiff PDF since the version the reviewer read, IDs in the margin
   reply-pdf ROUND      the reviewer's PDF with each comment numbered and answered
@@ -83,6 +89,14 @@ def _ledger(argv: list[str]) -> int:
     from . import ledger
     front, rest = hoist(argv, LEDGER_GLOBALS)
     return ledger.main([*front, *rest], prog="scriptorium ledger")
+
+
+def _sends(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import sends
+        front, rest = hoist(argv, REVIEW_GLOBALS)
+        return sends.main([*front, sub, *rest], prog="scriptorium")
+    return run
 
 
 def _scaffold(sub: str) -> Callable[[list[str]], int]:
@@ -139,7 +153,8 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "init": _kit("init"),
     "doctor": _doctor,
     "preview": _kit("preview"),
-    "send": _kit("send"),
+    "send": _sends("send"),
+    "status": _sends("status"),
     "config": _config,
     "fig": _fig,
     "intake": _review("intake"),

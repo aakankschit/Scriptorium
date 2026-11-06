@@ -1,9 +1,8 @@
-"""Set an existing manuscript repository up for Scriptorium, preview it, and build
-the stamped copy sent to coauthors. (`scriptorium new` scaffolds a fresh one.)
+"""Set an existing manuscript repository up for Scriptorium, and preview it.
+(`scriptorium new` scaffolds a fresh one; `scriptorium send` is in sends.py.)
 
     scriptorium init --journal rsc [--data-dir outputs] [--python PATH] [--force]
     scriptorium preview [--to html|pdf] [extra quarto preview args]
-    scriptorium send [--allow-dirty]
 
 `init` writes scriptorium.toml (with the journal profile copied in, so the
 paper does not depend on Scriptorium to build) and copies the figure helpers to
@@ -13,12 +12,6 @@ _quarto.yml and .gitignore lines to add.
 `preview` runs `quarto preview` on the root document and re-renders whenever a
 file it includes is saved. Quarto's own preview watches only the root file, so
 edits inside sections/*.qmd (prose or figure code) otherwise never show.
-
-`send` renders the PDF to send a reviewer with the commit stamped in
-the corner of every page, and keeps a copy under reviews/sent/ with its .tex.
-When the annotated copy comes back, `scriptorium intake` reads the stamp and
-anchors every comment against exactly the text the reviewer read, and
-`scriptorium diff` marks every change since, against that same .tex.
 """
 
 from __future__ import annotations
@@ -174,47 +167,6 @@ def cmd_preview(a, extra: list[str]) -> int:
     return child.returncode or 0
 
 
-STAMP_TEX = texdiff.STAMP.replace("TEXT", "scriptorium build BUILD DAY")
-
-
-def cmd_review_build(a) -> int:
-    cfg = kitconfig.load()
-    repo = Path(cfg["repo"])
-    root = repo / (cfg.get("root") or find_root() or "manuscript.qmd")
-
-    def git(*args: str) -> str:
-        r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
-        if r.returncode != 0:
-            raise SystemExit(f"git {' '.join(args)} failed: {r.stderr.strip()}")
-        return r.stdout.strip()
-
-    sha = git("rev-parse", "--short=10", "HEAD")
-    dirty = bool(git("status", "--porcelain", "--untracked-files=no", "--", ".",
-                     f":(exclude){cfg.get('reviews_dir', 'reviews')}"))  # ledger edits are not text edits
-    if dirty and not a.allow_dirty:
-        print("uncommitted changes: commit first, so the copy you send can be matched to its text exactly "
-              "when it comes back (or pass --allow-dirty).")
-        return 1
-    tag = sha + ("+dirty" if dirty else "")
-    day = time.strftime("%Y-%m-%d")
-    header = repo / cfg["work_dir"] / "stamp.tex"
-    header.parent.mkdir(exist_ok=True)
-    header.write_text(STAMP_TEX.replace("BUILD", tag).replace("DAY", day))
-    print(f"rendering {root.relative_to(repo)} with the stamp {tag} ...")
-    tex, _ = texdiff.render(repo, root, ["-H", str(header)], python=cfg.get("python"))
-    pdf = texdiff.output_dir(repo) / f"{root.stem}.pdf"
-    sent = repo / cfg.get("reviews_dir", "reviews") / "sent"
-    sent.mkdir(parents=True, exist_ok=True)
-    dest = sent / f"{day}_{sha}.pdf"
-    shutil.copy2(pdf, dest)
-    # The .tex is the baseline `scriptorium diff` marks changes against. Kept, not
-    # re-rendered later: a newer Quarto or template reflows text into false changes.
-    shutil.copy2(tex, dest.with_suffix(".tex"))
-    print(f"stamped review copy: {dest.relative_to(repo)} (build {tag})")
-    print("render again without the stamp before submission; the stamp is only in this copy")
-    return 0
-
-
 def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     ap = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -225,9 +177,6 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     p.add_argument("--style-guide", help="path to the writing style guide the drafter follows")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_init)
-    p = sub.add_parser("send", aliases=["review-build"], help="render the stamped PDF to send a reviewer")
-    p.add_argument("--allow-dirty", action="store_true", help="stamp even with uncommitted changes")
-    p.set_defaults(fn=cmd_review_build)
     p = sub.add_parser("preview", help="quarto preview that also re-renders when an included file is saved")
     p.add_argument("--to", help="html (fastest) or pdf; default: the first format in _quarto.yml")
     p.set_defaults(fn=None)

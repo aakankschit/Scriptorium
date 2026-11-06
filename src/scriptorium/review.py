@@ -1,9 +1,9 @@
 """Turn a reviewer's annotated PDF into a numbered, source-anchored ledger.
 
-    scriptorium intake annotated.pdf --reviewer "Willem Jespers" --round 3
+    scriptorium intake annotated.pdf --from WJ [--round 3]
     scriptorium locate [--round WJ3] [--all]
     scriptorium reply-pdf WJ3 [--author "A. Author"]
-    scriptorium diff WJ3 [--base COMMIT|file.tex]
+    scriptorium diff WJ3 | --for WJ | --since REF  [-o OUT]
 
 `intake` reads every annotation (highlights and their comments, sticky notes,
 free text, carets, strike-outs, ink, reply threads), pairs each sticky note
@@ -25,11 +25,14 @@ marks it `same`, `moved`, `edited` or `gone`.
 its ID and your response threaded under it as a reply, as PDF viewers show
 replies.
 
-`diff` builds the latexdiff PDF of every change since the version the reviewer
-read (added text blue, deleted text red in brackets, line numbers in the
-margin), finds each comment in it, and writes the comment's ID in the margin
-beside it, coloured by status, so open comments show where rework remains.
-The letter and the replied PDF then cite "diff p. 5, line 12" for each comment.
+`diff` builds the latexdiff PDF of every change, in the manuscript and the SI,
+since an earlier version (added text blue, deleted text red in brackets, line
+numbers in the margin). For a round (`diff WJ3`) that is the version the
+reviewer read, and it finds each comment in the diff and writes the comment's
+ID in the margin beside it, coloured by status, so open comments show where
+rework remains; the letter and the replied PDF then cite "diff p. 5, line 12".
+`--for WJ` diffs since the version last sent to WJ (see `scriptorium send`), and
+`--since` since any send, tag or commit.
 
 Run from the manuscript repository's root. `--commit` anchors against the
 sources as they stood at that commit (the version the reviewer read), then
@@ -60,7 +63,9 @@ except ImportError:
 
 from . import __version__ as VERSION
 from . import ledger as L
-from . import texdiff
+from . import sends, texdiff
+from .ledger import initials_of, sent_commit  # noqa: F401  (used here and re-exported)
+from .project import output_dir
 MARKUP = {"Highlight", "Underline", "Squiggly", "StrikeOut"}
 POINT = {"Text", "FreeText", "Caret"}
 PAIR_REACH = 80.0  # points: how far a sticky note may sit from the highlight it explains
@@ -566,11 +571,6 @@ def read_annotations(doc, author: str | None) -> list[Raw]:
 # intake
 # ---------------------------------------------------------------------------
 
-def initials_of(name: str) -> str:
-    parts = [p for p in re.split(r"[\s.]+", name) if p and p[0].isupper()]
-    return (parts[0][0] + parts[-1][0]).upper() if len(parts) >= 2 else (name[:2] or "RV").upper()
-
-
 def git_describe(commit: str | None) -> dict:
     def run(*args):
         r = subprocess.run(["git", *args], capture_output=True, text=True)
@@ -636,8 +636,17 @@ def cmd_intake(a) -> int:
     if not raws:
         print("no annotations found", file=sys.stderr)
         return 1
-    reviewer = a.reviewer or next((r.author for r in raws if r.author), "") or "Reviewer"
+    if a.from_:
+        root = (Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")).resolve()
+        person = sends.coauthors(L.settings(), Path.cwd(), root).get(a.from_.upper()) or {}
+        a.initials = a.initials or a.from_
+        a.reviewer = a.reviewer or person.get("name")
+    reviewer = a.reviewer or next((r.author for r in raws if r.author), "") or a.initials or "Reviewer"
     initials = (a.initials or initials_of(reviewer)).upper()
+    sent = sends.find_send(sends.load_registry(a.reviews_dir)["sends"], a.commit) if a.commit else None
+    if sent:
+        print(f"  sent {sent['id']} to {', '.join(sent['to'])}"
+              + ("" if initials in sent["to"] else f"; these comments are by {initials} (pass --from to correct)"))
     prior = [d for d in (L.load(p) for p in L.rounds(a.reviews_dir)) if d["round"]["initials"] == initials]
     rnd = a.round or (max((d["round"]["round"] for d in prior), default=0) + 1)
     prefix = f"{initials}{rnd}"
@@ -852,56 +861,9 @@ LEGEND = ("Changes since {base}, the version reviewed: added text blue, deleted 
           "Margin IDs mark review comments: red open, amber partial or deferred, green resolved, grey declined.")
 
 
-def sent_commit(rnd: dict) -> str | None:
-    if rnd.get("sent"):
-        return rnd["sent"]
-    m = rnd.get("matched_against") or {}
-    return m.get("commit") if str(m.get("describe", "")).startswith("the sources at commit") else None
-
-
 def git_out(*args: str, cwd: Path | None = None) -> str:
     r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=cwd)
     return r.stdout.strip() if r.returncode == 0 else ""
-
-
-def baseline_tex(base: str, reviews_dir: Path, repo: Path, root: Path, work: Path) -> tuple[Path, str]:
-    """The .tex of the version the reviewer read: the copy review-build kept, else that
-    commit rendered again in a temporary worktree."""
-    if base.endswith(".tex"):
-        return Path(base).expanduser().resolve(), base
-    full = git_out("rev-parse", f"{base}^{{commit}}")
-    if not full:
-        raise SystemExit(f"{base} is not a commit in this repository; pass --base with the commit "
-                         "(or the .tex) the reviewer's PDF was built from")
-    for t in sorted((reviews_dir / "sent").glob("*.tex"), reverse=True):
-        tag = t.stem.rsplit("_", 1)[-1]
-        if len(tag) >= 7 and full.startswith(tag):
-            return t, f"{t} (kept when it was sent)"
-    wt = work / "base"
-    if wt.exists():
-        git_out("worktree", "remove", "--force", str(wt))
-    if subprocess.run(["git", "worktree", "add", "--detach", str(wt), full], capture_output=True).returncode:
-        raise SystemExit(f"could not check out {base} into a worktree")
-    try:
-        # Only the text matters; figures come from the current tree when the diff compiles.
-        for d in {"figures", L.settings().get("figures", {}).get("dir", "figures")}:
-            if not (repo / d).is_dir():
-                continue
-            (wt / d).mkdir(parents=True, exist_ok=True)
-            for f in (repo / d).rglob("*"):
-                dest = wt / d / f.relative_to(repo / d)
-                if f.is_file() and not dest.exists():
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.symlink_to(f.resolve())
-        print(f"  no .tex was kept for {base}; rendering it again (cells not run) ...")
-        tex, _ = texdiff.render(wt, wt / root.relative_to(repo), ["--no-execute", "-M", "echo:false"],
-                                python=L.settings().get("python"))
-        out = work / "base.tex"
-        shutil.copy2(tex, out)
-    finally:
-        git_out("worktree", "remove", "--force", str(wt))
-    return out, (f"{base}, rendered again now (no .tex was kept when it was sent, so any Quarto or "
-                 "template change since then shows as changed text too)")
 
 
 def colour_rects(page, test) -> list[pymupdf.Rect]:
@@ -982,42 +944,97 @@ class DiffText:
         return near[1] if near and abs(near[0] - y) < rect.height else None
 
 
+def safe_label(ref: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", Path(ref).stem if ref.endswith(".tex") else ref).strip("-") or "base"
+
+
 def cmd_diff(a) -> int:
     repo = Path.cwd()
-    rd = next((r for r in L.rounds(a.reviews_dir) if a.round in (r.name, L.load(r)["round"]["prefix"])), None)
-    if rd is None:
-        print(f"error: no round {a.round} under {a.reviews_dir}/", file=sys.stderr)
-        return 1
-    data = L.load(rd)
-    rnd = data["round"]
-    base = a.base or sent_commit(rnd)
-    if not base:
-        print(f"error: {rnd['prefix']} does not record which commit the reviewer read (its PDF had no "
-              "Scriptorium stamp). Pass --base COMMIT, or --base path/to/the-sent.tex.", file=sys.stderr)
-        return 1
+    cfg = L.settings()
     root = (Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")).resolve()
-    work = repo / L.settings().get("work_dir", ".scriptorium") / "diff"
-    work.mkdir(parents=True, exist_ok=True)
-    old, old_note = baseline_tex(base, a.reviews_dir, repo, root, work)
-    print(f"  baseline: {old_note}")
+    docs = sends.documents(cfg, repo, root)
+    reviews_dir = a.reviews_dir.resolve()
+    rd = data = rnd = None
+    if a.round:
+        rd = next((r for r in L.rounds(a.reviews_dir) if a.round in (r.name, L.load(r)["round"]["prefix"])), None)
+        if rd is None:
+            print(f"error: no round {a.round} under {a.reviews_dir}/", file=sys.stderr)
+            return 1
+        data = L.load(rd)
+        rnd = data["round"]
+        base = a.since or sent_commit(rnd)
+        if not base:
+            print(f"error: {rnd['prefix']} does not record which commit the reviewer read (its PDF had no "
+                  "Scriptorium stamp). Pass --since COMMIT, or --since path/to/the-sent.tex.", file=sys.stderr)
+            return 1
+        out = rd / "diff.pdf"
+    elif a.for_:
+        ini = a.for_.upper()
+        prev = sends.last_send_to(sends.load_registry(reviews_dir)["sends"], ini)
+        if prev is None:
+            print(f"error: nothing has been sent to {ini} ({a.reviews_dir}/{sends.REGISTRY}); "
+                  "`scriptorium diff --since COMMIT` diffs against any commit", file=sys.stderr)
+            return 1
+        base = prev["id"]
+        out = Path(a.out) if a.out else output_dir(repo) / f"diff-for-{ini}.pdf"
+    elif a.since:
+        base = a.since
+        out = Path(a.out) if a.out else output_dir(repo) / f"diff-since-{safe_label(a.since)}.pdf"
+    else:
+        print("error: diff what? Give a round (WJ3), --for WJ (since what WJ last read) or --since REF "
+              "(a send, tag or commit)", file=sys.stderr)
+        return 1
 
-    head = git_out("rev-parse", "--short=10", "HEAD")
+    work = repo / cfg.get("work_dir", ".scriptorium")
+    b = sends.baseline(base, repo, reviews_dir, docs, work / "tex", cfg)
+    for n in b["notes"]:
+        print(f"  baseline: {n}")
+    head = git_out("rev-parse", "HEAD")
     # The ledger itself is not the manuscript: edits under reviews/ do not make the text dirty.
     dirty = bool(git_out("status", "--porcelain", "--untracked-files=no", "--", ".", f":(exclude){a.reviews_dir}"))
-    tag = (head or "working-tree") + ("+dirty" if dirty else "")
-    print(f"  rendering the current text ({tag}) ...")
-    tex, engine = texdiff.render(repo, root, python=L.settings().get("python"))
-    new = work / "new.tex"
-    shutil.copy2(tex, new)
-    base_short = git_out("rev-parse", "--short=10", base) if not base.endswith(".tex") else Path(base).stem
-    stamp = f"scriptorium build {tag} {date.today().isoformat()} diff from {base_short}"
-    counts = texdiff.build(old, new, tex.parent, rd, engine=engine, stamp=stamp, lineno=not a.no_lineno)
-    print(f"  latexdiff: {counts['added']} additions, {counts['deleted']} deletions")
+    tag = (head[:10] or "working-tree") + ("+dirty" if dirty else "")
+    if rd is None and head and not dirty and b["commit"] and \
+            not sends.text_changed(repo, b["commit"], head, reviews_dir):
+        print(f"nothing has changed since {b['label']}: the text is the same as the current commit's")
+        return 0
+
+    new: dict[str, tuple[Path, Path]] = {}
+    engine = None
+    for d in docs:
+        if d.stem not in b["texs"]:
+            continue
+        print(f"  rendering {d.name} as it is now ({tag}) ...", flush=True)
+        tex, eng = texdiff.render(repo, d, python=cfg.get("python"))
+        engine = engine or eng
+        kept = work / "diff" / f"new-{d.stem}.tex"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(tex, kept)
+        new[d.stem] = (kept, tex.parent)
+    stamp = f"scriptorium build {tag} {date.today().isoformat()} diff from {b['label']}"
+    titles = {d.stem: sends.title_of(d, root) for d in docs}
+    counts = sends.build_diff(b["texs"], new, out, work / "diff", titles, engine=engine or "lualatex",
+                              stamp=stamp, lineno=not a.no_lineno)
+    print(f"  latexdiff: {counts['added']} additions, {counts['deleted']} deletions"
+          + (f" ({', '.join(counts['documents'])})" if len(counts["documents"]) > 1 else ""))
     for e in counts["tex_errors"][:3]:
         print(f"  TeX: {e}")
+    if head and not dirty:   # the baseline for a later diff against this commit, if this one goes out
+        sends.cache_texs(work / "tex", head, {stem: t for stem, (t, _) in new.items()})
+
+    if rd is None:
+        doc = pymupdf.open(out)
+        sends.put_legend(doc[0], sends.DIFF_LEGEND.format(base=b["label"], who=f"{a.for_.upper()} last"
+                                                          if a.for_ else "you"))
+        doc.save(str(out) + ".tmp", garbage=3, deflate=True)
+        doc.close()
+        os.replace(str(out) + ".tmp", out)
+        print(f"diff since {b['label']} -> {os.path.relpath(out)}")
+        if dirty:
+            print("  built from uncommitted edits")
+        return 0
 
     # Find each comment in the diff: its sentence as it reads now, else as the reviewer read it.
-    doc = pymupdf.open(rd / "diff.pdf")
+    doc = pymupdf.open(out)
     dt = DiffText(doc)
     located, missing = [], []
     for c in data["comments"]:
@@ -1064,18 +1081,15 @@ def cmd_diff(a) -> int:
             x += wdt + 3
     first = doc[0]
     first.insert_textbox(pymupdf.Rect(dt.left[0], 14, first.rect.width - dt.left[0], 40),
-                         LEGEND.format(base=base_short), fontsize=6.5, fontname="helv", color=(0.3, 0.3, 0.3))
+                         LEGEND.format(base=b["label"]), fontsize=6.5, fontname="helv", color=(0.3, 0.3, 0.3))
     doc.save(rd / "diff.pdf.tmp", garbage=3, deflate=True)
     doc.close()
     os.replace(rd / "diff.pdf.tmp", rd / "diff.pdf")
 
-    rnd["diff"] = {"pdf": "diff.pdf", "base": base_short, "new": tag, "built": datetime.now().isoformat(timespec="seconds"),
-                   "added": counts["added"], "deleted": counts["deleted"], "sources": L.source_hash()}
+    rnd["diff"] = {"pdf": "diff.pdf", "base": b["label"], "new": tag, "built": datetime.now().isoformat(timespec="seconds"),
+                   "added": counts["added"], "deleted": counts["deleted"], "documents": counts["documents"],
+                   "sources": L.source_hash()}
     L.save(rd, data)
-    if head and not dirty:
-        keep = a.reviews_dir / "sent" / f"{date.today().isoformat()}_{head}.tex"
-        keep.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(new, keep)   # the baseline for the next round, if this diff goes out
 
     live = [c for c in data["comments"] if c["status"] != "duplicate"]
     print(f"{rnd['prefix']}: diff.pdf -> {rd}/diff.pdf; {len([c for c in located if c['status'] != 'duplicate'])} "
@@ -1100,6 +1114,8 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
 
     p = sub.add_parser("intake", help="extract, number, crop and anchor an annotated PDF")
     p.add_argument("pdf")
+    p.add_argument("--from", dest="from_", metavar="INITIALS",
+                   help="the coauthor, by initials (WJ); the name comes from _authors.yml or [coauthors]")
     p.add_argument("--reviewer", help="full name (default: the annotations' author)")
     p.add_argument("--initials", help="ID prefix letters (default: from the name)")
     p.add_argument("--round", type=int, help="this reviewer's round number (default: next)")
@@ -1118,9 +1134,13 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     p.add_argument("--author", default="Author response", help="name shown on the replies")
     p.set_defaults(fn=cmd_reply_pdf)
 
-    p = sub.add_parser("diff", help="latexdiff PDF since the version the reviewer read, comments marked")
-    p.add_argument("round", help="round prefix (WJ3) or folder name")
-    p.add_argument("--base", help="the commit (or the .tex) the reviewer read (default: the round's stamp)")
+    p = sub.add_parser("diff", help="latexdiff PDF of the manuscript and SI since an earlier version")
+    p.add_argument("round", nargs="?", help="a round (WJ3): since the version its reviewer read, comment IDs in the margin")
+    p.add_argument("--for", dest="for_", metavar="INITIALS", help="since the version last sent to this coauthor")
+    p.add_argument("--since", "--base", dest="since", metavar="REF",
+                   help="since a send (2026-11-05), tag, commit, or a kept .tex")
+    p.add_argument("-o", "--out", help="where the PDF goes (default: _output/diff-for-WJ.pdf, diff-since-REF.pdf; "
+                   "a round's own folder for a round)")
     p.add_argument("--no-lineno", action="store_true", help="no line numbers in the margin")
     p.set_defaults(fn=cmd_diff)
 

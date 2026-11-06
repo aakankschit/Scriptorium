@@ -113,6 +113,20 @@ def locate_id(reviews_dir: Path, cid: str):
     sys.exit(f"error: no comment {cid} under {reviews_dir}/")
 
 
+def initials_of(name: str) -> str:
+    """WJ for Willem Jespers, DM for David L. Mobley: the letters comment IDs start with."""
+    parts = [p for p in re.split(r"[\s.]+", name) if p and p[0].isupper()]
+    return (parts[0][0] + parts[-1][0]).upper() if len(parts) >= 2 else (name[:2] or "RV").upper()
+
+
+def sent_commit(rnd: dict) -> str | None:
+    """The commit a round's reviewer read: the stamp on their PDF, or --commit at intake."""
+    if rnd.get("sent"):
+        return rnd["sent"]
+    m = rnd.get("matched_against") or {}
+    return m.get("commit") if str(m.get("describe", "")).startswith("the sources at commit") else None
+
+
 def where(c: dict) -> tuple[str | None, int | None]:
     cur = c.get("current") or {}
     anc = c.get("anchor") or {}

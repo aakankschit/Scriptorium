@@ -72,10 +72,17 @@ scriptorium preview                              # live preview that re-renders 
 uv run quarto render manuscript.qmd --to pdf     # -> _output/manuscript.pdf
 scriptorium fig run sections/_results.qmd fig-example   # one figure in about a second
 scriptorium fig check                            # after a render: references, images, sizes
-scriptorium send                                 # the stamped copy to send coauthors
-scriptorium intake annotated.pdf --reviewer "Name"      # their comments, numbered and anchored
+scriptorium send --to WJ,DM -m "what this is"   # stamp, tag and record a version, with a diff for each
+scriptorium status                               # who has which version; whose comments are back
+scriptorium diff --for WJ                        # every change since WJ last read it (manuscript and SI)
+scriptorium intake annotated.pdf --from WJ       # their comments, numbered and anchored
 scriptorium ledger list --open                   # work through them
 ```
+
+Coauthors are known by the initials their comment IDs use (WJ3.08), taken from the
+names in `_authors.yml`; anyone else goes under `[coauthors.XX]` in `scriptorium.toml`.
+Never edit `reviews/sends.json` or `reviews/sent/` by hand: they record exactly what
+each person was sent, and every later diff is built against them.
 
 `uv run` matters for a bare `quarto render`: it puts this paper's `.venv` first, so Quarto runs the cells with the right Python. Scriptorium commands find it from `scriptorium.toml`.
 

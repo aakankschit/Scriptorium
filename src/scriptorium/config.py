@@ -9,6 +9,7 @@ Every key is optional; a repository without the file gets the defaults below,
 which match the layout `scriptorium new` scaffolds.
 
     root = "manuscript.qmd"          # the root document (default: found by its includes)
+    si = "SI.qmd"                    # the Supporting Information (default: SI.qmd if it exists; "" for none)
     reviews_dir = "reviews"
     python = ".venv/bin/python"      # the interpreter Quarto's Jupyter kernel uses (relative: to the repo)
     journal = "rsc"                  # a profile in scriptorium's data/profiles/ folder
@@ -20,6 +21,10 @@ which match the layout `scriptorium new` scaffolds.
     data_dirs = ["outputs"]          # where load() looks for summary tables
     lib = "code/figlib.py"           # the paper's copy of the figure helpers
     max_cell_seconds = 10            # a figure cell slower than this is flagged
+
+    [coauthors.WJ]                   # people you send versions to, by the initials comment IDs use
+    name = "Willem Jespers"          # (the authors in _authors.yml are found without this)
+    email = "w.jespers@example.org"
 
     [journal_profile]                # written by `scriptorium init`; overrides the named profile
     ...
@@ -42,6 +47,7 @@ PROFILES = PACKAGE_DATA / "profiles"
 
 DEFAULTS: dict = {
     "root": None,
+    "si": None,
     "reviews_dir": "reviews",
     "python": None,
     "journal": None,
@@ -53,6 +59,7 @@ DEFAULTS: dict = {
         "lib": "code/figlib.py",
         "max_cell_seconds": 10,
     },
+    "coauthors": {},
 }
 
 

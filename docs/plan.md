@@ -188,8 +188,9 @@ Each phase is one commit or PR, and I'll check in with you between phases.
    - `copier.yml` plus `template/`, `scaffold.py` (`new`, `update`), and doctor checks for LFS, env, secrets and large files.
    - As built: the template lives in the package (`src/scriptorium/data/template/`) so it ships in the wheel; the root `copier.yml` points into it for git sources. Journal profiles, CSLs and figlib each have one source, pulled in by Jinja includes.
    - Done when a fresh scaffold passes doctor and renders a PDF that includes the example figure cell.
-3. **Sends and per-coauthor diffs.**
+3. **Sends and per-coauthor diffs.** *(done: branch `phase-3-sends`)*
    - `sends.py`, tags, `diff --since/--for`, SI included in diffs, `status`.
+   - As built: one review PDF per send (manuscript, then SI, bookmarked), stamped by PyMuPDF after rendering rather than through Quarto's `-H`, which replaced each paper's own `include-in-header`. The record is committed; the tag points at the text sent. "Same version" means the same text outside `reviews/`, since recording a send is itself a commit. Renders of clean commits are cached in `.scriptorium/tex/` as baselines. `intake --from WJ` takes the name from `_authors.yml` or `[coauthors]`. `--formats docx,gdoc` and `--share` move to Phases 4 and 5, beside the intake and publish code they serve.
 4. **Responses and Google publish.**
    - Comment/response table, combined send table, docx output.
    - `publish/gdocs.py` with `google login` and in-place updates.

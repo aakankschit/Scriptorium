@@ -72,13 +72,15 @@ def test_review_round(kernel_python, e2e_env):
     for cmd in (["git", "init", "-q"], ["git", "config", "user.email", "t@example.org"],
                 ["git", "config", "user.name", "Test"], ["git", "add", "-A"], ["git", "commit", "-qm", "draft 1"]):
         run(cmd, paper)
-    run([*CLI, "send"], paper)
-    copies = list((paper / "reviews" / "sent").glob("*.pdf"))
+    sha = run(["git", "rev-parse", "--short=10", "HEAD"], paper).stdout.strip()
+    run([*CLI, "send", "--to", "AR"], paper)
+    sent = json.loads((paper / "reviews" / "sends.json").read_text())["sends"]
+    folder = paper / "reviews" / sent[0]["dir"]
+    copies = list(folder.glob("*.pdf"))
     expect(len(copies) == 1, f"send kept a stamped copy: {[c.name for c in copies]}")
     stamp = run(["pdftotext", copies[0], "-"], paper).stdout
-    sha = run(["git", "rev-parse", "--short=10", "HEAD"], paper).stdout.strip()
     expect(f"scriptorium build {sha}" in stamp, "the copy carries the commit stamp")
-    expect(copies[0].with_suffix(".tex").exists(), "send kept the .tex beside it, as the diff baseline")
+    expect((folder / "manuscript.tex").exists(), "send kept the .tex beside it, as the diff baseline")
 
     print("the reviewer annotates; the author keeps editing")
     ann = paper / "annotated-by-ada.pdf"
@@ -202,7 +204,8 @@ def test_review_round(kernel_python, e2e_env):
         run(cmd, paper)
     sha2 = run(["git", "rev-parse", "--short=10", "HEAD"], paper).stdout.strip()
     run(rev + ["diff", "AR1"], paper)
-    expect(any(p.stem.endswith(sha2) for p in (paper / "reviews" / "sent").glob("*.tex")),
+    full2 = run(["git", "rev-parse", "HEAD"], paper).stdout.strip()
+    expect((paper / ".scriptorium" / "tex" / full2 / "manuscript.tex").exists(),
            "a diff built from a commit keeps that .tex as the next round's baseline")
     ann2 = paper / "diff-annotated.pdf"
     run([py, "-c",
@@ -223,7 +226,7 @@ def test_review_round(kernel_python, e2e_env):
            f"(got {(c2[0]['anchor'] or {}).get('line') if c2 else None})")
 
     print("a round sent before .tex files were kept")
-    kept = next((paper / "reviews" / "sent").glob(f"*_{sha}.tex"))
+    kept = folder / "manuscript.tex"
     kept.rename(paper / "kept.tex.bak")
     out = run(rev + ["diff", "AR1"], paper).stdout
     expect("rendering it again" in out and (rd.parent / "diff.pdf").exists(),
