@@ -1,5 +1,7 @@
-"""Shared fixtures. The end-to-end tests need git, Quarto, LaTeX with latexdiff, and a
-Python for Quarto's Jupyter kernel with matplotlib, pandas and jupyter-cache. Point
+"""Shared fixtures. `paper` is a small git paper, and `fake_tex` and `diffs` stand
+in for Quarto and latexdiff, for the bookkeeping tests. The end-to-end tests use
+the real tools: git, Quarto, LaTeX with latexdiff, and a Python for Quarto's
+Jupyter kernel with matplotlib, pandas and jupyter-cache. Point
 SCRIPTORIUM_TEST_PYTHON at that interpreter; without it, the one `quarto check`
 reports is tried. Anything missing skips the end-to-end tests, never fails them."""
 
@@ -12,7 +14,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pymupdf
 import pytest
+
+from scriptorium import texdiff
+from scriptorium.project import walk_includes
 
 TESTS = Path(__file__).resolve().parent
 FIXTURE = TESTS / "fixture-paper"
@@ -52,3 +58,112 @@ def e2e_env(kernel_python: str) -> dict:
     """The environment every end-to-end subprocess runs in: Quarto uses the kernel
     Python, whatever the shell's default python3 is."""
     return {**os.environ, "QUARTO_PYTHON": kernel_python}
+
+
+# ---------------------------------------------------------------------------
+# A small paper, with Quarto and latexdiff stood in for
+# ---------------------------------------------------------------------------
+
+AUTHORS = """\
+author:
+  - name: Lead Author
+  - name: Willem Jespers
+    email: wj@example.org
+  - name: David L. Mobley
+  - name: Pat Coauthor
+"""
+INTRO = "# Introduction {#sec-intro}\n\nAdaptive selection recovers more top compounds than legacy selection.\n" \
+        "The advantage grows as the recovery window widens.\n"
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def paper(tmp_path, monkeypatch) -> Path:
+    for k, v in (("GIT_AUTHOR_NAME", "Lead Author"), ("GIT_AUTHOR_EMAIL", "lead@example.org"),
+                 ("GIT_COMMITTER_NAME", "Lead Author"), ("GIT_COMMITTER_EMAIL", "lead@example.org")):
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("SCRIPTORIUM_REVIEWS_DIR", raising=False)
+    repo = tmp_path / "my-paper"
+    (repo / "sections" / "si").mkdir(parents=True)
+    (repo / "_quarto.yml").write_text("project:\n  output-dir: _output\nmetadata-files:\n  - _authors.yml\n")
+    (repo / "_authors.yml").write_text(AUTHORS)
+    (repo / "scriptorium.toml").write_text('root = "manuscript.qmd"\nreviews_dir = "reviews"\n\n'
+                                           '[coauthors.XY]\nname = "Xavier Young"\n')
+    (repo / "manuscript.qmd").write_text("---\ntitle: T\n---\n\n{{< include sections/_intro.qmd >}}\n")
+    (repo / "sections" / "_intro.qmd").write_text(INTRO)
+    (repo / "SI.qmd").write_text("---\ntitle: SI\n---\n\n{{< include sections/si/_extra.qmd >}}\n")
+    (repo / "sections" / "si" / "_extra.qmd").write_text("# Extra methods\n\nThe warmup scores a random sample.\n")
+    (repo / ".gitignore").write_text("_output/\n.scriptorium/\n/*.tex\n")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "draft 1")
+    monkeypatch.chdir(repo)
+    return repo
+
+
+def prose(doc: Path) -> list[str]:
+    lines = []
+    for f in walk_includes(doc, resolve=True):
+        text = re.sub(r"^---\n.*?\n---\n", "", f.read_text(), flags=re.S)
+        lines += [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("{{<")]
+    return lines
+
+
+@pytest.fixture
+def fake_tex(monkeypatch) -> list[dict]:
+    """Quarto and latexdiff stand-ins. A render writes <stem>.tex (the document's
+    prose) and a one-page PDF of it; a diff records its old and new .tex."""
+    builds: list[dict] = []
+
+    def render(repo, root, extra=(), python=None):
+        repo, root = Path(repo), Path(root)
+        lines = prose(root)
+        tex = repo / f"{root.stem}.tex"
+        tex.write_text("\\begin{document}\n" + "\n".join(lines) + "\n\\end{document}\n")
+        out = repo / "_output"
+        out.mkdir(exist_ok=True)
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_textbox(pymupdf.Rect(72, 72, 540, 760), "\n".join(lines), fontsize=11, fontname="helv")
+        doc.set_toc([[1, lines[0].lstrip("# ").split(" {")[0], 1]])
+        doc.save(out / f"{root.stem}.pdf")
+        return tex, "lualatex"
+
+    def build(old, new, compile_dir, out_dir, engine="lualatex", stamp=None, lineno=True, name="diff"):
+        builds.append({"old": Path(old).read_text(), "new": Path(new).read_text(), "old_path": Path(old),
+                       "stamp": stamp, "name": name})
+        doc = pymupdf.open()
+        doc.new_page().insert_text((72, 72), f"diff {name}: {stamp}", fontsize=9)
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        doc.save(Path(out_dir) / f"{name}.pdf")
+        return {"added": 2, "deleted": 1, "tex_errors": []}
+
+    monkeypatch.setattr(texdiff, "render", render)
+    monkeypatch.setattr(texdiff, "build", build)
+    monkeypatch.setattr(texdiff, "which", lambda tool, env: f"/usr/bin/{tool}")
+    return builds
+
+
+@pytest.fixture
+def diffs(fake_tex, monkeypatch) -> list[dict]:
+    """A diff stand-in whose PDF is the new text, line by line, added lines in blue."""
+    built: list[dict] = []
+
+    def build(old, new, compile_dir, out_dir, engine="lualatex", stamp=None, lineno=True, name="diff"):
+        before = set(Path(old).read_text().splitlines())
+        lines = [ln for ln in Path(new).read_text().splitlines() if not ln.startswith("\\")]
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((72, 40), f"{stamp}", fontsize=6)
+        for i, ln in enumerate(lines):
+            page.insert_text((72, 90 + 16 * i), ln, fontsize=10, color=(0, 0, 0) if ln in before else (0, 0, 1))
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        doc.save(Path(out_dir) / f"{name}.pdf")
+        built.append({"name": name, "stamp": stamp})
+        return {"added": sum(ln not in before for ln in lines), "deleted": 0, "tex_errors": []}
+
+    monkeypatch.setattr(texdiff, "build", build)
+    return built

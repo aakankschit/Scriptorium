@@ -8,8 +8,8 @@ Copies the fixture into a fresh git repository, sends a stamped review copy
 edits the sources as an author would, then runs intake and checks numbering,
 anchoring against the stamped commit, the carry-forward to the edited text,
 duplicates, reply threads and stray clicks; then every ledger command, the
-diff PDF against the version sent, the response letter citing it, and the
-replied PDF; last, a second round annotated on the diff PDF itself. Needs git,
+diff PDF against the version sent, the response letter citing it, the
+comment/response table and its Word copy, and the replied PDF; last, a second round annotated on the diff PDF itself. Needs git,
 Quarto, a Jupyter kernel and LaTeX (with latexdiff).
 """
 
@@ -176,12 +176,24 @@ def test_review_round(kernel_python, e2e_env):
     expect(marks["red"] > 0 and marks["blue"] > 0, f"deletions red and additions blue ({marks['red']}, {marks['blue']} spans)")
     expect(sorted(marks["ids"]) == sorted(c["id"] for c in live), f"each comment's ID in the margin ({marks['ids']})")
     run(led + ["letter", "AR1"], paper)
-    letter = (rd.parent / "response.md").read_text()
+    letter = (rd.parent / "letter.md").read_text()
     expect("Added: up to 5% of the library." in letter and "Title and abstract" in letter,
            "response letter by section, with the responses")
     expect("| ID | Status | Where |" in letter and f"See diff p. {warm['diff']['page']}, line {warm['diff']['line']}" in letter,
            "the letter indexes every comment and cites its place in the diff")
     expect("removed text shown struck" in letter, "the letter says when the passage was cut")
+
+    print("respond: the comment/response table")
+    out = run(rev + ["respond", "AR1", "--author", "The authors"], paper).stdout
+    print("  " + out.strip().replace("\n", "\n  "))
+    table = (rd.parent / "response.md").read_text()
+    expect("| ID | p. | Section | Comment | Response | Status | Now at |" in table, "response.md has the table's columns")
+    expect(f"diff p. {warm['diff']['page']}, l. {warm['diff']['line']}" in table and "(removed)" in table,
+           "Now at gives each comment's page and line in the diff")
+    expect("| Methods |" in table and "| Title and abstract |" in table, "each row names its section")
+    expect("reusing the diff built" in out, "respond reuses the diff `diff AR1` just built")
+    docx = rd.parent / "response.docx"
+    expect(docx.exists() and docx.stat().st_size > 5000, "and writes a Word copy")
 
     print("reply PDF")
     run(rev + ["reply-pdf", "AR1", "--author", "The authors"], paper)
@@ -203,7 +215,7 @@ def test_review_round(kernel_python, e2e_env):
     for cmd in (["git", "add", "-A"], ["git", "commit", "-qm", "draft 2"]):
         run(cmd, paper)
     sha2 = run(["git", "rev-parse", "--short=10", "HEAD"], paper).stdout.strip()
-    run(rev + ["diff", "AR1"], paper)
+    expect("reusing" not in run(rev + ["diff", "AR1"], paper).stdout, "a new commit means a new diff (its stamp)")
     full2 = run(["git", "rev-parse", "HEAD"], paper).stdout.strip()
     expect((paper / ".scriptorium" / "tex" / full2 / "manuscript.tex").exists(),
            "a diff built from a commit keeps that .tex as the next round's baseline")

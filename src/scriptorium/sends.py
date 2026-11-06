@@ -109,6 +109,15 @@ def title_of(doc: Path, root: Path) -> str:
     return "Supporting Information" if doc.stem.lower() in ("si", "supporting-information", "supplement") else doc.stem
 
 
+def paper_title(repo: Path, root: Path) -> str:
+    """The paper's title: the root's front matter, else _quarto.yml's, else the folder name."""
+    for meta in (front_matter(root), yaml_file(repo / "_quarto.yml")):
+        t = meta.get("title") or (meta.get("book") or {}).get("title") if isinstance(meta, dict) else None
+        if isinstance(t, str) and t.strip():
+            return re.sub(r"\s+", " ", t).strip()
+    return repo.name
+
+
 def front_matter(path: Path) -> dict:
     import yaml
     text = path.read_text(errors="ignore") if path.exists() else ""

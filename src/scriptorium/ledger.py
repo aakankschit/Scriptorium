@@ -8,7 +8,7 @@
     scriptorium ledger anchor WJ3.08 --file sections/_methods.qmd --line 122
     scriptorium ledger groups [--round R]      open comments grouped by paragraph, in document order
     scriptorium ledger view [--round R]        regenerate each round's comments.md
-    scriptorium ledger letter WJ3 [--out FILE] the point-by-point response, by section
+    scriptorium ledger letter WJ3 [--out FILE] the point-by-point letter, by section (letter.md)
 
 Standard library only, so the review pane and any agent can run it cheaply. Each round lives in `<reviews-dir>/<round>/comments.json`;
 `comments.md` beside it is generated from that file and never edited by hand.
@@ -95,6 +95,14 @@ def save(round_dir: Path, data: dict) -> None:
         fh.write("\n")
     os.replace(tmp, path)
     write_view(round_dir, data)
+
+
+def find_round(reviews_dir: Path, ref: str) -> Path | None:
+    """A round's folder, by its prefix (WJ3, any case) or its folder name."""
+    for rd in rounds(reviews_dir):
+        if ref == rd.name or ref.upper() == load(rd)["round"]["prefix"].upper():
+            return rd
+    return None
 
 
 def all_comments(reviews_dir: Path, round_filter: str | None = None):
@@ -405,7 +413,7 @@ def section_title(path: str) -> str:
 
 
 def cmd_letter(a) -> None:
-    rd = next((r for r in rounds(a.reviews_dir) if a.round in (r.name, load(r)["round"]["prefix"])), None)
+    rd = find_round(a.reviews_dir, a.round)
     if rd is None:
         sys.exit(f"error: no round {a.round} under {a.reviews_dir}/")
     data = load(rd)
@@ -464,7 +472,7 @@ def cmd_letter(a) -> None:
         elif f and line and c["status"] in ("applied", "partial"):
             out.append(f">\n> Now at `{f}:{line}`.")
         out.append("")
-    dest = Path(a.out) if a.out else rd / "response.md"
+    dest = Path(a.out) if a.out else rd / "letter.md"
     dest.write_text("\n".join(out) + "\n")
     print(f"wrote {dest}")
 

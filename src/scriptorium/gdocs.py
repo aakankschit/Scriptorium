@@ -1,0 +1,550 @@
+"""Publish response tables to Google Docs, one way: the ledger stays the record,
+and each publish replaces the Doc's text in place (same link, Google keeps the
+earlier versions in its history).
+
+    scriptorium google login --client client_secret.json   once per computer; opens your browser
+    scriptorium google status                               who is signed in
+    scriptorium google check     make a test Doc, replace its text, read it back, bin it
+    scriptorium google logout
+    scriptorium publish WJ3 [--share [WJ,DM]] [--role commenter] [-m MESSAGE] [--dry-run]
+    scriptorium publish 2026-11-05 [...]   the combined table for everyone who read that send
+
+publish runs `scriptorium respond` first, so the table is current, then puts the
+diff PDF and the table (as a Google Doc, linking the diff) in a Drive folder of
+the paper's own. The IDs go in the ledger (comments.json, or sends.json for a
+send), so publishing again updates the same Doc and PDF. Nothing is shared until
+you pass --share: then the reviewer (or whoever you name) is given access as a
+commenter, and Google emails them the link.
+
+Access is the drive.file scope only: Scriptorium can see and change the files it
+made, nothing else in your Drive. The sign-in is kept in
+~/.config/scriptorium/google.json (yours only to read), never in a paper.
+
+This uses Google's own client libraries (google-api-python-client,
+google-auth-oauthlib), the optional [google] part of Scriptorium:
+  uv tool install --reinstall "/path/to/Scriptorium[google]"
+
+Setting up the OAuth client (once):
+  1. https://console.cloud.google.com: create a project (or pick one).
+  2. APIs & Services > Library: turn on the Google Drive API.
+  3. OAuth consent screen (Google Auth Platform): External; add yourself as a test user.
+  4. Clients > Create client > Desktop app. Download its JSON.
+  5. scriptorium google login --client ~/Downloads/client_secret_....json
+While the consent screen's app is in Testing, Google ends the sign-in after
+7 days; log in again, or set the app to In production.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from . import ledger as L
+from . import sends
+
+try:   # the optional [google] extra: Google's own client libraries
+    import google_auth_httplib2
+    import httplib2
+    import requests
+    from google.auth.exceptions import RefreshError, TransportError
+    from google.oauth2.credentials import Credentials
+    from google_auth_oauthlib.flow import InstalledAppFlow, WSGITimeoutError
+    from googleapiclient.discovery import build
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
+    from oauthlib.oauth2.rfc6749.errors import MismatchingStateError, OAuth2Error
+except ImportError:
+    GOOGLE = False
+else:
+    GOOGLE = True
+
+SCOPE = "https://www.googleapis.com/auth/drive.file"
+AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
+TOKEN_URI = "https://oauth2.googleapis.com/token"
+REVOKE_URI = "https://oauth2.googleapis.com/revoke"
+GDOC = "application/vnd.google-apps.document"
+FOLDER = "application/vnd.google-apps.folder"
+PDF = "application/pdf"
+FIELDS = "id,name,mimeType,webViewLink,trashed,modifiedTime"
+CLIENT_KEYS = ("client_id", "client_secret", "auth_uri", "token_uri")
+ROLES = ("commenter", "reader", "writer")
+RETRIES = 3   # Google's client retries 429s, 5xx and dropped connections, with backoff
+INSTALL = ("Google Drive needs Google's client libraries, the optional [google] part of Scriptorium:\n"
+           "  uv tool install --reinstall \"/path/to/Scriptorium[google]\"    (or: pip install \"scriptorium[google]\")")
+EXPIRED = "error: your Google sign-in has expired or was withdrawn: scriptorium google login"
+
+
+def need_google() -> None:
+    if not GOOGLE:
+        raise SystemExit("error: " + INSTALL)
+
+
+# ---------------------------------------------------------------------------
+# The sign-in, kept outside any paper
+# ---------------------------------------------------------------------------
+
+def config_dir() -> Path:
+    if os.environ.get("SCRIPTORIUM_CONFIG_DIR"):
+        return Path(os.environ["SCRIPTORIUM_CONFIG_DIR"])
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "scriptorium"
+
+
+def store_path() -> Path:
+    return config_dir() / "google.json"
+
+
+def load_store() -> dict:
+    try:
+        return json.loads(store_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_store(data: dict) -> None:
+    """Written readable by you only: it holds a token that can change the files Scriptorium made."""
+    d = config_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    tmp = d / ".google.json.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(data, fh, indent=1)
+    os.replace(tmp, store_path())
+
+
+def signed_in_store(s: dict) -> bool:
+    return bool((s.get("credentials") or {}).get("refresh_token"))
+
+
+def read_client(path: str) -> dict:
+    p = Path(path).expanduser()
+    try:
+        d = json.loads(p.read_text())
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"error: cannot read the OAuth client file {p}: {e}")
+    if "installed" not in d:
+        kind = "a Web application" if "web" in d else "not a Google OAuth client"
+        raise SystemExit(f"error: {p.name} is {kind} file. Create a client of type Desktop app and download its JSON.")
+    c = d["installed"]
+    if not c.get("client_id") or not c.get("client_secret"):
+        raise SystemExit(f"error: {p.name} has no client_id or client_secret")
+    return {"client_id": c["client_id"], "client_secret": c["client_secret"],
+            "auth_uri": c.get("auth_uri") or AUTH_URI, "token_uri": c.get("token_uri") or TOKEN_URI}
+
+
+# ---------------------------------------------------------------------------
+# Errors, said in terms of what to do
+# ---------------------------------------------------------------------------
+
+def explain(status: int, data: bytes) -> str:
+    try:
+        e = json.loads(data).get("error") or {}
+    except (ValueError, AttributeError):
+        e = {}
+    e = e if isinstance(e, dict) else {"message": str(e)}
+    msg = e.get("message") or data[:200].decode("utf-8", "replace")
+    reasons = {x.get("reason") for x in e.get("errors") or [] if isinstance(x, dict)}
+    reasons |= {x.get("reason") for x in e.get("details") or [] if isinstance(x, dict)}
+    if reasons & {"accessNotConfigured", "SERVICE_DISABLED"}:
+        return ("error: the Google Drive API is not turned on in the Cloud project of your OAuth client. Turn it on "
+                "at https://console.cloud.google.com/apis/library/drive.googleapis.com, wait a minute, try again.")
+    if status == 403 and reasons & {"insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}:
+        return "error: the sign-in does not allow Drive access: scriptorium google login, and tick the Drive box"
+    return f"error: Google Drive answered {status}: {msg}"
+
+
+def unreachable(e: Exception) -> str:
+    if "CERTIFICATE_VERIFY_FAILED" in str(e):
+        return (f"error: could not verify Google's certificate ({e}). On a network that re-signs traffic, point "
+                "HTTPLIB2_CA_CERTS and REQUESTS_CA_BUNDLE at its CA bundle.")
+    return f"error: could not reach Google: {e}"
+
+
+# ---------------------------------------------------------------------------
+# Drive, through Google's client
+# ---------------------------------------------------------------------------
+
+def transport():
+    """The HTTP connection Google's client uses (tests put a stand-in here)."""
+    return httplib2.Http(timeout=120)
+
+
+class Drive:
+    def __init__(self, store: dict):
+        need_google()
+        self.store = store
+        self.creds = Credentials.from_authorized_user_info(store["credentials"], [SCOPE])
+        http = google_auth_httplib2.AuthorizedHttp(self.creds, http=transport())   # refreshes on expiry and on 401
+        self.api = build("drive", "v3", http=http, cache_discovery=False, static_discovery=True)
+
+    @classmethod
+    def signed_in(cls) -> "Drive":
+        need_google()
+        s = load_store()
+        if not signed_in_store(s):
+            raise SystemExit("error: not signed in to Google. Run `scriptorium google login --client FILE` "
+                             "(`scriptorium google -h` explains where the file comes from).")
+        return cls(s)
+
+    def run(self, request, missing_ok: bool = False):
+        try:
+            return request.execute(num_retries=RETRIES)
+        except HttpError as e:
+            if missing_ok and e.resp.status == 404:
+                return None
+            raise SystemExit(explain(e.resp.status, e.content)) from None
+        except RefreshError as e:
+            raise SystemExit(EXPIRED if "invalid_grant" in str(e) else f"error: Google refused the sign-in: {e}") from None
+        except (TransportError, httplib2.HttpLib2Error, OSError) as e:
+            raise SystemExit(unreachable(e)) from None
+        finally:
+            self.keep_token()
+
+    def keep_token(self) -> None:
+        """Save a refreshed access token, so the next command does not refresh it again."""
+        if self.creds.token and self.creds.token != self.store["credentials"].get("token"):
+            self.store["credentials"] = json.loads(self.creds.to_json())
+            save_store(self.store)
+
+    def get(self, fid: str | None) -> dict | None:
+        """The file, or None if it is gone or in the bin."""
+        if not fid:
+            return None
+        f = self.run(self.api.files().get(fileId=fid, fields=FIELDS), missing_ok=True)
+        return None if not f or f.get("trashed") else f
+
+    def folder(self, name: str) -> dict:
+        return self.run(self.api.files().create(body={"name": name, "mimeType": FOLDER}, fields=FIELDS))
+
+    def put(self, path: Path, name: str, mime: str, *, parent: str | None = None, as_doc: bool = False,
+            fid: str | None = None) -> dict:
+        """Upload `path` as a new file in `parent`, or as the new content of `fid`.
+        With `as_doc`, Drive converts it to a Google Doc (on update too, so the
+        Doc keeps its ID and link). Resumable, so a large diff PDF goes up too."""
+        meta: dict = {"name": name}
+        if as_doc:
+            meta["mimeType"] = GDOC
+        media = MediaFileUpload(str(path), mimetype=mime, resumable=True)
+        if fid:
+            return self.run(self.api.files().update(fileId=fid, body=meta, media_body=media, fields=FIELDS))
+        if parent:
+            meta["parents"] = [parent]
+        return self.run(self.api.files().create(body=meta, media_body=media, fields=FIELDS))
+
+    def share(self, fid: str, email: str, role: str, message: str | None = None) -> dict:
+        extra = {"emailMessage": message} if message else {}
+        return self.run(self.api.permissions().create(
+            fileId=fid, body={"type": "user", "role": role, "emailAddress": email},
+            sendNotificationEmail=True, fields="id,role,emailAddress", **extra))
+
+    def export_text(self, fid: str) -> str:
+        return self.run(self.api.files().export(fileId=fid, mimeType="text/plain")).decode("utf-8", "replace")
+
+    def trash(self, fid: str) -> None:
+        self.run(self.api.files().update(fileId=fid, body={"trashed": True}, fields="id,trashed"))
+
+    def about(self) -> dict:
+        return (self.run(self.api.about().get(fields="user(displayName,emailAddress)")) or {}).get("user") or {}
+
+
+# ---------------------------------------------------------------------------
+# google login | status | check | logout
+# ---------------------------------------------------------------------------
+
+def sign_in(client: dict, open_browser: bool = True, timeout: float = 300) -> dict:
+    """Google's installed-app flow (google-auth-oauthlib): a browser sign-in that
+    redirects to a one-shot server on 127.0.0.1, with PKCE."""
+    need_google()
+    flow = InstalledAppFlow.from_client_config({"installed": client}, scopes=[SCOPE])
+    relax = os.environ.get("OAUTHLIB_RELAX_TOKEN_SCOPE")
+    os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"   # a narrower grant is reported below, not raised mid-exchange
+    try:
+        creds = flow.run_local_server(
+            host="127.0.0.1", port=0, open_browser=open_browser, timeout_seconds=timeout,
+            authorization_prompt_message="Sign in to Google in your browser. If it does not open, go to:\n\n  {url}\n",
+            success_message="Scriptorium has Google's answer. You can close this tab and go back to the terminal.",
+            access_type="offline", prompt="select_account consent")   # always ask which account: many have two
+    except WSGITimeoutError:
+        raise SystemExit(f"error: no answer from the browser in {int(timeout)} s; run `scriptorium google login` again.\n"
+                         "If Google showed 'Access blocked', that account cannot use this OAuth client: an Internal "
+                         "app takes only its organisation's accounts (a personal Gmail needs the app External, "
+                         "under Google Auth Platform > Audience), and an External app in Testing takes only its "
+                         "test users.")
+    except MismatchingStateError:
+        raise SystemExit("error: the browser's answer was not for this sign-in; run `scriptorium google login` again")
+    except OAuth2Error as e:
+        raise SystemExit(f"error: Google sign-in did not complete ({e.error})")
+    except requests.RequestException as e:
+        raise SystemExit(unreachable(e))
+    finally:
+        if relax is None:
+            os.environ.pop("OAUTHLIB_RELAX_TOKEN_SCOPE", None)
+        else:
+            os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = relax
+    granted = creds.granted_scopes
+    granted = granted.split() if isinstance(granted, str) else list(granted or [])
+    if SCOPE not in granted:
+        raise SystemExit("error: Drive access was not allowed (the box on Google's consent page was unticked); "
+                         "run `scriptorium google login` again and allow it")
+    if not creds.refresh_token:
+        raise SystemExit("error: Google gave no refresh token; remove Scriptorium's access at "
+                         "https://myaccount.google.com/permissions and log in again")
+    return {**client, "credentials": json.loads(creds.to_json())}
+
+
+def revoke(token: str) -> bool:
+    try:
+        resp, _ = transport().request(REVOKE_URI, "POST", body=urllib.parse.urlencode({"token": token}),
+                                      headers={"Content-Type": "application/x-www-form-urlencoded"})
+    except (httplib2.HttpLib2Error, OSError):
+        return False
+    return resp.status == 200
+
+
+def cmd_login(a) -> int:
+    need_google()
+    old = load_store()
+    client = read_client(a.client) if a.client else {k: old[k] for k in CLIENT_KEYS if old.get(k)}
+    if not client.get("client_id"):
+        print("error: give the OAuth client file: scriptorium google login --client client_secret.json\n", file=sys.stderr)
+        print(__doc__[__doc__.index("Setting up"):], file=sys.stderr)
+        return 1
+    store = sign_in(client, open_browser=not a.no_browser, timeout=a.timeout)
+    save_store(store)
+    who = Drive(store).about()
+    store["account"] = who.get("emailAddress")
+    save_store(store)
+    print(f"signed in as {who.get('displayName') or '?'} <{who.get('emailAddress') or '?'}>. Scriptorium can see only "
+          f"the files it makes (drive.file). Kept in {store_path()}")
+    return 0
+
+
+def cmd_status(a) -> int:
+    s = load_store()
+    if not signed_in_store(s):
+        print("not signed in to Google" + (" (an OAuth client is saved: `scriptorium google login`)"
+                                            if s.get("client_id") else ": scriptorium google login --client FILE"))
+        return 1
+    who = Drive(s).about()
+    print(f"signed in as {who.get('displayName') or '?'} <{who.get('emailAddress') or '?'}> (drive.file); {store_path()}")
+    return 0
+
+
+def cmd_logout(a) -> int:
+    s = load_store()
+    if signed_in_store(s):
+        need_google()
+        if not revoke(s["credentials"]["refresh_token"]):
+            print("  Google did not confirm; to be sure, remove Scriptorium at https://myaccount.google.com/permissions")
+    if s:
+        save_store({k: s[k] for k in CLIENT_KEYS if s.get(k)})
+    print("signed out; the OAuth client is kept, so `scriptorium google login` signs in again")
+    return 0
+
+
+def cmd_check(a) -> int:
+    """Does replacing a Google Doc's content in place work for this account? The
+    one thing publish relies on that only Google can answer."""
+    from . import respond as R
+    d = Drive.signed_in()
+    with tempfile.TemporaryDirectory(prefix="scriptorium-check-") as tmp:
+        return check_in_place(d, Path(tmp), R)
+
+
+def check_in_place(d: "Drive", work: Path, R) -> int:
+    marks = [f"first-{secrets.token_hex(4)}", f"second-{secrets.token_hex(4)}"]
+    files = []
+    for i, m in enumerate(marks):
+        md = work / f"check{i}.md"
+        md.write_text(f"# Scriptorium check\n\n| ID | Response |\n|---|---|\n| XY1.01 | {m} |\n")
+        out = R.to_docx(md, work / f"check{i}.docx", work)
+        if not out:
+            return 1
+        files.append(out)
+    ok = True
+    f = d.put(files[0], "Scriptorium check (safe to delete)", R.DOCX_MIME, as_doc=True)
+    print(f"  made a Google Doc from Word: {f['mimeType'] == GDOC} ({f['id']})")
+    try:
+        g = d.put(files[1], "Scriptorium check (safe to delete)", R.DOCX_MIME, as_doc=True, fid=f["id"])
+        same = g["id"] == f["id"] and g.get("webViewLink") == f.get("webViewLink")
+        text = d.export_text(f["id"])
+        replaced = marks[1] in text and marks[0] not in text
+        print(f"  updated in place, same ID and link: {same}")
+        print(f"  its text is the new version's: {replaced}")
+        ok = same and replaced and f["mimeType"] == GDOC
+    finally:
+        d.trash(f["id"])
+        print("  test Doc moved to the bin")
+    print("publish will work: it updates each Doc in place" if ok else
+          "publishing in place does not work for this account: tell the Scriptorium maintainers")
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------------------
+# publish
+# ---------------------------------------------------------------------------
+
+def short(title: str, n: int = 60) -> str:
+    t = re.sub(r"\s+", " ", title).strip()
+    return t if len(t) <= n else t[: n - 1].rstrip() + "…"
+
+
+def names_for(t, title: str) -> tuple[str, str]:
+    """The Doc's and the diff PDF's names in Drive."""
+    if t.kind == "round":
+        r = t.rounds[0][1]["round"]
+        return (f"Responses to {r['reviewer']}, round {r['round']} – {short(title)}",
+                f"{short(title)} – diff for {r['prefix']}.pdf")
+    return (f"Responses on the {t.send['id']} version – {short(title)}",
+            f"{short(title)} – changes since {t.send['id']}.pdf")
+
+
+def share_list(arg: str | None, t, people: dict) -> list[tuple[str, str]]:
+    """(initials, email) for --share: the round's reviewer, everyone who commented
+    on the send, or the initials given. Stops before any upload if an email is missing."""
+    if arg is None:
+        return []
+    inis = sends.parse_recipients([arg]) if arg else [d["round"]["initials"] for _, d in t.rounds]
+    missing = [i for i in inis if not (people.get(i) or {}).get("email")]
+    if missing:
+        raise SystemExit("error: no email for " + ", ".join(missing) + ". Add it to _authors.yml (email: ...) or to "
+                         "scriptorium.toml:\n\n" + "\n".join(f'  [coauthors.{i}]\n  email = "..."' for i in missing))
+    return [(i, people[i]["email"]) for i in inis]
+
+
+def record_of(t) -> tuple[dict, Callable[[], None]]:
+    """Where this target's publish record lives, and how to save it."""
+    if t.kind == "round":
+        rd = t.rounds[0][0]
+        data = L.load(rd)
+        return data["round"].setdefault("publish", {}), lambda: L.save(rd, data)
+    reviews_dir = t.rounds[0][0].parent
+    registry = sends.load_registry(reviews_dir)
+    send = sends.find_send(registry["sends"], t.send["id"])
+    return send.setdefault("publish", {}), lambda: sends.save_registry(reviews_dir, registry)
+
+
+def cmd_publish(a) -> int:
+    from . import respond as R
+    reviews_dir = a.reviews_dir
+    p = R.Paper(reviews_dir, a.root)
+    t = R.resolve(a.what, reviews_dir)
+    people = sends.coauthors(p.cfg, p.repo, p.root)
+    shares = share_list(a.share, t, people)
+    doc_name, diff_name = names_for(t, p.title)
+    rec, _ = record_of(t)
+    if a.dry_run:
+        print(f"would run `scriptorium respond {t.name}`, then in Google Drive:")
+        print(f"  {'update' if rec.get('diff') else 'upload'} the diff PDF as “{diff_name}”")
+        print(f"  {'update' if rec.get('doc') else 'make'} the Google Doc “{doc_name}”"
+              + (f" ({rec['doc']['url']})" if rec.get("doc") else ""))
+        for ini, email in shares:
+            done = (rec.get("shared") or {}).get(ini, {}).get("email") == email
+            print(f"  {'already shared with' if done else 'share, as ' + a.role + ', with'} {ini} <{email}>")
+        return 0
+
+    d = Drive.signed_in()   # before respond, so a missing sign-in costs nothing
+    t, out = R.respond(a.what, reviews_dir, diff=not a.no_diff, docx=True, root=a.root)
+    rec, save = record_of(t)
+    registry = sends.load_registry(p.reviews_dir)
+    drive = registry.setdefault("drive", {})
+    folder = d.get(drive.get("folder"))
+    if folder is None:
+        folder = d.folder(f"{short(p.title, 80)} (Scriptorium)")
+        drive.update(folder=folder["id"], url=folder.get("webViewLink"))
+        sends.save_registry(p.reviews_dir, registry)
+        print(f"  made the Drive folder “{folder['name']}”: {folder.get('webViewLink')}")
+        rec, save = record_of(t)
+
+    link = None
+    if out.get("diff"):
+        old = d.get((rec.get("diff") or {}).get("id"))
+        f = d.put(out["diff"], diff_name, PDF, parent=folder["id"], fid=old["id"] if old else None)
+        rec["diff"] = {"id": f["id"], "url": f.get("webViewLink")}
+        link = f.get("webViewLink")
+        print(f"  {'updated' if old else 'uploaded'} the diff PDF: {link}")
+    staging = p.work / "publish"
+    staging.mkdir(parents=True, exist_ok=True)
+    md = staging / f"{R.safe_name(t.name)}.md"
+    md.write_text(R.markdown(out["target"], p.title, p.repo, p.reviews_dir, p.docs,
+                             out["diff"].name if out.get("diff") else None, diff_link=link))
+    docx = R.to_docx(md, md.with_suffix(".docx"), p.work)
+    if not docx:
+        return 1
+    old = d.get((rec.get("doc") or {}).get("id"))
+    f = d.put(docx, doc_name, R.DOCX_MIME, parent=folder["id"], as_doc=True, fid=old["id"] if old else None)
+    rec["doc"] = {"id": f["id"], "url": f.get("webViewLink")}
+    rec["published"] = datetime.now().isoformat(timespec="seconds")
+    rec["commit"] = sends.git(p.repo, "rev-parse", "--short=10", "HEAD", check=False) or None
+    save()
+    print(f"{t.name}: {'updated' if old else 'published'} “{doc_name}”: {rec['doc']['url']}")
+
+    if shares:
+        message = a.message or f"Responses to your comments on “{short(p.title, 120)}”. The diff is linked at the top."
+        shared = rec.setdefault("shared", {})
+        for ini, email in shares:
+            if shared.get(ini, {}).get("email") == email:
+                print(f"  already shared with {ini} <{email}>")
+                continue
+            for key in ("doc", "diff"):
+                if rec.get(key):
+                    d.share(rec[key]["id"], email, a.role, message if key == "doc" else None)
+            shared[ini] = {"email": email, "role": a.role, "date": rec["published"][:10]}
+            print(f"  shared with {ini} <{email}> as {a.role}; Google emails them the link")
+        save()
+    elif not rec.get("shared"):
+        print("  not shared with anyone yet: --share gives the reviewer access (as commenter)")
+    print("  commit the ledger to keep the record: git add reviews && git commit -m 'Publish responses'")
+    return 0
+
+
+def main(argv: list[str] | None = None, prog: str | None = None) -> int:
+    ap = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--reviews-dir", type=Path, default=L.default_reviews_dir())
+    ap.add_argument("--root", help="the root .qmd (default: manuscript.qmd, or the one with includes)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    raw = argparse.RawDescriptionHelpFormatter
+    p = sub.add_parser("publish", help="the response table as a Google Doc, updated in place, with the diff PDF",
+                       description=__doc__, formatter_class=raw)
+    p.add_argument("what", help="a round (WJ3), or a send (2026-11-05) for everyone who commented on it")
+    p.add_argument("--share", nargs="?", const="", metavar="INITIALS",
+                   help="share with the reviewer (or these initials, e.g. WJ,DM); Google emails them")
+    p.add_argument("--role", default="commenter", choices=ROLES, help="their access (default: commenter)")
+    p.add_argument("-m", "--message", help="the text of Google's sharing email")
+    p.add_argument("--no-diff", action="store_true", help="no diff PDF (Now at gives source lines)")
+    p.add_argument("-n", "--dry-run", action="store_true", help="say what would be uploaded and shared; touch nothing")
+    p.set_defaults(fn=cmd_publish)
+
+    g = sub.add_parser("google", help="sign in to Google Drive, check it, sign out",
+                       description=__doc__, formatter_class=raw)
+    gs = g.add_subparsers(dest="gcmd", required=True)
+    q = gs.add_parser("login", help="sign in (once per computer); opens your browser")
+    q.add_argument("--client", help="the OAuth client JSON (Desktop app) from Google Cloud Console")
+    q.add_argument("--no-browser", action="store_true", help="print the sign-in link only")
+    q.add_argument("--timeout", type=float, default=300, help=argparse.SUPPRESS)
+    q.set_defaults(fn=cmd_login)
+    gs.add_parser("status", help="who is signed in").set_defaults(fn=cmd_status)
+    gs.add_parser("check", help="make a test Doc, replace its text in place, read it back, bin it").set_defaults(fn=cmd_check)
+    gs.add_parser("logout", help="withdraw the sign-in").set_defaults(fn=cmd_logout)
+
+    a = ap.parse_args(argv)
+    try:
+        return int(a.fn(a) or 0)
+    except subprocess.CalledProcessError as e:
+        print(f"error: {' '.join(map(str, e.cmd))} failed", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

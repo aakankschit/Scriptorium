@@ -42,8 +42,17 @@ Review rounds
   intake PDF --from WJ number, crop and anchor a coauthor's annotated PDF
   locate               move every anchor to where its sentence sits now
   diff ROUND           latexdiff PDF since the version the reviewer read, IDs in the margin
+  respond ROUND        the comment/response table (response.md and .docx), the diff with
+                       IDs in the margin, and the replied PDF. A send (respond 2026-11-05)
+                       gives one table of everyone's comments on that version
   reply-pdf ROUND      the reviewer's PDF with each comment numbered and answered
   ledger CMD           summary | list | show | set | link | anchor | groups | view | letter
+
+Google Docs (one way: the ledger stays the record)
+  google login         sign in once per computer; Scriptorium sees only the files it makes
+  publish ROUND        the response table as a Google Doc, updated in place on each
+                       publish, with the diff PDF beside it; --share gives the reviewer access
+  google check         test that a Doc can be updated in place, with a throwaway Doc
 
 Run `scriptorium <command> -h` for a command's options.
 """
@@ -96,6 +105,20 @@ def _sends(sub: str) -> Callable[[list[str]], int]:
         from . import sends
         front, rest = hoist(argv, REVIEW_GLOBALS)
         return sends.main([*front, sub, *rest], prog="scriptorium")
+    return run
+
+
+def _respond(argv: list[str]) -> int:
+    from . import respond
+    front, rest = hoist(argv, REVIEW_GLOBALS)
+    return respond.main([*front, "respond", *rest], prog="scriptorium")
+
+
+def _gdocs(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import gdocs
+        front, rest = hoist(argv, REVIEW_GLOBALS)
+        return gdocs.main([*front, sub, *rest], prog="scriptorium")
     return run
 
 
@@ -161,6 +184,9 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "locate": _review("locate"),
     "diff": _review("diff"),
     "reply-pdf": _review("reply-pdf"),
+    "respond": _respond,
+    "publish": _gdocs("publish"),
+    "google": _gdocs("google"),
     "ledger": _ledger,
 }
 

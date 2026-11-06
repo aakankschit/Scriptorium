@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -65,7 +66,8 @@ from . import __version__ as VERSION
 from . import ledger as L
 from . import sends, texdiff
 from .ledger import initials_of, sent_commit  # noqa: F401  (used here and re-exported)
-from .project import output_dir
+from .project import output_dir, walk_includes
+
 MARKUP = {"Highlight", "Underline", "Squiggly", "StrikeOut"}
 POINT = {"Text", "FreeText", "Caret"}
 PAIR_REACH = 80.0  # points: how far a sticky note may sit from the highlight it explains
@@ -810,8 +812,7 @@ def cmd_locate(a) -> int:
 
 
 def cmd_reply_pdf(a) -> int:
-    rd = next((r for r in L.rounds(a.reviews_dir)
-               if a.round in (r.name, L.load(r)["round"]["prefix"])), None)
+    rd = L.find_round(a.reviews_dir, a.round)
     if rd is None:
         print(f"error: no round {a.round} under {a.reviews_dir}/", file=sys.stderr)
         return 1
@@ -935,7 +936,18 @@ class DiffText:
         if len(target) < 12 or not text:
             return None
         m = fuzz.partial_ratio_alignment(target, text, score_cutoff=80)
-        return (m.score, at[min(m.dest_start, len(at) - 1)]) if m else None
+        if not m:
+            return None
+        start = min(m.dest_start, len(at) - 1)
+        # The best-scoring window can begin a word or two early (in a heading just above,
+        # say): start at the sentence's own first word when it is there.
+        first, near = target.split()[0], []
+        for pos in range(start, min(m.dest_end, len(at))):
+            if not near or near[-1] != at[pos]:
+                near.append(at[pos])
+            if len(near) > 6:
+                break
+        return (m.score, next((k for k in near if self.words[k][2] == first), at[start]))
 
     def line_of(self, k: int) -> int | None:
         page, rect, _, _ = self.words[k]
@@ -948,55 +960,48 @@ def safe_label(ref: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", Path(ref).stem if ref.endswith(".tex") else ref).strip("-") or "base"
 
 
-def cmd_diff(a) -> int:
-    repo = Path.cwd()
-    cfg = L.settings()
-    root = (Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")).resolve()
-    docs = sends.documents(cfg, repo, root)
-    reviews_dir = a.reviews_dir.resolve()
-    rd = data = rnd = None
-    if a.round:
-        rd = next((r for r in L.rounds(a.reviews_dir) if a.round in (r.name, L.load(r)["round"]["prefix"])), None)
-        if rd is None:
-            print(f"error: no round {a.round} under {a.reviews_dir}/", file=sys.stderr)
-            return 1
-        data = L.load(rd)
-        rnd = data["round"]
-        base = a.since or sent_commit(rnd)
-        if not base:
-            print(f"error: {rnd['prefix']} does not record which commit the reviewer read (its PDF had no "
-                  "Scriptorium stamp). Pass --since COMMIT, or --since path/to/the-sent.tex.", file=sys.stderr)
-            return 1
-        out = rd / "diff.pdf"
-    elif a.for_:
-        ini = a.for_.upper()
-        prev = sends.last_send_to(sends.load_registry(reviews_dir)["sends"], ini)
-        if prev is None:
-            print(f"error: nothing has been sent to {ini} ({a.reviews_dir}/{sends.REGISTRY}); "
-                  "`scriptorium diff --since COMMIT` diffs against any commit", file=sys.stderr)
-            return 1
-        base = prev["id"]
-        out = Path(a.out) if a.out else output_dir(repo) / f"diff-for-{ini}.pdf"
-    elif a.since:
-        base = a.since
-        out = Path(a.out) if a.out else output_dir(repo) / f"diff-since-{safe_label(a.since)}.pdf"
-    else:
-        print("error: diff what? Give a round (WJ3), --for WJ (since what WJ last read) or --since REF "
-              "(a send, tag or commit)", file=sys.stderr)
-        return 1
+def text_key(repo: Path, docs: list[Path]) -> str:
+    """Fingerprint of the text a render reads: each document with its includes, and
+    the project files beside them (metadata, bibliography, preamble). Figures are
+    not in it: after changing only a figure, rebuild a diff with --rebuild."""
+    files: list[Path] = []
+    for d in docs:
+        files += [f for f in walk_includes(d, resolve=True) if f not in files]
+    files += sorted(p.resolve() for p in repo.iterdir() if p.suffix in (".yml", ".yaml", ".bib", ".csl"))
+    files += sorted(p.resolve() for p in (repo / "tex").glob("*.tex")) if (repo / "tex").is_dir() else []
+    h = hashlib.sha256()
+    for f in files:
+        if f.is_file():
+            h.update(os.path.relpath(f, repo).encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()[:16]
 
+
+def plain_diff(base: str, repo: Path, cfg: dict, root: Path, docs: list[Path], reviews_dir: Path,
+               lineno: bool = True, rebuild: bool = False) -> dict:
+    """The latexdiff PDF of the manuscript and SI since `base` (a send, tag, commit
+    or .tex), before any legend or margin IDs. It is kept in the work folder under
+    the base, the version and the text, so asking for the same diff again (respond
+    after diff, or a second reviewer of the same send) reuses it.
+
+    Returns {pdf, key, label, tag, base_commit, dirty, added, deleted, documents,
+    tex_errors, built, reused}."""
     work = repo / cfg.get("work_dir", ".scriptorium")
     b = sends.baseline(base, repo, reviews_dir, docs, work / "tex", cfg)
     for n in b["notes"]:
         print(f"  baseline: {n}")
-    head = git_out("rev-parse", "HEAD")
+    head = git_out("rev-parse", "HEAD", cwd=repo)
     # The ledger itself is not the manuscript: edits under reviews/ do not make the text dirty.
-    dirty = bool(git_out("status", "--porcelain", "--untracked-files=no", "--", ".", f":(exclude){a.reviews_dir}"))
+    dirty = bool(sends.unsent_changes(repo, reviews_dir, docs)) if head else False
     tag = (head[:10] or "working-tree") + ("+dirty" if dirty else "")
-    if rd is None and head and not dirty and b["commit"] and \
-            not sends.text_changed(repo, b["commit"], head, reviews_dir):
-        print(f"nothing has changed since {b['label']}: the text is the same as the current commit's")
-        return 0
+    h = hashlib.sha256(f"{tag}\0{text_key(repo, docs)}\0{lineno}".encode())
+    for stem in sorted(b["texs"]):   # the baseline itself, so one rendered again is not mistaken for the one kept
+        h.update(f"\0{stem}\0".encode() + Path(b["texs"][stem]).read_bytes())
+    key = h.hexdigest()[:16]
+    pdf = work / "diff" / f"plain-{key}.pdf"
+    meta = pdf.with_suffix(".json")
+    if not rebuild and pdf.exists() and meta.exists():
+        print(f"  reusing the diff built {json.loads(meta.read_text())['built']} (nothing has changed since)")
+        return {**json.loads(meta.read_text()), "pdf": pdf, "reused": True}
 
     new: dict[str, tuple[Path, Path]] = {}
     engine = None
@@ -1012,57 +1017,61 @@ def cmd_diff(a) -> int:
         new[d.stem] = (kept, tex.parent)
     stamp = f"scriptorium build {tag} {date.today().isoformat()} diff from {b['label']}"
     titles = {d.stem: sends.title_of(d, root) for d in docs}
-    counts = sends.build_diff(b["texs"], new, out, work / "diff", titles, engine=engine or "lualatex",
-                              stamp=stamp, lineno=not a.no_lineno)
+    counts = sends.build_diff(b["texs"], new, pdf, work / "diff", titles, engine=engine or "lualatex",
+                              stamp=stamp, lineno=lineno)
     print(f"  latexdiff: {counts['added']} additions, {counts['deleted']} deletions"
           + (f" ({', '.join(counts['documents'])})" if len(counts["documents"]) > 1 else ""))
     for e in counts["tex_errors"][:3]:
         print(f"  TeX: {e}")
     if head and not dirty:   # the baseline for a later diff against this commit, if this one goes out
         sends.cache_texs(work / "tex", head, {stem: t for stem, (t, _) in new.items()})
+    info = {"key": key, "label": b["label"], "tag": tag, "base_commit": b["commit"], "dirty": dirty,
+            "added": counts["added"], "deleted": counts["deleted"], "documents": counts["documents"],
+            "tex_errors": counts["tex_errors"][:3], "built": datetime.now().isoformat(timespec="seconds")}
+    meta.write_text(json.dumps(info, indent=1) + "\n")
+    for old in sorted(pdf.parent.glob("plain-*.pdf"), key=lambda p: p.stat().st_mtime)[:-8]:
+        old.unlink(missing_ok=True)   # keep the last few
+        old.with_suffix(".json").unlink(missing_ok=True)
+    return {**info, "pdf": pdf, "reused": False}
 
-    if rd is None:
-        doc = pymupdf.open(out)
-        sends.put_legend(doc[0], sends.DIFF_LEGEND.format(base=b["label"], who=f"{a.for_.upper()} last"
-                                                          if a.for_ else "you"))
-        doc.save(str(out) + ".tmp", garbage=3, deflate=True)
-        doc.close()
-        os.replace(str(out) + ".tmp", out)
-        print(f"diff since {b['label']} -> {os.path.relpath(out)}")
-        if dirty:
-            print("  built from uncommitted edits")
-        return 0
 
-    # Find each comment in the diff: its sentence as it reads now, else as the reviewer read it.
-    doc = pymupdf.open(out)
+def mark_diff(plain: Path, datas: list[dict], out: Path, base_label: str) -> list[tuple[list, list]]:
+    """Find each comment of each round in the diff (its sentence as it reads now, else
+    as the reviewer read it), record where in `c["diff"]`, and write the diff to
+    `out` with every ID in the right margin beside its line, coloured by status.
+    Returns (located, missing) for each round."""
+    doc = pymupdf.open(plain)
     dt = DiffText(doc)
-    located, missing = [], []
-    for c in data["comments"]:
-        c["diff"] = None
-        anc, cur = c.get("anchor"), c.get("current") or {}
-        if not anc:
-            continue
-        hit, view = None, "now"
-        if cur.get("state") not in (None, "gone"):
-            hit = dt.find(L.read_line(cur["file"], cur["line"]), "now")
-        if not hit and anc.get("text"):
-            for view in ("reviewed", "removed"):
-                hit = dt.find(anc["text"], view)
-                if hit:
-                    break
-        if not hit:
-            missing.append(c["id"])
-            continue
-        k = hit[1]
-        removed = view == "removed" or (view == "reviewed" and dt.words[k][3] == "del")
-        r = dt.words[k][1]
-        c["diff"] = {"page": dt.words[k][0] + 1, "line": dt.line_of(k), "view": "removed" if removed else "now",
-                     "y": round((r.y0 + r.y1) / 2, 1)}
-        located.append(c)
+    results, located_all = [], []
+    for data in datas:
+        located, missing = [], []
+        for c in data["comments"]:
+            c["diff"] = None
+            anc, cur = c.get("anchor"), c.get("current") or {}
+            if not anc:
+                continue
+            hit, view = None, "now"
+            if cur.get("state") not in (None, "gone"):
+                hit = dt.find(L.read_line(cur["file"], cur["line"]), "now")
+            if not hit and anc.get("text"):
+                for view in ("reviewed", "removed"):
+                    hit = dt.find(anc["text"], view)
+                    if hit:
+                        break
+            if not hit:
+                missing.append(c["id"])
+                continue
+            k = hit[1]
+            removed = view == "removed" or (view == "reviewed" and dt.words[k][3] == "del")
+            r = dt.words[k][1]
+            c["diff"] = {"page": dt.words[k][0] + 1, "line": dt.line_of(k), "view": "removed" if removed else "now",
+                         "y": round((r.y0 + r.y1) / 2, 1)}
+            located.append(c)
+        results.append((located, missing))
+        located_all += located
 
-    # Write each ID in the right margin beside its line, coloured by status.
     by_line: dict[tuple[int, float], list[dict]] = {}
-    for c in located:
+    for c in located_all:
         if c["status"] == "duplicate":
             continue
         k = next((key for key in by_line if key[0] == c["diff"]["page"] and abs(key[1] - c["diff"]["y"]) < 4), None)
@@ -1081,28 +1090,96 @@ def cmd_diff(a) -> int:
             x += wdt + 3
     first = doc[0]
     first.insert_textbox(pymupdf.Rect(dt.left[0], 14, first.rect.width - dt.left[0], 40),
-                         LEGEND.format(base=b["label"]), fontsize=6.5, fontname="helv", color=(0.3, 0.3, 0.3))
-    doc.save(rd / "diff.pdf.tmp", garbage=3, deflate=True)
+                         LEGEND.format(base=base_label), fontsize=6.5, fontname="helv", color=(0.3, 0.3, 0.3))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(out) + ".tmp", garbage=3, deflate=True)
     doc.close()
-    os.replace(rd / "diff.pdf.tmp", rd / "diff.pdf")
+    os.replace(str(out) + ".tmp", out)
+    return results
 
-    rnd["diff"] = {"pdf": "diff.pdf", "base": b["label"], "new": tag, "built": datetime.now().isoformat(timespec="seconds"),
-                   "added": counts["added"], "deleted": counts["deleted"], "documents": counts["documents"],
-                   "sources": L.source_hash()}
+
+def diff_round(rd: Path, data: dict, repo: Path, cfg: dict, root: Path, docs: list[Path], reviews_dir: Path,
+               since: str | None = None, lineno: bool = True, rebuild: bool = False, quiet: bool = False) -> bool:
+    """`diff WJ3`: the diff since the version the round's reviewer read, IDs in the
+    margin, written to the round's diff.pdf; each comment's place in it goes in the
+    ledger. False when the round does not record that version."""
+    rnd = data["round"]
+    base = since or sent_commit(rnd)
+    if not base:
+        print(f"error: {rnd['prefix']} does not record which commit the reviewer read (its PDF had no "
+              "Scriptorium stamp). Pass --since COMMIT, or --since path/to/the-sent.tex.", file=sys.stderr)
+        return False
+    p = plain_diff(base, repo, cfg, root, docs, reviews_dir, lineno=lineno, rebuild=rebuild)
+    ((located, missing),) = mark_diff(p["pdf"], [data], rd / "diff.pdf", p["label"])
+    rnd["diff"] = {"pdf": "diff.pdf", "base": p["label"], "new": p["tag"], "built": p["built"],
+                   "added": p["added"], "deleted": p["deleted"], "documents": p["documents"],
+                   "sources": L.source_hash(), "key": p["key"]}
     L.save(rd, data)
 
     live = [c for c in data["comments"] if c["status"] != "duplicate"]
     print(f"{rnd['prefix']}: diff.pdf -> {rd}/diff.pdf; {len([c for c in located if c['status'] != 'duplicate'])} "
           f"of {len(live)} comments marked in its margin")
     opened = [c for c in live if c["status"] not in L.CLOSED]
-    if opened:
+    if opened and not quiet:
         print(f"  still to rework ({len(opened)}): " + ", ".join(
             c["id"] + (f" p.{c['diff']['page']}" if c.get("diff") else "") for c in opened))
     if missing:
         print(f"  not found in the diff (no location in the letter): {', '.join(missing)}")
-    if dirty:
+    if p["dirty"]:
         print("  built from uncommitted edits: commit and build again before sending, so the next "
               "round's comments anchor to a commit")
+    return True
+
+
+def cmd_diff(a) -> int:
+    repo = Path.cwd()
+    cfg = L.settings()
+    root = (Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")).resolve()
+    docs = sends.documents(cfg, repo, root)
+    reviews_dir = a.reviews_dir.resolve()
+    if a.round:
+        rd = L.find_round(a.reviews_dir, a.round)
+        if rd is None:
+            print(f"error: no round {a.round} under {a.reviews_dir}/", file=sys.stderr)
+            return 1
+        ok = diff_round(rd, L.load(rd), repo, cfg, root, docs, reviews_dir, since=a.since,
+                        lineno=not a.no_lineno, rebuild=a.rebuild)
+        return 0 if ok else 1
+    if a.for_:
+        ini = a.for_.upper()
+        prev = sends.last_send_to(sends.load_registry(reviews_dir)["sends"], ini)
+        if prev is None:
+            print(f"error: nothing has been sent to {ini} ({a.reviews_dir}/{sends.REGISTRY}); "
+                  "`scriptorium diff --since COMMIT` diffs against any commit", file=sys.stderr)
+            return 1
+        base = prev["id"]
+        out = Path(a.out) if a.out else output_dir(repo) / f"diff-for-{ini}.pdf"
+    elif a.since:
+        base = a.since
+        out = Path(a.out) if a.out else output_dir(repo) / f"diff-since-{safe_label(a.since)}.pdf"
+    else:
+        print("error: diff what? Give a round (WJ3), --for WJ (since what WJ last read) or --since REF "
+              "(a send, tag or commit)", file=sys.stderr)
+        return 1
+
+    head = git_out("rev-parse", "HEAD")
+    if head and not base.endswith(".tex") and not sends.unsent_changes(repo, reviews_dir, docs):
+        b = sends.find_send(sends.load_registry(reviews_dir)["sends"], base)
+        old = b["commit"] if b else git_out("rev-parse", "--verify", "-q", f"{base}^{{commit}}")
+        if old and not sends.text_changed(repo, old, head, reviews_dir):
+            print(f"nothing has changed since {b['id'] if b else old[:10]}: the text is the same as the current commit's")
+            return 0
+    p = plain_diff(base, repo, cfg, root, docs, reviews_dir, lineno=not a.no_lineno, rebuild=a.rebuild)
+    doc = pymupdf.open(p["pdf"])
+    sends.put_legend(doc[0], sends.DIFF_LEGEND.format(base=p["label"], who=f"{a.for_.upper()} last"
+                                                      if a.for_ else "you"))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(out) + ".tmp", garbage=3, deflate=True)
+    doc.close()
+    os.replace(str(out) + ".tmp", out)
+    print(f"diff since {p['label']} -> {os.path.relpath(out)}")
+    if p["dirty"]:
+        print("  built from uncommitted edits")
     return 0
 
 
@@ -1142,6 +1219,8 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     p.add_argument("-o", "--out", help="where the PDF goes (default: _output/diff-for-WJ.pdf, diff-since-REF.pdf; "
                    "a round's own folder for a round)")
     p.add_argument("--no-lineno", action="store_true", help="no line numbers in the margin")
+    p.add_argument("--rebuild", action="store_true",
+                   help="build it again even if nothing has changed (after changing only a figure, say)")
     p.set_defaults(fn=cmd_diff)
 
     p = sub.add_parser("locate", help="refresh every anchor against the working tree")

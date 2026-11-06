@@ -15,11 +15,20 @@ dependencies = [
     "copier>=9.4",
 ]
 
+[project.optional-dependencies]
+# Google Drive and Docs (publish, google login): Google's own client libraries.
+google = [
+    "google-api-python-client>=2.100",
+    "google-auth>=2.29",
+    "google-auth-httplib2>=0.2",
+    "google-auth-oauthlib>=1.2",
+]
+
 [project.scripts]
 scriptorium = "scriptorium.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "scriptorium[google]"]
 
 [build-system]
 requires = ["hatchling>=1.26"]

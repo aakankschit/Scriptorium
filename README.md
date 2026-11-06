@@ -4,16 +4,16 @@ A tool for the lead author of a scientific paper written in Quarto. It covers th
 
 - **Figures next to the prose.** Each figure is a code cell in its section partial (`sections/_results.qmd`), drawn from a small summary table, sized to the journal's columns and exported for submission.
 - **Versions sent to coauthors.** Every copy you send is rendered with its commit stamped on each page, kept with its `.tex`, tagged and recorded. Each coauthor's diff, manuscript and SI, is built against exactly the version they last read, and `scriptorium status` shows who has which version and whose comments are back.
-- **Their comments, worked through.** An annotated PDF becomes a ledger of numbered comments (`WJ3.08`), each anchored to the source line it is about. You record a status and a reply for each one, and get a reply package back: a diff PDF with comment IDs in the margin, a response letter, and their PDF with your replies threaded in.
+- **Their comments, worked through.** An annotated PDF becomes a ledger of numbered comments (`WJ3.08`), each anchored to the source line it is about. You record a status and a reply for each one, and `scriptorium respond` gives the reply package: a table of every comment and your response (markdown and Word), a diff PDF with comment IDs in the margin, and their PDF with your replies threaded in. `scriptorium publish` puts the table in a Google Doc, updated in place each time.
 
 Scriptorium grew out of the `manuscript-kit` Claude Code plugin. The tools are now one Python package with a single `scriptorium` command; the Claude Code plugin, which handles the judgment-heavy steps (triage, drafting replies, porting figures), becomes a thin layer over it. See [docs/plan.md](docs/plan.md) for the design and the roadmap.
 
 ## Install
 
-You need Python 3.11+, [uv](https://docs.astral.sh/uv/), Quarto, a LaTeX install with LuaLaTeX and `latexdiff` (TinyTeX: `tlmgr install latexdiff`), git, and [Git LFS](https://git-lfs.com). poppler (`pdftotext`, `pdfimages`) is optional; `scriptorium fig check` uses it.
+The `[google]` part adds Google's client libraries, for publishing to Google Docs; leave it off (`uv tool install ~/Desktop/Scriptorium`) if you won't. You need Python 3.11+, [uv](https://docs.astral.sh/uv/), Quarto, a LaTeX install with LuaLaTeX and `latexdiff` (TinyTeX: `tlmgr install latexdiff`), git, and [Git LFS](https://git-lfs.com). poppler (`pdftotext`, `pdfimages`) is optional; `scriptorium fig check` uses it.
 
 ```bash
-uv tool install ~/Desktop/Scriptorium      # or: uv tool install git+https://github.com/<you>/Scriptorium
+uv tool install "$HOME/Desktop/Scriptorium[google]"   # or: uv tool install "scriptorium[google] @ git+https://github.com/<you>/Scriptorium"
 scriptorium --help
 ```
 
@@ -58,9 +58,9 @@ scriptorium diff --for WJ                           # every change since WJ last
 scriptorium intake ~/Downloads/annotated.pdf --from WJ
 scriptorium ledger list --open
 scriptorium ledger set WJ1.03 --status applied --response "Now gives the unit."
-scriptorium diff WJ1                                # changes since the version WJ1 was on, IDs in the margin
-scriptorium ledger letter WJ1                       # response.md
-scriptorium reply-pdf WJ1                           # their PDF with your replies threaded in
+scriptorium respond WJ1                             # response.md/.docx, diff.pdf with IDs, replied.pdf
+scriptorium publish WJ1 --share                     # the table as a Google Doc, shared with WJ
+scriptorium ledger letter WJ1                       # the same replies as a letter (letter.md)
 ```
 
 ### Sending versions
@@ -81,6 +81,29 @@ name = "Xavier Young"
 ```
 
 `scriptorium diff --for WJ` (or `--since 2026-11-05`, a tag or a commit) builds the same kind of diff on demand, into `_output/`. `scriptorium status` shows each coauthor against each send: not sent, sent and not back, or the round their comments became and how many are still open.
+
+### Responding to comments
+
+`scriptorium respond WJ1` writes the reply package into the round's folder:
+
+- `response.md` and `response.docx` (landscape, ruled): one row per comment, in document order, with its ID, the page in the version they read, the section, their comment and the passage it is on, your response, its status, and where the change is now (`diff p. 5, l. 12`);
+- `diff.pdf`: every change since the version they read, manuscript and SI, with each comment's ID in the right margin beside its passage, red while open and green once resolved;
+- `replied.pdf`: their own PDF, each comment numbered and your response threaded under it as a reply, signed with the paper's first author (`--author` to change it).
+
+Run it again after changing replies: if the text has not changed since, the diff is reused and only the IDs' colours are redrawn, which takes a second. When several coauthors commented on the same version, it also writes `reviews/responses-<date>.md` (and `.docx`), one table of everyone's comments with one diff carrying all their IDs; `scriptorium respond 2026-11-05` writes just that.
+
+### Publishing to Google Docs
+
+`scriptorium publish WJ1` runs `respond`, then uploads the diff PDF and the table (converted to a Google Doc that links the diff) into a Drive folder made for the paper. The Doc's ID is kept in the ledger, so each later publish replaces its text in place: same link, earlier versions in Google's version history. The ledger stays the record; nothing is read back from the Doc. `--share` gives the reviewer access as a commenter (their email comes from `_authors.yml` or `[coauthors.WJ] email = ...`) and Google emails them the link; `--dry-run` shows what would be uploaded and shared.
+
+It needs Scriptorium installed with its `[google]` part (Google's own `google-api-python-client` and `google-auth-oauthlib`), and a Google OAuth client of your own, made once:
+
+1. In [Google Cloud Console](https://console.cloud.google.com), create a project and turn on the Google Drive API.
+2. Set up the OAuth consent screen (External; add yourself as a test user).
+3. Create an OAuth client of type **Desktop app** and download its JSON.
+4. `scriptorium google login --client ~/Downloads/client_secret_....json`, then `scriptorium google check`.
+
+Scriptorium asks only for the `drive.file` scope, so it can see and change the files it made and nothing else in your Drive. The sign-in is kept in `~/.config/scriptorium/google.json`, readable by you only, never in a paper. `google check` makes a throwaway Doc, replaces its text in place, reads it back and bins it: the one behaviour publishing relies on. While the consent screen is in Testing, Google ends the sign-in after 7 days; log in again, or set the app to In production (drive.file is one of the scopes Google classes as non-sensitive).
 
 ### Papers set up with manuscript-kit
 
