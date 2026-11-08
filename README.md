@@ -6,7 +6,7 @@ A tool for the lead author of a scientific paper written in Quarto. It covers th
 - **Versions sent to coauthors.** Every copy you send is rendered with its commit stamped on each page, kept with its `.tex`, tagged and recorded. Each coauthor's diff, manuscript and SI, is built against exactly the version they last read, and `scriptorium status` shows who has which version and whose comments are back.
 - **Their comments, worked through.** An annotated PDF becomes a ledger of numbered comments (`WJ3.08`), each anchored to the source line it is about. You record a status and a reply for each one, and `scriptorium respond` gives the reply package: a table of every comment and your response (markdown and Word), a diff PDF with comment IDs in the margin, and their PDF with your replies threaded in. `scriptorium publish` puts the table in a Google Doc, updated in place each time.
 
-Scriptorium grew out of the `manuscript-kit` Claude Code plugin. The tools are now one Python package with a single `scriptorium` command; the Claude Code plugin, which handles the judgment-heavy steps (triage, drafting replies, porting figures), becomes a thin layer over it. See [docs/plan.md](docs/plan.md) for the design and the roadmap.
+Scriptorium grew out of the `manuscript-kit` Claude Code plugin. The tools are now one Python package with a single `scriptorium` command; the Claude Code plugin in [`plugin/`](plugin/README.md), which handles the judgment-heavy steps (triage, drafting replies, porting figures), is a thin layer over it. See [docs/plan.md](docs/plan.md) for the design and the roadmap.
 
 ## Install
 
@@ -16,6 +16,17 @@ The `[google]` part adds Google's client libraries, for publishing to Google Doc
 uv tool install "$HOME/Desktop/Scriptorium[google]"   # or: uv tool install "scriptorium[google] @ git+https://github.com/<you>/Scriptorium"
 scriptorium --help
 ```
+
+### With Claude Code
+
+The plugin in `plugin/` adds skills and agents for the steps that need judgment (sending a round, taking comments in and triaging them, working through them with drafted rewrites, the reply, figures as cells) and a `/comments` pane:
+
+```bash
+claude plugin marketplace add ~/Desktop/Scriptorium
+claude plugin install scriptorium@scriptorium
+```
+
+See [plugin/README.md](plugin/README.md).
 
 ## Start a paper
 
