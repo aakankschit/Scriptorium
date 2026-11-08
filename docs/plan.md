@@ -255,4 +255,6 @@ Each phase is one commit or PR, and I'll check in with you between phases.
 Found while explaining the system, left until the pilot shows what matters:
 
 - `respond` and `diff` use each comment's line as last saved; only intake and `scriptorium locate` refresh it. After edits without `locate`, *Now at* can be stale and a margin ID can sit beside the wrong sentence. Run `locate` first in both (the `respond` and `review-walk` skills already do).
+- Pilot (TACTICS-ROCS, 2026-11-08): `scriptorium locate` skips closed comments unless given `--all`, so an applied comment's *Now at* is never refreshed; and *Now at* for an anchor whose sentence is `gone` shows the old (possibly deleted) file and line, where it should say removed (WJ3.13, on the deleted Limitations section).
+- Pilot: rounds from before Scriptorium have no exact baseline when the draft sent was never committed. DM2 records the last commit (3 August) as `sent`, a guess made at intake, and a diff from it would be headed "the version reviewed". Such rounds need their baseline marked approximate (and the legend to say "since <commit>"), or no diff.
 - Google rounds: answer in the coauthor's own Doc, a reply under each comment (resolving the applied ones), the Google counterpart of `replied.pdf`. The comment IDs are already in the ledger (`source_ref`).
