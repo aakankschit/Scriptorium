@@ -53,9 +53,12 @@ scriptorium fig diff old.png .scriptorium/preview/fig-x.png
 scriptorium fig check                               # after a render: refs, images, renumbering, sizes
 
 scriptorium send --to WJ,DM -m "first full draft"  # stamp, tag and record a version (commit first)
+scriptorium send --to WJ,DM --formats docx,gdoc --share   # also as Word, and a Google Doc each, shared
 scriptorium status                                  # who has which version, whose comments are back
 scriptorium diff --for WJ                           # every change since WJ last read it
 scriptorium intake ~/Downloads/annotated.pdf --from WJ
+scriptorium intake ~/Downloads/manuscript.docx ~/Downloads/SI.docx --from WJ   # Word comments and tracked changes
+scriptorium intake --gdoc --from WJ                 # the comments on the Google Docs sent to WJ
 scriptorium ledger list --open
 scriptorium ledger set WJ1.03 --status applied --response "Now gives the unit."
 scriptorium respond WJ1                             # response.md/.docx, diff.pdf with IDs, replied.pdf
@@ -71,6 +74,11 @@ scriptorium ledger letter WJ1                       # the same replies as a lett
 - each document's `.tex`, which every later diff is built against;
 - for each recipient who had an earlier version, `<paper>-<date>-diff-for-WJ.pdf`, with every change since *their* last version, manuscript and SI.
 
+`--formats docx,gdoc` adds copies to comment on, for coauthors who would rather work in Word or Google Docs (the PDF is always made too):
+
+- `docx`: `<paper>-<date>-manuscript.docx` (and `-SI.docx`), rendered by Quarto and stamped with the commit in the document's properties, which Word keeps through edits. Coauthors comment and track changes, and send the files back.
+- `gdoc`: a Google Doc of each document for each coauthor, their own copy, in the paper's Drive folder, with their diff PDF beside it. `--share` shares each coauthor's Docs with them as a commenter (they can comment and suggest edits), with one email from Google listing the links. Every email is checked before anything is rendered. Needs `scriptorium google login` (see [Publishing to Google Docs](#publishing-to-google-docs)).
+
 The send is recorded in `reviews/sends.json`, the commit is tagged `sent/<date>` with the recipients' names, and the record is committed. Nothing is emailed or uploaded. Add `--dry-run` to see what would be sent and diffed first.
 
 Coauthors are known by the initials their comment IDs use. Their names come from `_authors.yml`; anyone else, such as a committee member, goes in `scriptorium.toml`:
@@ -82,13 +90,23 @@ name = "Xavier Young"
 
 `scriptorium diff --for WJ` (or `--since 2026-11-05`, a tag or a commit) builds the same kind of diff on demand, into `_output/`. `scriptorium status` shows each coauthor against each send: not sent, sent and not back, or the round their comments became and how many are still open.
 
+### Taking comments in
+
+`scriptorium intake` makes a round of numbered comments (`WJ1.01`, ...) from whatever came back, each anchored to the source line it is about, at the commit the coauthor read:
+
+- **An annotated PDF**: highlights with their notes, sticky notes, strike-outs, carets, reply threads; a crop of each.
+- **Word files** sent back (`manuscript.docx SI.docx`): each comment with the words it marks and its replies, and the tracked changes grouped into one *suggestion* per sentence, the sentence as sent and as they would have it (`scriptorium ledger show WJ1.04` shows both).
+- **Google Docs** (`--gdoc --from WJ`, or the Docs' links): their comments with replies, and their suggested edits (read from the Doc's Word export). Your own comments in their Doc are left out.
+
+Word and Google copies have no pages, so the table's *p.* column is blank for them. Each comment is anchored within its own document (manuscript or SI). Rounds from before Phase 5 load as they are; `scriptorium ledger migrate` rewrites them in the current ledger format.
+
 ### Responding to comments
 
 `scriptorium respond WJ1` writes the reply package into the round's folder:
 
 - `response.md` and `response.docx` (landscape, ruled): one row per comment, in document order, with its ID, the page in the version they read, the section, their comment and the passage it is on, your response, its status, and where the change is now (`diff p. 5, l. 12`);
 - `diff.pdf`: every change since the version they read, manuscript and SI, with each comment's ID in the right margin beside its passage, red while open and green once resolved;
-- `replied.pdf`: their own PDF, each comment numbered and your response threaded under it as a reply, signed with the paper's first author (`--author` to change it).
+- `replied.pdf` (for a PDF round): their own PDF, each comment numbered and your response threaded under it as a reply, signed with the paper's first author (`--author` to change it).
 
 Run it again after changing replies: if the text has not changed since, the diff is reused and only the IDs' colours are redrawn, which takes a second. When several coauthors commented on the same version, it also writes `reviews/responses-<date>.md` (and `.docx`), one table of everyone's comments with one diff carrying all their IDs; `scriptorium respond 2026-11-05` writes just that.
 

@@ -28,9 +28,11 @@ pytest.importorskip("googleapiclient", reason="needs the [google] extra")
 import httplib2  # noqa: E402
 import requests  # noqa: E402
 
-from scriptorium import gdocs, respond  # noqa: E402
+import wordkit  # noqa: E402
+from scriptorium import gdocs, ledger, respond, review  # noqa: E402
 from test_respond import first_send_copy, intake, round_dir, set_  # noqa: E402
-from test_sends import TODAY, annotate, send  # noqa: E402
+from conftest import git  # noqa: E402
+from test_sends import TODAY, annotate, edit_and_commit, registry, send  # noqa: E402
 
 DOCX = respond.DOCX_MIME
 
@@ -103,16 +105,24 @@ class FakeGoogle:
             return 401, b'{"error": {"code": 401, "message": "Invalid Credentials"}}', {}
         if u.path == "/drive/v3/about":
             return ok({"user": {"displayName": "Lead Author", "emailAddress": "lead@example.org"}})
-        upload, fid, tail = re.fullmatch(r"/(upload/)?drive/v3/files(?:/([^/]+))?(/permissions|/export)?", u.path).groups()
+        upload, fid, tail = re.fullmatch(r"/(upload/)?drive/v3/files(?:/([^/]+))?(/permissions|/export|/comments)?",
+                                         u.path).groups()
         if fid and fid not in self.files:
             return 404, b'{"error": {"code": 404, "message": "File not found"}}', {}
         if tail == "/permissions":
             self.perms.append({"file": fid, **json.loads(body), "message": q.get("emailMessage"),
                                "notify": q.get("sendNotificationEmail")})
+            if q.get("sendNotificationEmail") == "false":
+                assert "emailMessage" not in q, "Drive refuses a message without the email"
             return ok({"id": "p1"})
         if tail == "/export":
+            if q["mimeType"] == DOCX:   # a Doc exported as Word: what was uploaded, with the coauthor's edits
+                return 200, self.files[fid]["docx"], {}
             assert q["mimeType"] == "text/plain"
             return 200, self.files[fid]["content"], {}
+        if tail == "/comments":
+            assert "quotedFileContent" in q["fields"]
+            return ok({"comments": self.files[fid].get("comments", [])})
         if upload and q.get("uploadType") == "resumable":   # start: the metadata; the bytes follow in a PUT
             sid = f"u{len(self.uploading) + 1}"
             self.uploading[sid] = {"fid": fid, "meta": json.loads(body or b"{}"),
@@ -126,6 +136,7 @@ class FakeGoogle:
             if meta.get("mimeType"):
                 f["mimeType"] = meta["mimeType"]
             if f["mimeType"] == gdocs.GDOC and mime == DOCX:   # Drive converts Word to a Doc's text
+                f["docx"] = body
                 with zipfile.ZipFile(io.BytesIO(body)) as z:
                     f["content"] = html.unescape(z.read("word/document.xml").decode()).encode()
             else:
@@ -379,3 +390,90 @@ def test_publish_needs_a_sign_in(paper, diffs, google, word):
     wj_round(paper)
     with pytest.raises(SystemExit, match="not signed in to Google"):
         gdocs.main(["publish", "WJ1"])
+
+
+# ---------------------------------------------------------------------------
+# send --formats gdoc, and the comments coming back
+# ---------------------------------------------------------------------------
+
+def test_send_gives_each_coauthor_their_own_docs_and_shares_them_once(paper, fake_tex, signed_in, capsys):
+    g = signed_in
+    assert send("--to", "WJ", "-m", "first draft") == 0
+    edit_and_commit(paper, "more top", "more of the top")
+    capsys.readouterr()
+    renders = len(fake_tex)
+    with pytest.raises(SystemExit, match=r"no email for DM(.|\n)*\[coauthors\.DM\]"):
+        send("--to", "WJ,DM", "--formats", "gdoc", "--share")
+    assert not g.calls and len(registry(paper)) == 1 and len(fake_tex) == renders, "stopped before anything ran"
+
+    (paper / "scriptorium.toml").write_text((paper / "scriptorium.toml").read_text()
+                                            + '\n[coauthors.DM]\nemail = "dm@example.org"\n')
+    git(paper, "commit", "-qam", "DM's email")
+    assert send("--to", "WJ,DM", "--formats", "gdoc", "--share", "-m", "Second draft.") == 0
+    s = registry(paper)[-1]
+    assert s["formats"] == ["pdf", "gdoc"] and set(s["gdocs"]) == {"WJ", "DM"}
+    wj, dm = s["gdocs"]["WJ"], s["gdocs"]["DM"]
+    assert set(wj["docs"]) == {"manuscript", "SI"} and wj["docs"]["manuscript"]["id"] != dm["docs"]["manuscript"]["id"]
+    assert wj["diff"] and dm["diff"] is None, "WJ read the first draft, so WJ gets a diff; DM is new"
+    doc = g.files[wj["docs"]["manuscript"]["id"]]
+    assert doc["mimeType"] == gdocs.GDOC and doc["name"] == f"T – Manuscript ({s['id']}, for WJ)"
+    folder = json.loads((paper / "reviews" / "sends.json").read_text())["drive"]["folder"]
+    assert doc["parents"] == [folder] and g.files[wj["diff"]["id"]]["mimeType"] == gdocs.PDF
+    assert wordfile_stamp(doc["docx"])["send"] == s["id"], "the uploaded Word copy carries the stamp"
+
+    mine = [p for p in g.perms if p["emailAddress"] == "wj@example.org"]
+    assert len(mine) == 3 and all(p["role"] == "commenter" for p in mine)
+    assert [p["notify"] for p in mine] == ["true", "false", "false"], "one email, listing every link"
+    assert wj["docs"]["SI"]["url"] in mine[0]["message"] and wj["diff"]["url"] in mine[0]["message"]
+    assert "Second draft." in mine[0]["message"] and wj["shared"]["email"] == "wj@example.org"
+
+
+def wordfile_stamp(data: bytes) -> dict:
+    from scriptorium import wordfile
+    return wordfile.read_stamp(data)
+
+
+def test_intake_reads_a_coauthors_google_docs(paper, fake_tex, signed_in, capsys):
+    g = signed_in
+    assert send("--to", "WJ", "--formats", "gdoc") == 0
+    s = registry(paper)[-1]
+    ms, si = (g.files[s["gdocs"]["WJ"]["docs"][k]["id"]] for k in ("manuscript", "SI"))
+    # WJ comments in the Doc and suggests an edit; Drive's Word export shows the suggestion as a tracked change
+    ms["docx"] = wordkit.Reviewer(ms["docx"]).replace("more top", "more of the top").save(paper / "x.docx").read_bytes()
+    ms["comments"] = [
+        {"id": "c1", "author": {"displayName": "Willem Jespers", "me": False}, "content": "Which window?",
+         "createdTime": "2026-11-07T10:00:00.000Z", "quotedFileContent": {"value": "recovery window widens"},
+         "replies": [{"author": {"displayName": "Lead Author", "me": True}, "content": "The top-100 one.",
+                      "createdTime": "2026-11-07T11:00:00.000Z"},
+                     {"author": {"displayName": "Willem Jespers"}, "content": "", "action": "resolve"}],
+         "resolved": True},
+        {"id": "c2", "author": {"displayName": "Lead Author", "me": True}, "content": "note to self",
+         "quotedFileContent": {"value": "Adaptive selection"}},
+        {"id": "c3", "author": {"displayName": "Willem Jespers"}, "content": "gone", "deleted": True},
+    ]
+    si["comments"] = [{"id": "c4", "author": {"displayName": "Willem Jespers"}, "content": "How &amp; why?",
+                       "quotedFileContent": {"value": "a random sample"}, "createdTime": "2026-11-07T12:00:00Z"}]
+    si["comments"][0]["content"] = "How random?"
+    capsys.readouterr()
+    assert review.main(["intake", "--gdoc", "--from", "WJ"]) == 0
+    out = capsys.readouterr().out
+    assert "manuscript: 1 comments" in out and "1 marked resolved by the coauthor" in out
+    data = ledger.load(round_dir(paper, "WJ1"))
+    r = data["round"]
+    assert (r["source"], r["send_id"], r["sent"]) == ("gdoc", s["id"], s["commit"])
+    assert r["files"][0]["gdoc"]["id"] == ms["id"]
+    got = [(c["id"], c["type"], c["source_ref"], c["anchor"]["file"], c["anchor"]["line"]) for c in data["comments"]]
+    assert got == [("WJ1.01", "Suggestion", "changes@2:0", "sections/_intro.qmd", 3),
+                   ("WJ1.02", "Comment", "c1", "sections/_intro.qmd", 4),
+                   ("WJ1.03", "Comment", "c4", "sections/si/_extra.qmd", 3)], "your own note and the deleted one left out"
+    assert data["comments"][1]["replies"] == [{"author": "Lead Author", "text": "The top-100 one.",
+                                               "date": "2026-11-07T11:00"}]
+    assert data["comments"][1]["quote"] == "recovery window widens"
+
+    url = s["gdocs"]["WJ"]["docs"]["SI"]["url"]
+    assert review.main(["intake", url, "--round", "2"]) == 0, "a Doc's link works too, and names the coauthor"
+    assert ledger.load(round_dir(paper, "WJ2"))["comments"][0]["document"] == "SI"
+    with pytest.raises(SystemExit, match="not a Google Doc `scriptorium send` made"):
+        review.main(["intake", "https://docs.google.com/document/d/" + "x" * 30 + "/edit", "--from", "WJ"])
+    with pytest.raises(SystemExit, match="no Google Docs were sent to DM"):
+        review.main(["intake", "--gdoc", "--from", "DM"])

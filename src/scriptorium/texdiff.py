@@ -128,6 +128,20 @@ def render(repo: Path, root: Path, extra: list[str] = (), python: str | None = N
     return cands[0], ("lualatex" if engine in ("latexmk", "tectonic") else engine)
 
 
+def render_docx(repo: Path, root: Path, python: str | None = None) -> Path:
+    """`quarto render <root> --to docx`. Returns the .docx."""
+    start = time.time()
+    r = subprocess.run(["quarto", "render", str(root.relative_to(repo)), "--to", "docx"], cwd=repo,
+                       capture_output=True, text=True, env=quarto_env(python))
+    if r.returncode != 0:
+        raise SystemExit(f"quarto render --to docx failed in {repo}:\n{(r.stdout + r.stderr)[-3000:]}")
+    cands = [p for p in (output_dir(repo) / f"{root.stem}.docx", root.with_suffix(".docx"))
+             if p.exists() and p.stat().st_mtime >= start - 1]
+    if not cands:
+        raise SystemExit(f"quarto rendered but wrote no {root.stem}.docx")
+    return cands[0]
+
+
 def build(old: Path, new: Path, compile_dir: Path, out_dir: Path, engine: str = "lualatex",
           stamp: str | None = None, lineno: bool = True, name: str = "diff") -> dict:
     """latexdiff old -> new, compiled in `compile_dir`. Writes <name>.pdf and <name>.tex

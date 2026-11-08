@@ -73,6 +73,7 @@ AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 REVOKE_URI = "https://oauth2.googleapis.com/revoke"
 GDOC = "application/vnd.google-apps.document"
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 FOLDER = "application/vnd.google-apps.folder"
 PDF = "application/pdf"
 FIELDS = "id,name,mimeType,webViewLink,trashed,modifiedTime"
@@ -184,8 +185,8 @@ class Drive:
         need_google()
         self.store = store
         self.creds = Credentials.from_authorized_user_info(store["credentials"], [SCOPE])
-        http = google_auth_httplib2.AuthorizedHttp(self.creds, http=transport())   # refreshes on expiry and on 401
-        self.api = build("drive", "v3", http=http, cache_discovery=False, static_discovery=True)
+        self.http = google_auth_httplib2.AuthorizedHttp(self.creds, http=transport())   # refreshes on expiry and on 401
+        self.api = build("drive", "v3", http=self.http, cache_discovery=False, static_discovery=True)
 
     @classmethod
     def signed_in(cls) -> "Drive":
@@ -241,14 +242,52 @@ class Drive:
             meta["parents"] = [parent]
         return self.run(self.api.files().create(body=meta, media_body=media, fields=FIELDS))
 
-    def share(self, fid: str, email: str, role: str, message: str | None = None) -> dict:
-        extra = {"emailMessage": message} if message else {}
+    def share(self, fid: str, email: str, role: str, message: str | None = None, notify: bool = True) -> dict:
+        extra = {"emailMessage": message} if message and notify else {}
         return self.run(self.api.permissions().create(
             fileId=fid, body={"type": "user", "role": role, "emailAddress": email},
-            sendNotificationEmail=True, fields="id,role,emailAddress", **extra))
+            sendNotificationEmail=notify, fields="id,role,emailAddress", **extra))
+
+    def export(self, fid: str, mime: str) -> bytes:
+        """The Doc as `mime`. Drive's export stops at 10 MB (a Word copy with its
+        figures can be more); then the Doc's own export link is used."""
+        try:
+            return self.api.files().export(fileId=fid, mimeType=mime).execute(num_retries=RETRIES)
+        except HttpError as e:
+            if b"exportSizeLimitExceeded" not in (e.content or b""):
+                raise SystemExit(explain(e.resp.status, e.content)) from None
+        except (TransportError, httplib2.HttpLib2Error, OSError) as e:
+            raise SystemExit(unreachable(e)) from None
+        finally:
+            self.keep_token()
+        url = (self.run(self.api.files().get(fileId=fid, fields="exportLinks")).get("exportLinks") or {}).get(mime)
+        if not url:
+            raise SystemExit(f"error: Google offers no {mime} export of {fid}")
+        try:
+            resp, data = self.http.request(url)
+        except (TransportError, httplib2.HttpLib2Error, OSError) as e:
+            raise SystemExit(unreachable(e)) from None
+        finally:
+            self.keep_token()
+        if resp.status != 200:
+            raise SystemExit(explain(resp.status, data))
+        return data
 
     def export_text(self, fid: str) -> str:
-        return self.run(self.api.files().export(fileId=fid, mimeType="text/plain")).decode("utf-8", "replace")
+        return self.export(fid, "text/plain").decode("utf-8", "replace")
+
+    def comments(self, fid: str) -> list[dict]:
+        """Every comment on the file, with its quoted text and replies."""
+        out, token = [], None
+        fields = ("nextPageToken,comments(id,author(displayName,me),content,createdTime,resolved,deleted,"
+                  "quotedFileContent,replies(author(displayName,me),content,createdTime,deleted,action))")
+        while True:
+            page = self.run(self.api.comments().list(fileId=fid, fields=fields, pageSize=100,
+                                                     includeDeleted=False, pageToken=token))
+            out += page.get("comments") or []
+            token = page.get("nextPageToken")
+            if not token:
+                return out
 
     def trash(self, fid: str) -> None:
         self.run(self.api.files().update(fileId=fid, body={"trashed": True}, fields="id,trashed"))
@@ -415,11 +454,7 @@ def share_list(arg: str | None, t, people: dict) -> list[tuple[str, str]]:
     if arg is None:
         return []
     inis = sends.parse_recipients([arg]) if arg else [d["round"]["initials"] for _, d in t.rounds]
-    missing = [i for i in inis if not (people.get(i) or {}).get("email")]
-    if missing:
-        raise SystemExit("error: no email for " + ", ".join(missing) + ". Add it to _authors.yml (email: ...) or to "
-                         "scriptorium.toml:\n\n" + "\n".join(f'  [coauthors.{i}]\n  email = "..."' for i in missing))
-    return [(i, people[i]["email"]) for i in inis]
+    return list(emails_for(inis, people).items())
 
 
 def record_of(t) -> tuple[dict, Callable[[], None]]:
@@ -432,6 +467,139 @@ def record_of(t) -> tuple[dict, Callable[[], None]]:
     registry = sends.load_registry(reviews_dir)
     send = sends.find_send(registry["sends"], t.send["id"])
     return send.setdefault("publish", {}), lambda: sends.save_registry(reviews_dir, registry)
+
+
+def paper_folder(d: "Drive", registry: dict, reviews_dir: Path, title: str) -> dict:
+    """The paper's own Drive folder (drive.file sees only folders Scriptorium made),
+    made the first time and kept in sends.json."""
+    drive = registry.setdefault("drive", {})
+    folder = d.get(drive.get("folder"))
+    if folder is None:
+        folder = d.folder(f"{short(title, 80)} (Scriptorium)")
+        drive.update(folder=folder["id"], url=folder.get("webViewLink"))
+        sends.save_registry(reviews_dir, registry)
+        print(f"  made the Drive folder “{folder['name']}”: {folder.get('webViewLink')}")
+    return folder
+
+
+def emails_for(inis: list[str], people: dict) -> dict[str, str]:
+    """Each coauthor's email, or stop before anything is uploaded."""
+    missing = [i for i in inis if not (people.get(i) or {}).get("email")]
+    if missing:
+        raise SystemExit("error: no email for " + ", ".join(missing) + ". Add it to _authors.yml (email: ...) or to "
+                         "scriptorium.toml:\n\n" + "\n".join(f'  [coauthors.{i}]\n  email = "..."' for i in missing))
+    return {i: people[i]["email"] for i in inis}
+
+
+def send_docs(d: "Drive", registry: dict, reviews_dir: Path, title: str, sid: str, to: list[str],
+              emails: dict[str, str] | None, dest: Path, docx: dict[str, str], titles: dict[str, str],
+              diffs: dict[str, dict], note: str | None = None) -> dict:
+    """For `send --formats gdoc`: a Google Doc of each document for each coauthor,
+    their own to comment on, and their diff PDF beside it, in the paper's folder.
+    With `emails` (send --share) each is shared with its coauthor as a commenter
+    (who can comment and suggest edits), with one email listing them all."""
+    folder = paper_folder(d, registry, reviews_dir, title)
+    out: dict[str, dict] = {}
+    for ini in to:
+        rec: dict = {"docs": {}, "diff": None}
+        for stem, name in docx.items():
+            f = d.put(dest / name, f"{short(title)} – {titles.get(stem, stem)} ({sid}, for {ini})", DOCX,
+                      parent=folder["id"], as_doc=True)
+            rec["docs"][stem] = {"id": f["id"], "url": f.get("webViewLink")}
+        if ini in diffs:
+            f = d.put(dest / diffs[ini]["pdf"], f"{short(title)} – changes since {diffs[ini]['since']} (for {ini}).pdf",
+                      PDF, parent=folder["id"])
+            rec["diff"] = {"id": f["id"], "url": f.get("webViewLink")}
+        out[ini] = rec
+        print(f"  Google Docs for {ini}: " + ", ".join(f"{titles.get(k, k)} {v['url']}" for k, v in rec["docs"].items()))
+    for ini, email in (emails or {}).items():
+        rec = out[ini]
+        files = [(titles.get(k, k), v) for k, v in rec["docs"].items()]
+        if rec["diff"]:
+            files.append((f"What changed since {diffs[ini]['since']}", rec["diff"]))
+        message = (f"“{short(title, 120)}”, the version of {sid}, for your comments: comment or suggest edits "
+                   f"in the Doc{'s' if len(rec['docs']) > 1 else ''}.\n\n"
+                   + "\n".join(f"{label}: {v['url']}" for label, v in files) + (f"\n\n{note}" if note else ""))
+        for k, (_, v) in enumerate(files):
+            d.share(v["id"], email, "commenter", message, notify=k == 0)
+        rec["shared"] = {"email": email, "role": "commenter", "date": datetime.now().date().isoformat()}
+        print(f"  shared with {ini} <{email}> as commenter; Google emails them the links")
+    return out
+
+
+def gdoc_items(doc, comments: list[dict], author: str | None = None) -> list[dict]:
+    """Intake items for a Google Doc's comments, placed in its Word export by their
+    quoted text. Your own comments in their Doc are left out; replies are kept."""
+    import html
+    from . import wordfile
+    out = []
+    for c in comments:
+        who = c.get("author") or {}
+        if c.get("deleted") or who.get("me") or (author and who.get("displayName") != author):
+            continue
+        replies = [{"author": (r.get("author") or {}).get("displayName", ""), "text": r["content"].strip(),
+                    "date": (r.get("createdTime") or "")[:16] or None}
+                   for r in c.get("replies") or [] if not r.get("deleted") and (r.get("content") or "").strip()]
+        item = {"type": "Comment", "author": who.get("displayName", ""), "created": (c.get("createdTime") or "")[:16] or None,
+                "comment": (c.get("content") or "").strip(), "replies": replies, "source_ref": c["id"],
+                "flags": ["resolved_in_source"] if c.get("resolved") else []}
+        quote = html.unescape((c.get("quotedFileContent") or {}).get("value") or "")
+        at = wordfile.find(doc, quote)
+        wordfile.place(doc, item, *(at or (None, None)))
+        if at is None and quote.strip():   # not found in the export: anchor on the quoted words alone
+            item.update(quote=quote.strip(), quote_kind="highlight", context=[quote.strip()])
+        out.append(item)
+    return out
+
+
+def fetch_for_intake(a, srcs: list[str]) -> dict:
+    """For `intake --gdoc --from WJ` or `intake <Doc links>`: the Docs `send` made,
+    each exported as Word (its text, and suggested edits as tracked changes), with
+    its comments from Drive."""
+    from . import wordfile
+    from .review import GDOC_URL
+    registry = sends.load_registry(a.reviews_dir)["sends"]
+    made = [(s, ini, stem, v) for s in reversed(registry) for ini, rec in (s.get("gdocs") or {}).items()
+            for stem, v in (rec.get("docs") or {}).items()]
+    if srcs:
+        if not all(GDOC_URL.match(x) for x in srcs):
+            raise SystemExit("error: give Google Doc links or Word files, not both")
+        targets = []
+        for x in srcs:
+            fid = GDOC_URL.match(x).group(1)
+            hit = next((m for m in made if m[3]["id"] == fid), None)
+            if hit is None:
+                raise SystemExit(f"error: {x} is not a Google Doc `scriptorium send` made for this paper. Scriptorium "
+                                 "can open only the Docs it made (drive.file); download it as Word "
+                                 "(File > Download > .docx) and take that in instead.")
+            targets.append(hit)
+    else:
+        if not a.from_:
+            raise SystemExit("error: --gdoc needs --from: whose Google Docs to read")
+        ini = a.from_.upper()
+        s = sends.find_send(registry, a.gdoc) if a.gdoc else \
+            next((s for s in reversed(registry) if ini in (s.get("gdocs") or {})), None)
+        if not s or ini not in (s.get("gdocs") or {}):
+            raise SystemExit(f"error: no Google Docs were sent to {ini}" + (f" on {a.gdoc}" if a.gdoc else "")
+                             + f" (`scriptorium send --to {ini} --formats gdoc` makes them)")
+        targets = [(s, ini, stem, v) for stem, v in s["gdocs"][ini]["docs"].items()]
+    if len({(t[0]["id"], t[1]) for t in targets}) > 1:
+        raise SystemExit("error: these Docs are from different sends or for different coauthors; take them in one "
+                         "set at a time")
+    send, ini = targets[0][0], targets[0][1]
+    if a.from_ and a.from_.upper() != ini:
+        print(f"  note: these Docs were sent to {ini}, not {a.from_.upper()}")
+    a.from_ = a.from_ or ini
+    d = Drive.signed_in()
+    files = []
+    for _, _, stem, v in targets:
+        data = d.export(v["id"], DOCX)
+        doc = wordfile.read(data)
+        items = gdoc_items(doc, d.comments(v["id"]), a.author)
+        files.append({"stem": stem, "doc": doc, "data": data, "original": v["url"], "gdoc": v, "comments": items})
+        print(f"  {stem}: {len(items)} comments, read from {v['url']}")
+    return {"source": "gdoc", "send": send, "builds": {send["commit"] + ("+dirty" if send.get("dirty") else "")},
+            "files": files}
 
 
 def cmd_publish(a) -> int:
@@ -457,14 +625,10 @@ def cmd_publish(a) -> int:
     t, out = R.respond(a.what, reviews_dir, diff=not a.no_diff, docx=True, root=a.root)
     rec, save = record_of(t)
     registry = sends.load_registry(p.reviews_dir)
-    drive = registry.setdefault("drive", {})
-    folder = d.get(drive.get("folder"))
-    if folder is None:
-        folder = d.folder(f"{short(p.title, 80)} (Scriptorium)")
-        drive.update(folder=folder["id"], url=folder.get("webViewLink"))
-        sends.save_registry(p.reviews_dir, registry)
-        print(f"  made the Drive folder “{folder['name']}”: {folder.get('webViewLink')}")
-        rec, save = record_of(t)
+    had = (registry.get("drive") or {}).get("folder")
+    folder = paper_folder(d, registry, p.reviews_dir, p.title)
+    if folder["id"] != had:
+        rec, save = record_of(t)   # sends.json was just written: read the record from it again
 
     link = None
     if out.get("diff"):

@@ -33,20 +33,23 @@ Figures
 
 Sending versions
   send --to WJ,DM      stamp, tag and record a version, with a diff for each against
-                       what they last read; kept in reviews/sent/
+                       what they last read; kept in reviews/sent/. --formats docx,gdoc
+                       adds Word copies and a Google Doc for each; --share shares them
   status               who was sent which version, and whose comments are back
   diff --for WJ        latexdiff PDF (manuscript and SI) since what WJ last read
   diff --since REF     ... since any send, tag or commit
 
 Review rounds
   intake PDF --from WJ number, crop and anchor a coauthor's annotated PDF
+  intake A.docx B.docx --from WJ    ... or the Word files they sent back (comments, tracked changes)
+  intake --gdoc --from WJ           ... or the Google Docs sent to them
   locate               move every anchor to where its sentence sits now
   diff ROUND           latexdiff PDF since the version the reviewer read, IDs in the margin
   respond ROUND        the comment/response table (response.md and .docx), the diff with
                        IDs in the margin, and the replied PDF. A send (respond 2026-11-05)
                        gives one table of everyone's comments on that version
   reply-pdf ROUND      the reviewer's PDF with each comment numbered and answered
-  ledger CMD           summary | list | show | set | link | anchor | groups | view | letter
+  ledger CMD           summary | list | show | set | link | anchor | groups | view | letter | migrate
 
 Google Docs (one way: the ledger stays the record)
   google login         sign in once per computer; Scriptorium sees only the files it makes

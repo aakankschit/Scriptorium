@@ -1,6 +1,9 @@
-"""Turn a reviewer's annotated PDF into a numbered, source-anchored ledger.
+"""Turn a reviewer's comments into a numbered, source-anchored ledger.
 
     scriptorium intake annotated.pdf --from WJ [--round 3]
+    scriptorium intake manuscript.docx SI.docx --from WJ      Word copies sent back
+    scriptorium intake --gdoc --from WJ                       the Google Docs sent to WJ
+    scriptorium intake https://docs.google.com/document/d/... [--from WJ]
     scriptorium locate [--round WJ3] [--all]
     scriptorium reply-pdf WJ3 [--author "A. Author"]
     scriptorium diff WJ3 | --for WJ | --since REF  [-o OUT]
@@ -17,6 +20,14 @@ the sources. Struck-out text in a latexdiff PDF is recognised by its colour
 and left out, margin line numbers are ignored, and the page's position in the
 document breaks ties between near-identical sentences. Anything uncertain is
 flagged `needs_review` with its top candidates, for an agent or a person.
+
+Word copies (from `send --formats docx`) give each comment with the words it
+is anchored to, its replies, and every tracked change, grouped into one
+suggestion per sentence (the sentence as sent and as the coauthor would have
+it). Google Docs (from `send --formats gdoc`) give their comments the same way,
+and their suggested edits through the Doc's Word export. Neither has pages, so
+there are no crops; each comment is anchored within its own document (the
+manuscript or the SI), at the commit the copy was made from.
 
 `locate` moves every anchor to where its sentence sits now, after edits, and
 marks it `same`, `moved`, `edited` or `gone`.
@@ -51,9 +62,11 @@ import shutil
 import subprocess
 import sys
 import unicodedata
+import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 try:
     import pymupdf
@@ -617,19 +630,135 @@ def crop(doc, c: dict, raw: Raw, word_rects: list, out: Path, zoom: float = 2.5)
             page.delete_annot(a)
 
 
+GDOC_URL = re.compile(r"https://docs\.google\.com/document/d/([\w-]+)")
+
+
 def cmd_intake(a) -> int:
-    pdf = Path(a.pdf).expanduser()
+    srcs = list(a.sources or [])
+    if a.gdoc is not None or any(GDOC_URL.match(x) for x in srcs):
+        from . import gdocs
+        return intake_text(a, gdocs.fetch_for_intake(a, srcs))
+    if srcs and all(x.lower().endswith(".docx") for x in srcs):
+        return intake_text(a, word_sources(a, [Path(x).expanduser() for x in srcs]))
+    if len(srcs) == 1 and srcs[0].lower().endswith(".pdf"):
+        return intake_pdf(a, Path(srcs[0]).expanduser())
+    print("error: give one annotated PDF, the Word files a coauthor sent back (manuscript.docx SI.docx), "
+          "Google Doc links, or --gdoc for the Google Docs sent to them", file=sys.stderr)
+    return 1
+
+
+# -- shared by every source ---------------------------------------------------
+
+def open_round(a, authors: list[str], dates: list[str], fallback_received: str) -> dict | None:
+    """Who the comments are from, their round number and folder. None if that
+    folder already holds a round (and --force was not given)."""
+    if a.from_:
+        root = (Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")).resolve()
+        person = sends.coauthors(L.settings(), Path.cwd(), root).get(a.from_.upper()) or {}
+        a.initials = a.initials or a.from_
+        a.reviewer = a.reviewer or person.get("name")
+    reviewer = a.reviewer or next((x for x in authors if x), "") or a.initials or "Reviewer"
+    initials = (a.initials or initials_of(reviewer)).upper()
+    prior = [d for d in (L.load(p) for p in L.rounds(a.reviews_dir)) if d["round"]["initials"] == initials]
+    rnd = a.round or (max((d["round"]["round"] for d in prior), default=0) + 1)
+    prefix = f"{initials}{rnd}"
+    received = a.received or (sorted(dates)[-1][:10] if dates else fallback_received)
+    last = re.sub(r"[^a-z0-9]+", "-", fold(reviewer.split()[-1])) if reviewer.split() else "reviewer"
+    rd = a.reviews_dir / (a.name or f"{received}_{last}")
+    if not a.name and (rd / "comments.json").exists() and L.load(rd)["round"]["prefix"] != prefix:
+        rd = a.reviews_dir / f"{received}_{last}-r{rnd}"   # another round on the same day
+    if (rd / "comments.json").exists() and not a.force:
+        print(f"error: {rd}/comments.json exists; pass --force to rebuild it", file=sys.stderr)
+        return None
+    return {"rd": rd, "prefix": prefix, "round": rnd, "reviewer": reviewer, "initials": initials,
+            "received": received}
+
+
+def number(items: list[dict], prefix: str) -> None:
+    """IDs in order, and near-verbatim repeats of a nearby comment marked as such.
+    The copy that is off the page (or, failing that, the later one) is the
+    duplicate, and it takes the original's anchor. `_near` is the page, or the
+    paragraph for sources without pages."""
+    width = 2 if len(items) < 100 else 3
+    for n, c in enumerate(items, 1):
+        c["seq"] = n
+        c["id"] = f"{prefix}.{n:0{width}d}"
+    for i, c in enumerate(items):
+        for p in items[:i]:
+            if abs(p["_near"] - c["_near"]) > 1 or len(c["comment"]) < 15 or \
+                    fuzz.ratio(fold(p["comment"]), fold(c["comment"])) < 85:
+                continue
+            off = "off_page" in c["flags"] or "off_page" in p["flags"]
+            if not (off or not c["quote"] or fuzz.ratio(fold(p["quote"]), fold(c["quote"])) >= 90):
+                continue
+            dup, orig = (p, c) if "off_page" in p["flags"] and "off_page" not in c["flags"] else (c, p)
+            if (dup.get("links") or {}).get("duplicate_of"):
+                continue
+            dup["links"] = {"duplicate_of": orig["id"]}
+            dup["flags"] = [f for f in dup["flags"] if f not in ("needs_review", "no_text")] + ["duplicate"]
+            if orig["anchor"]:
+                dup["anchor"] = {**orig["anchor"], "method": "duplicate"}
+            break
+
+
+def record(c: dict, worktree: list[Src] | None, **extra) -> dict:
+    """The ledger entry for an intake item."""
+    anc = c["anchor"]
+    current = None
+    if anc:
+        cur = relocate(anc, worktree) if worktree is not None else \
+            {"file": anc["file"], "line": anc["line"], "state": "same"}
+        current = {**cur, "checked": date.today().isoformat()}
+    dup = (c.get("links") or {}).get("duplicate_of")
+    out = {"id": c["id"], "seq": c["seq"], "page": c.get("page"), "type": c["type"],
+           "source_ref": c.get("source_ref"), **extra,
+           "author": c["author"], "created": c["created"], "comment": c["comment"],
+           "quote": c["quote"], "quote_kind": c["quote_kind"], "context": c["context"],
+           "replies": c["replies"], "rect": c.get("rect"), "crop": c.get("crop"), "crop_size": c.get("crop_size"),
+           "anchor": anc, "current": current,
+           "kind": None, "status": "duplicate" if dup else "open", "response": "",
+           "links": c.get("links") or {}, "group": None, "proposal": None,
+           "resolved_in": None, "flags": c["flags"]}
+    if c.get("suggestion"):
+        out["suggestion"] = c["suggestion"]
+    if c.get("document"):
+        out["document"] = c["document"]
+    return out
+
+
+def report(prefix: str, out: list[dict], rd: Path, where: str) -> None:
+    types: dict[str, int] = {}
+    for c in out:
+        types[c["type"]] = types.get(c["type"], 0) + 1
+    review = [c["id"] for c in out if "needs_review" in c["flags"]]
+    print(f"{prefix}: {len(out)} comments from {where} -> {rd}/")
+    print("  " + ", ".join(f"{k} {v}" for k, v in sorted(types.items())))
+    for flag, label in (("duplicate", "near-verbatim repeats"), ("off_page", "off the page edge"),
+                        ("on_deleted_text", "on struck text only"),
+                        ("resolved_in_source", "marked resolved by the coauthor")):
+        ids = [c["id"] for c in out if flag in c["flags"]]
+        if ids:
+            print(f"  {len(ids)} {label}: {', '.join(ids)}")
+    print(f"  {len(out) - len(review)} anchored confidently; "
+          f"{len(review)} need a location check{': ' + ', '.join(review) if review else ''}")
+
+
+def commit_known(commit: str) -> bool:
+    return subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True).returncode == 0
+
+
+# -- annotated PDFs -------------------------------------------------------------
+
+def intake_pdf(a, pdf: Path) -> int:
     doc = pymupdf.open(pdf)
     diff = diff_mode(doc) if a.diff == "auto" else a.diff == "on"
     if not a.commit:
         stamp = re.search(r"(?:scriptorium|manuscript-kit) build ([0-9a-f]{7,40})(\+dirty)?", doc[0].get_text())
         if stamp:
-            known = subprocess.run(["git", "cat-file", "-e", f"{stamp.group(1)}^{{commit}}"],
-                                   capture_output=True).returncode == 0
             if stamp.group(2):
                 print(f"  stamped build {stamp.group(1)}+dirty: built from uncommitted text, so anchoring "
                       "against the working tree")
-            elif known:
+            elif commit_known(stamp.group(1)):
                 a.commit = stamp.group(1)
                 print(f"  stamped build {a.commit}: anchoring against the text the reviewer read")
             else:
@@ -638,30 +767,16 @@ def cmd_intake(a) -> int:
     if not raws:
         print("no annotations found", file=sys.stderr)
         return 1
-    if a.from_:
-        root = (Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")).resolve()
-        person = sends.coauthors(L.settings(), Path.cwd(), root).get(a.from_.upper()) or {}
-        a.initials = a.initials or a.from_
-        a.reviewer = a.reviewer or person.get("name")
-    reviewer = a.reviewer or next((r.author for r in raws if r.author), "") or a.initials or "Reviewer"
-    initials = (a.initials or initials_of(reviewer)).upper()
+    dates = sorted(d for d in (r.created for r in raws) if d)
+    r0 = open_round(a, [r.author for r in raws], dates,
+                    datetime.fromtimestamp(pdf.stat().st_mtime).date().isoformat())
+    if r0 is None:
+        return 1
+    rd, prefix, initials = r0["rd"], r0["prefix"], r0["initials"]
     sent = sends.find_send(sends.load_registry(a.reviews_dir)["sends"], a.commit) if a.commit else None
     if sent:
         print(f"  sent {sent['id']} to {', '.join(sent['to'])}"
               + ("" if initials in sent["to"] else f"; these comments are by {initials} (pass --from to correct)"))
-    prior = [d for d in (L.load(p) for p in L.rounds(a.reviews_dir)) if d["round"]["initials"] == initials]
-    rnd = a.round or (max((d["round"]["round"] for d in prior), default=0) + 1)
-    prefix = f"{initials}{rnd}"
-    dates = sorted(d for d in (r.created for r in raws) if d)
-    received = a.received or (dates[-1][:10] if dates else
-                              datetime.fromtimestamp(pdf.stat().st_mtime).date().isoformat())
-    last = re.sub(r"[^a-z0-9]+", "-", fold(reviewer.split()[-1])) if reviewer else "reviewer"
-    rd = a.reviews_dir / (a.name or f"{received}_{last}")
-    if not a.name and (rd / "comments.json").exists() and L.load(rd)["round"]["prefix"] != prefix:
-        rd = a.reviews_dir / f"{received}_{last}-r{rnd}"   # another round on the same day
-    if (rd / "comments.json").exists() and not a.force:
-        print(f"error: {rd}/comments.json exists; pass --force to rebuild it", file=sys.stderr)
-        return 1
     (rd / "crops").mkdir(parents=True, exist_ok=True)
     if pdf.resolve() != (rd / "annotated.pdf").resolve():
         shutil.copy2(pdf, rd / "annotated.pdf")
@@ -671,7 +786,7 @@ def cmd_intake(a) -> int:
     furniture = page_furniture(doc)
     pages = [read_page(p, diff, furniture) for p in doc]
     ranges = page_ranges(pages, index)
-    worktree = build_index(files, read_at(None)) if a.commit else index
+    worktree = build_index(files, read_at(None)) if a.commit else None
 
     items = []
     for r in raws:
@@ -703,82 +818,172 @@ def cmd_intake(a) -> int:
         if "off_page" in flags and "needs_review" not in aflags:
             aflags.append("needs_review")
         items.append({"_raw": r, "_rects": [pg.words[i].rect for i in ids], "_y": y, "_x": r.rect.x0,
-                      "page": r.page + 1, "type": r.type + ("+Highlight" if r.paired else ""),
-                      "author": r.author, "created": r.created, "comment": comment,
+                      "_near": r.page, "page": r.page + 1, "type": r.type + ("+Highlight" if r.paired else ""),
+                      "source_ref": r.xref, "author": r.author, "created": r.created, "comment": comment,
                       "quote": quote, "quote_kind": kind, "context": " ".join(sentences),
                       "replies": r.replies, "rect": [round(v, 1) for v in r.rect],
                       "anchor": anchor, "flags": flags + aflags})
 
     items.sort(key=lambda c: (c["page"], round(c["_y"]), c["_x"]))
-    width = 2 if len(items) < 100 else 3
-    for n, c in enumerate(items, 1):
-        c["seq"] = n
-        c["id"] = f"{prefix}.{n:0{width}d}"
-    # Near-verbatim repeats of a nearby comment (off-page restatements and the like).
-    # The copy that is off the page (or, failing that, the later one) is the duplicate,
-    # and it takes the original's anchor.
-    for i, c in enumerate(items):
-        for p in items[:i]:
-            if abs(p["page"] - c["page"]) > 1 or len(c["comment"]) < 15 or \
-                    fuzz.ratio(fold(p["comment"]), fold(c["comment"])) < 85:
-                continue
-            off = "off_page" in c["flags"] or "off_page" in p["flags"]
-            if not (off or not c["quote"] or fuzz.ratio(fold(p["quote"]), fold(c["quote"])) >= 90):
-                continue
-            dup, orig = (p, c) if "off_page" in p["flags"] and "off_page" not in c["flags"] else (c, p)
-            if (dup.get("links") or {}).get("duplicate_of"):
-                continue
-            dup["links"] = {"duplicate_of": orig["id"]}
-            dup["flags"] = [f for f in dup["flags"] if f not in ("needs_review", "no_text")] + ["duplicate"]
-            if orig["anchor"]:
-                dup["anchor"] = {**orig["anchor"], "method": "duplicate"}
-            break
-
+    number(items, prefix)
     out = []
     for c in items:
         raw, rects = c.pop("_raw"), c.pop("_rects")
-        c.pop("_y"), c.pop("_x")
         if not a.no_crops:
             c["crop_size"] = crop(doc, c, raw, rects, rd / "crops" / f"{c['id']}.png")
             c["crop"] = f"crops/{c['id']}.png"
-        anc = c["anchor"]
-        if anc:
-            cur = relocate(anc, worktree) if a.commit else {"file": anc["file"], "line": anc["line"], "state": "same"}
-            c["current"] = {**cur, "checked": date.today().isoformat()}
-        dup = (c.get("links") or {}).get("duplicate_of")
-        out.append({"id": c["id"], "seq": c["seq"], "page": c["page"], "type": c["type"], "xref": raw.xref,
-                    "author": c["author"], "created": c["created"], "comment": c["comment"],
-                    "quote": c["quote"], "quote_kind": c["quote_kind"], "context": c["context"],
-                    "replies": c["replies"], "rect": c["rect"], "crop": c.get("crop"), "crop_size": c.get("crop_size"),
-                    "anchor": anc, "current": c.get("current"),
-                    "kind": None, "status": "duplicate" if dup else "open", "response": "",
-                    "links": c.get("links") or {}, "group": None, "proposal": None,
-                    "resolved_in": None, "flags": c["flags"]})
+        out.append(record(c, worktree, xref=raw.xref))
 
-    data = {"schema": 1, "round": {
-        "prefix": prefix, "reviewer": reviewer, "initials": initials, "round": rnd,
-        "received": received, "pdf": "annotated.pdf", "original": str(pdf),
+    data = {"schema": L.SCHEMA, "round": {
+        "prefix": prefix, "reviewer": r0["reviewer"], "initials": initials, "round": r0["round"],
+        "received": r0["received"], "source": "pdf", "pdf": "annotated.pdf", "original": str(pdf),
         "pdf_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(), "pages": len(doc),
         "diff_pdf": diff, "matched_against": git_describe(a.commit), "sent": a.commit,
+        "send_id": sent["id"] if sent else None,
         "created": date.today().isoformat(), "tool": f"scriptorium {VERSION}"},
         "comments": out}
     L.save(rd, data)
-
-    types: dict[str, int] = {}
-    for c in out:
-        types[c["type"]] = types.get(c["type"], 0) + 1
-    review = [c["id"] for c in out if "needs_review" in c["flags"]]
-    print(f"{prefix}: {len(out)} comments from {len(doc)} pages -> {rd}/")
-    print("  " + ", ".join(f"{k} {v}" for k, v in sorted(types.items())))
+    report(prefix, out, rd, f"{len(doc)} pages")
     if diff:
         print("  diff PDF: struck (red) text ignored when anchoring")
-    for flag, label in (("duplicate", "near-verbatim repeats"), ("off_page", "off the page edge"),
-                        ("on_deleted_text", "on struck text only")):
-        ids = [c["id"] for c in out if flag in c["flags"]]
-        if ids:
-            print(f"  {len(ids)} {label}: {', '.join(ids)}")
-    print(f"  {len(out) - len(review)} anchored confidently; "
-          f"{len(review)} need a location check{': ' + ', '.join(review) if review else ''}")
+    return 0
+
+
+# -- Word files and Google Docs -----------------------------------------------
+
+def word_sources(a, paths: list[Path]) -> dict:
+    """The Word files a coauthor sent back, read, with the version they were sent
+    as: from each file's stamp, else its name (<paper>-<send>-<document>.docx)."""
+    from . import wordfile
+    registry = sends.load_registry(a.reviews_dir)["sends"]
+    files, builds, send = [], set(), None
+    for path in paths:
+        if not path.exists():
+            raise SystemExit(f"error: no file {path}")
+        data = path.read_bytes()
+        try:
+            doc = wordfile.read(data)
+        except (KeyError, zipfile.BadZipFile, ET.ParseError) as e:
+            raise SystemExit(f"error: {path.name} is not a Word document Scriptorium can read ({e})")
+        st = doc.stamp
+        s = sends.find_send(registry, st.get("send")) if st.get("send") else None
+        stem = st.get("document")
+        if not st:
+            for cand in reversed(registry):
+                for dstem, info in (cand.get("documents") or {}).items():
+                    if info.get("docx") and path.stem.startswith(Path(info["docx"]).stem):
+                        s, stem = cand, dstem
+                        break
+                if s:
+                    break
+        if st.get("build"):
+            builds.add(st["build"])
+        elif s:
+            builds.add(s["short"] + ("+dirty" if s.get("dirty") else ""))
+        send = send or s
+        files.append({"stem": stem, "doc": doc, "data": data, "original": str(path), "gdoc": None,
+                      "comments": None})
+    return {"source": "docx", "send": send, "builds": builds, "files": files}
+
+
+def text_files(send: dict | None, stem: str | None, root: Path) -> tuple[str, list[Path]]:
+    """The document a Word or Google copy was made from, and its source files."""
+    docs = (send or {}).get("documents") or {}
+    if stem and stem in docs:
+        src = Path(docs[stem]["source"])
+    elif stem and Path(f"{stem}.qmd").exists():
+        src = Path(f"{stem}.qmd")
+    else:
+        src, stem = root, root.stem
+    return stem, walk_includes(src)
+
+
+def intake_text(a, got: dict) -> int:
+    """A round from Word files or Google Docs: one per document of the paper (the
+    manuscript, the SI), each comment and tracked change anchored to the source
+    files of its own document, at the commit the copy was made from."""
+    from . import wordfile
+    root = Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")
+    send = got.get("send")
+    builds = got.get("builds") or set()
+    commit, dirty = a.commit, False
+    if not commit and builds:
+        if len(builds) > 1:
+            raise SystemExit("error: these files were made from different versions (" + ", ".join(sorted(builds))
+                             + "); take them in one at a time")
+        build = next(iter(builds))
+        sha, dirty = build.removesuffix("+dirty"), build.endswith("+dirty")
+        if dirty:
+            print(f"  stamped build {build}: made from uncommitted text, so anchoring against the working tree")
+        elif commit_known(sha):
+            commit = sha
+            print(f"  stamped build {sha}: anchoring against the text the coauthor read")
+        else:
+            print(f"  stamped build {sha} is not in this repository; anchoring against the working tree")
+    elif not commit:
+        print("  no Scriptorium stamp (not a copy `send` made?): anchoring against the working tree")
+    send = send or (sends.find_send(sends.load_registry(a.reviews_dir)["sends"], commit) if commit else None)
+
+    files = got["files"]
+    order = list(((send or {}).get("documents") or {}).keys())
+    for f in files:
+        f["stem"], f["src"] = text_files(send, f["stem"], root)
+    files.sort(key=lambda f: order.index(f["stem"]) if f["stem"] in order else len(order))
+    stems = [f["stem"] for f in files]
+    if len(set(stems)) < len(stems):
+        raise SystemExit("error: two of these files are copies of the same document (" + ", ".join(stems) + ")")
+
+    items = []
+    for k, f in enumerate(files):
+        doc = f["doc"]
+        cs = f["comments"] if f["comments"] is not None else wordfile.comment_items(doc, a.author)
+        for it in cs + wordfile.suggestion_items(doc, a.author):
+            it.update(document=f["stem"], _doc=k, _near=it["order"][0] + 10_000 * k)
+            items.append(it)
+    if not items:
+        print("no comments or tracked changes found", file=sys.stderr)
+        return 1
+    dates = [i["created"] for i in items if i.get("created")]
+    r0 = open_round(a, [i["author"] for i in items], dates, date.today().isoformat())
+    if r0 is None:
+        return 1
+    rd, prefix, initials = r0["rd"], r0["prefix"], r0["initials"]
+    if send:
+        print(f"  sent {send['id']} to {', '.join(send['to'])}"
+              + ("" if initials in send["to"] else f"; these comments are by {initials} (pass --from to correct)"))
+    rd.mkdir(parents=True, exist_ok=True)
+    kept = []
+    for f in files:
+        name = f"{f['stem']}.docx"
+        (rd / name).write_bytes(f["data"])
+        kept.append({"document": f["stem"], "file": name, "original": f["original"],
+                     "sha256": hashlib.sha256(f["data"]).hexdigest(), **({"gdoc": f["gdoc"]} if f["gdoc"] else {})})
+
+    indexes = {f["stem"]: build_index(f["src"], read_at(commit)) for f in files}
+    worktrees = {f["stem"]: build_index(f["src"], read_at(None)) for f in files} if commit else None
+    for it in items:
+        anchor, aflags = anchor_for(indexes[it["document"]], it["context"], it["quote"], None)
+        it["anchor"] = anchor
+        it["flags"] = it.get("flags", []) + aflags
+        it["context"] = " ".join(it["context"])
+    items.sort(key=lambda c: (c["_doc"], c["order"]))
+    number(items, prefix)
+    out = [record(c, worktrees[c["document"]] if worktrees else None) for c in items]
+
+    data = {"schema": L.SCHEMA, "round": {
+        "prefix": prefix, "reviewer": r0["reviewer"], "initials": initials, "round": r0["round"],
+        "received": r0["received"], "source": got["source"], "files": kept, "pdf": None, "pages": None,
+        "diff_pdf": False, "matched_against": git_describe(commit), "sent": commit,
+        "send_id": send["id"] if send else None,
+        "created": date.today().isoformat(), "tool": f"scriptorium {VERSION}"},
+        "comments": out}
+    L.save(rd, data)
+    what = {"docx": "Word", "gdoc": "Google Docs"}[got["source"]]
+    report(prefix, out, rd, f"{what} ({', '.join(f['stem'] for f in files)})")
+    n = sum(c["type"] == "Suggestion" for c in out)
+    if n:
+        print(f"  {n} suggested edits (tracked changes), one per sentence: `ledger show` gives the sentence "
+              "as sent and as suggested")
     return 0
 
 
@@ -817,6 +1022,10 @@ def cmd_reply_pdf(a) -> int:
         print(f"error: no round {a.round} under {a.reviews_dir}/", file=sys.stderr)
         return 1
     data = L.load(rd)
+    if data["round"].get("source", "pdf") != "pdf":
+        print(f"{data['round']['prefix']} came from {data['round']['source']}, not a PDF: there is no PDF to reply in "
+              "(`scriptorium respond` writes the table)", file=sys.stderr)
+        return 1
     doc = pymupdf.open(rd / data["round"]["pdf"])
     replied = 0
     missing = []
@@ -1189,8 +1398,11 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     ap.add_argument("--root", help="the root .qmd (default: manuscript.qmd, or the one with includes)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("intake", help="extract, number, crop and anchor an annotated PDF")
-    p.add_argument("pdf")
+    p = sub.add_parser("intake", help="number and anchor a coauthor's comments: annotated PDF, Word or Google Docs")
+    p.add_argument("sources", nargs="*", metavar="FILE",
+                   help="an annotated PDF; or the Word files sent back (manuscript.docx SI.docx); or Google Doc links")
+    p.add_argument("--gdoc", nargs="?", const="", metavar="SEND",
+                   help="the Google Docs sent to --from (the latest send, or this one)")
     p.add_argument("--from", dest="from_", metavar="INITIALS",
                    help="the coauthor, by initials (WJ); the name comes from _authors.yml or [coauthors]")
     p.add_argument("--reviewer", help="full name (default: the annotations' author)")

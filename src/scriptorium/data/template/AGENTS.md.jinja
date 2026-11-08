@@ -76,6 +76,8 @@ scriptorium send --to WJ,DM -m "what this is"   # stamp, tag and record a versio
 scriptorium status                               # who has which version; whose comments are back
 scriptorium diff --for WJ                        # every change since WJ last read it (manuscript and SI)
 scriptorium intake annotated.pdf --from WJ       # their comments, numbered and anchored
+scriptorium intake manuscript.docx SI.docx --from WJ   # ... from Word (comments, tracked changes)
+scriptorium intake --gdoc --from WJ              # ... from the Google Docs `send --formats gdoc` made
 scriptorium ledger list --open                   # work through them
 scriptorium respond WJ1                          # response.md/.docx table, diff with IDs, replied PDF
 scriptorium publish WJ1 --share                  # the table as a Google Doc, shared with WJ

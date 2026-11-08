@@ -1,5 +1,5 @@
 """Shared fixtures. `paper` is a small git paper, and `fake_tex` and `diffs` stand
-in for Quarto and latexdiff, for the bookkeeping tests. The end-to-end tests use
+in for Quarto (PDF and Word) and latexdiff, for the bookkeeping tests. The end-to-end tests use
 the real tools: git, Quarto, LaTeX with latexdiff, and a Python for Quarto's
 Jupyter kernel with matplotlib, pandas and jupyter-cache. Point
 SCRIPTORIUM_TEST_PYTHON at that interpreter; without it, the one `quarto check`
@@ -17,6 +17,7 @@ from pathlib import Path
 import pymupdf
 import pytest
 
+import wordkit
 from scriptorium import texdiff
 from scriptorium.project import walk_includes
 
@@ -112,6 +113,26 @@ def prose(doc: Path) -> list[str]:
     return lines
 
 
+def paragraphs(doc: Path) -> list[str]:
+    """A document's paragraphs as Word shows them: the title, then each source
+    paragraph with its lines joined (headings without # or {#id})."""
+    files = walk_includes(doc, resolve=True)
+    out = []
+    for f in files:
+        text = f.read_text()
+        fm = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+        if fm and f == files[0]:
+            t = re.search(r"^title:\s*(.+)$", fm.group(1), re.M)
+            out += [t.group(1).strip()] if t else []
+        text = re.sub(r"^---\n.*?\n---\n", "", text, flags=re.S)
+        for block in re.split(r"\n\s*\n", text):
+            lines = [ln.lstrip("# ") if ln.startswith("#") else ln for ln in block.splitlines()
+                     if ln.strip() and not ln.startswith("{{<")]
+            if lines:
+                out.append(re.sub(r"\s*\{#[^}]*\}", "", " ".join(lines)))
+    return out
+
+
 @pytest.fixture
 def fake_tex(monkeypatch) -> list[dict]:
     """Quarto and latexdiff stand-ins. A render writes <stem>.tex (the document's
@@ -141,7 +162,13 @@ def fake_tex(monkeypatch) -> list[dict]:
         doc.save(Path(out_dir) / f"{name}.pdf")
         return {"added": 2, "deleted": 1, "tex_errors": []}
 
+    def render_docx(repo, root, python=None):
+        out = Path(repo) / "_output" / f"{Path(root).stem}.docx"
+        out.parent.mkdir(exist_ok=True)
+        return wordkit.make(out, paragraphs(Path(repo) / Path(root).relative_to(repo)))
+
     monkeypatch.setattr(texdiff, "render", render)
+    monkeypatch.setattr(texdiff, "render_docx", render_docx)
     monkeypatch.setattr(texdiff, "build", build)
     monkeypatch.setattr(texdiff, "which", lambda tool, env: f"/usr/bin/{tool}")
     return builds

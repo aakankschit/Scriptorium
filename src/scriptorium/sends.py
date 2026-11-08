@@ -1,6 +1,7 @@
 """Versions sent to coauthors, and each coauthor's diff against what they last read.
 
     scriptorium send --to WJ,DM [-m "first full draft"] [--dry-run] [--no-diff]
+    scriptorium send --to WJ,DM --formats pdf,docx,gdoc [--share]
     scriptorium status [--json]
 
 `send` renders the manuscript and the SI (when there is one) from a clean commit
@@ -10,6 +11,15 @@ records the send in reviews/sends.json, tags the commit `sent/<id>` with the
 recipients, and commits the record. For each recipient who was sent an earlier
 version it also builds `<paper>-<id>-diff-for-WJ.pdf`, every change since the
 version *they* last read (added text blue, deleted text red in brackets).
+
+`--formats` adds copies to comment on besides the PDF (which is always made: it
+and its .tex are the record). `docx`: a Word file of each document, stamped
+with the build in its document properties, for coauthors who comment and track
+changes in Word. `gdoc`: a Google Doc of each document for each coauthor, their
+own, in the paper's Drive folder, with their diff PDF beside it; `--share`
+shares them with each coauthor as a commenter (who can comment and suggest
+edits), and Google emails them the links. Either comes back through
+`scriptorium intake` (the Word files, or `--gdoc --from WJ`).
 
 The kept .tex files are the baselines of every later diff. They are kept rather
 than rendered again later because a newer Quarto or template reflows text into
@@ -46,6 +56,7 @@ from .project import INCLUDE_RE, output_dir, walk_includes
 REGISTRY = "sends.json"
 TAG_PREFIX = "sent/"
 INITIALS = re.compile(r"^[A-Z]{1,4}$")  # as comment IDs use them: WJ3.08
+FORMATS = ("pdf", "docx", "gdoc")
 DIFF_LEGEND = ("Changes since {base}, the version {who} read: added text blue, deleted text red in [brackets]. "
                "Line numbers restart on each page.")
 
@@ -525,6 +536,17 @@ def cmd_send(a) -> int:
     docs = documents(cfg, repo, root)
     people = coauthors(cfg, repo, root)
     to = parse_recipients(a.to)
+    formats = {f.strip().lower() for f in ",".join(a.formats or ["pdf"]).split(",") if f.strip()} | {"pdf"}
+    if formats - set(FORMATS):
+        print(f"unknown format {', '.join(sorted(formats - set(FORMATS)))}: --formats takes {', '.join(FORMATS)}")
+        return 1
+    if a.share and "gdoc" not in formats:
+        print("--share shares the Google Docs: add gdoc to --formats (--formats pdf,gdoc --share)")
+        return 1
+    emails = None
+    if a.share:
+        from . import gdocs
+        emails = gdocs.emails_for(to, people)   # every address known before anything is rendered or uploaded
 
     changes = unsent_changes(repo, reviews_dir, docs)
     if changes and not a.allow_dirty:
@@ -568,11 +590,20 @@ def cmd_send(a) -> int:
     if unknown:
         print(f"  ({', '.join(unknown)} not in _authors.yml or [coauthors] in {kitconfig.CONFIG_NAME}: "
               "add them there to show their names)")
+    if "docx" in formats or "gdoc" in formats:
+        print("  as Word: " + ", ".join(f"{slug}-{sid}-{d.stem}.docx" for d in docs))
+    if "gdoc" in formats:
+        print("  as Google Docs: one set for each of " + ", ".join(to)
+              + (", shared with them as commenters" if a.share else " (not shared: --share shares them)"))
     if a.dry_run:
         print(f"dry run: would write {dest.relative_to(repo)}/{pdf_name}"
               + ("" if dirty else f", tag {TAG_PREFIX}{sid}") + ", and record it in "
               f"{(reviews_dir / REGISTRY).relative_to(repo)}")
         return 0
+    drive = None
+    if "gdoc" in formats:
+        from . import gdocs
+        drive = gdocs.Drive.signed_in()   # before rendering, so a missing sign-in costs nothing
     if bases and not texdiff.which("latexdiff", texdiff.tex_env()):
         print("latexdiff not found, and it builds the diff for " + ", ".join(bases) + ". It ships with TeX Live "
               "and TinyTeX (`tlmgr install latexdiff`), or pass --no-diff")
@@ -596,6 +627,16 @@ def cmd_send(a) -> int:
             # The .tex is the baseline every later diff marks changes against.
             shutil.copy2(tex, dest / f"{d.stem}.tex")
         titles = {d.stem: title_of(d, root) for d in docs}
+        docx: dict[str, str] = {}
+        if formats & {"docx", "gdoc"}:
+            from . import wordfile
+            for d in docs:
+                print(f"rendering {d.relative_to(repo)} as Word ...", flush=True)
+                made = texdiff.render_docx(repo, d, python=cfg.get("python"))
+                docx[d.stem] = f"{slug}-{sid}-{d.stem}.docx"
+                shutil.copy2(made, dest / docx[d.stem])
+                wordfile.stamp(dest / docx[d.stem], {"build": build, "send": sid, "document": d.stem,
+                                                     "for": ",".join(to)})
         stamp = f"scriptorium build {build} {day} for {', '.join(to)}"
         ranges = join_pdfs([(rendered[d.stem][1], titles[d.stem]) for d in docs], dest / pdf_name, stamp=stamp)
 
@@ -628,6 +669,11 @@ def cmd_send(a) -> int:
                     shutil.copy2(first, dest / name)
                 diffs[ini] = {"since": prev_id, "commit": prev["commit"], "pdf": name,
                               "added": counts["added"], "deleted": counts["deleted"]}
+        gdoc_rec = None
+        if drive is not None:
+            print("uploading to Google Drive ...", flush=True)
+            gdoc_rec = gdocs.send_docs(drive, reg, reviews_dir, paper_title(repo, root), sid, to, emails, dest,
+                                       docx, titles, diffs, a.note)
     except BaseException:
         shutil.rmtree(dest, ignore_errors=True)
         raise
@@ -637,7 +683,9 @@ def cmd_send(a) -> int:
         "to": to, "names": {ini: people[ini]["name"] for ini in to if (people.get(ini) or {}).get("name")},
         "note": a.note or "", "dir": dest.relative_to(reviews_dir).as_posix(), "pdf": pdf_name,
         "documents": {d.stem: {"source": d.relative_to(repo).as_posix(), "tex": f"{d.stem}.tex",
-                               "pages": pages} for d, pages in zip(docs, ranges)},
+                               "pages": pages, **({"docx": docx[d.stem]} if d.stem in docx else {})}
+                      for d, pages in zip(docs, ranges)},
+        "formats": [f for f in FORMATS if f in formats],
         "diffs": diffs,
         "sha256": {p.name: sha256(p) for p in sorted(dest.iterdir()) if p.is_file()},
         "tool": f"scriptorium {__version__}",
@@ -654,6 +702,8 @@ def cmd_send(a) -> int:
             entry["tag"] = tag
         else:
             print(f"  could not tag {short} {tag}: {r.stderr.strip()}")
+    if gdoc_rec:
+        entry["gdocs"] = gdoc_rec
     sends.append(entry)
     save_registry(reviews_dir, reg)
 
@@ -676,6 +726,11 @@ def cmd_send(a) -> int:
                                                     else f" ({ranges[-1][1]} pages)"))
     for ini, d in diffs.items():
         print(f"  {d['pdf']}  for {ini}: {d['added']} additions, {d['deleted']} deletions since {d['since']}")
+    for name in docx.values():
+        print(f"  {name}  (Word; comments and tracked changes come back with `scriptorium intake`)")
+    if gdoc_rec:
+        print(f"  Google Docs for {', '.join(gdoc_rec)}" + ("" if a.share else "; not shared yet")
+              + f": `scriptorium intake --gdoc --from {to[0]}` reads their comments back")
     if committed:
         print("  recorded and committed" + ("; `git push --follow-tags` shares the tag" if entry["tag"] else ""))
     else:
@@ -790,6 +845,10 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     p.add_argument("--no-diff", action="store_true", help="no per-recipient diffs")
     p.add_argument("--no-commit", action="store_true", help="record the send but leave committing it to you")
     p.add_argument("--allow-dirty", action="store_true", help="send uncommitted edits (stamped +dirty, not tagged)")
+    p.add_argument("--formats", action="append", metavar="pdf,docx,gdoc",
+                   help="copies to comment on besides the PDF: docx (Word), gdoc (a Google Doc for each coauthor)")
+    p.add_argument("--share", action="store_true",
+                   help="share each coauthor's Google Docs with them (as commenter); Google emails them")
     p.set_defaults(fn=cmd_send)
     p = sub.add_parser("status", help="who was sent which version, and whose comments are back")
     p.add_argument("--json", action="store_true")

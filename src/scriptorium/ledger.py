@@ -9,12 +9,19 @@
     scriptorium ledger groups [--round R]      open comments grouped by paragraph, in document order
     scriptorium ledger view [--round R]        regenerate each round's comments.md
     scriptorium ledger letter WJ3 [--out FILE] the point-by-point letter, by section (letter.md)
+    scriptorium ledger migrate                 rewrite every round in the current schema
 
 Standard library only, so the review pane and any agent can run it cheaply. Each round lives in `<reviews-dir>/<round>/comments.json`;
 `comments.md` beside it is generated from that file and never edited by hand.
 
 Comment IDs are `<initials><round>.<seq>` (`WJ3.08`), assigned once in page
-order at intake and never renumbered. Line numbers are a convenience that
+(or document) order at intake and never renumbered.
+
+Schema 2 (schema 1 rounds are upgraded as they load; `migrate` writes that out):
+each round has `source` (pdf, docx or gdoc) and `send_id` (the send it came back
+on); each comment has `source_ref` (the PDF annotation's xref, the Word comment's
+id, the Google comment's id), and `page`, `rect` and `crop` are null for Word and
+Google Docs, which have no pages. Line numbers are a convenience that
 `scriptorium locate` refreshes; the durable key is the quoted text.
 """
 
@@ -34,6 +41,8 @@ from .project import find_root, settings, source_files, source_hash  # noqa: F40
 
 STATUSES = ("open", "applied", "partial", "answered", "declined", "deferred", "duplicate", "noted")
 CLOSED = {"applied", "answered", "declined", "duplicate", "noted"}
+SCHEMA = 2
+SOURCES = ("pdf", "docx", "gdoc")
 KINDS = ("typo", "wording", "clarity", "content", "structure", "question", "figure",
          "citation", "praise", "other")
 
@@ -83,7 +92,21 @@ def rounds(reviews_dir: Path) -> list[Path]:
 
 
 def load(round_dir: Path) -> dict:
-    return json.loads((round_dir / "comments.json").read_text())
+    return upgrade(json.loads((round_dir / "comments.json").read_text()))
+
+
+def upgrade(data: dict) -> dict:
+    """Schema 1 -> 2, in place: every schema 1 round came from a PDF. (`migrate`
+    also fills in send_id, from the send registry.)"""
+    if data.get("schema", 1) >= SCHEMA:
+        return data
+    rnd = data["round"]
+    rnd.setdefault("source", "pdf")
+    rnd.setdefault("send_id", None)
+    for c in data.get("comments", []):
+        c.setdefault("source_ref", c.get("xref"))
+    data["schema"] = SCHEMA
+    return data
 
 
 def save(round_dir: Path, data: dict) -> None:
@@ -143,7 +166,7 @@ def where(c: dict) -> tuple[str | None, int | None]:
 
 def doc_key(c: dict, files: list[Path]):
     f, line = where(c)
-    return (file_rank(f, files) if f else len(files) + 1, line or 0, c["page"], c["seq"])
+    return (file_rank(f, files) if f else len(files) + 1, line or 0, c.get("page") or 0, c["seq"])
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +231,7 @@ def write_view(round_dir: Path, data: dict) -> None:
         resp = cell(c.get("response"))
         lk = links_text(c)
         lines.append(
-            f"| {c['id']} | {c['page']} | {cell(c['comment'] or '(highlight only)', 220)} | "
+            f"| {c['id']} | {c.get('page') or '-'} | {cell(c['comment'] or '(highlight only)', 220)} | "
             f"{cell(c.get('quote'), 80)} | {loc} | {c.get('kind') or ''} | **{c['status']}** | "
             f"{resp}{' · ' if resp and lk else ''}{lk} |")
     (round_dir / "comments.md").write_text("\n".join(lines) + "\n")
@@ -273,13 +296,16 @@ def cmd_show(a) -> None:
     if a.json:
         print(json.dumps({**c, "round_dir": str(rd), "source_now": now}, indent=1, ensure_ascii=False))
         return
-    print(f"{c['id']}  p.{c['page']}  {c['status']}  {c.get('kind') or ''}  {links_text(c)}")
+    print(f"{c['id']}  {'p.' + str(c['page']) if c.get('page') else (c.get('document') or '')}  {c['status']}  "
+          f"{c.get('kind') or ''}  {links_text(c)}")
     print(f"comment: {c['comment'] or '(highlight only)'}")
     if c.get("quote"):
         print(f"on:      “{c['quote']}”")
     if c.get("replies"):
         for r in c["replies"]:
             print(f"reply:   {r.get('author') or '?'}: {r['text']}")
+    if c.get("suggestion"):
+        print(f"suggested: “{c['suggestion']['old']}”\n       -> “{c['suggestion']['new']}”")
     print(f"source:  {f}:{line}  [{(c.get('current') or {}).get('state', '')}]")
     if f and line:
         lo, hi = paragraph_of(f, line)
@@ -464,7 +490,8 @@ def cmd_letter(a) -> None:
         q = cell(c.get("quote"), 90)
         quote = (f' on "{q}"' if c.get("quote_kind") == "highlight" else f' beside "{q}"') if q else ""
         also = f"; also {', '.join(dups[c['id']])}" if c["id"] in dups else ""
-        out.append(f"**{c['id']}**{also} (p. {c['page']}{quote}): {cell(c['comment']) or '(highlight only)'}")
+        where_ = (f"p. {c['page']}" if c.get("page") else "") + quote
+        out.append(f"**{c['id']}**{also} ({where_.strip()}): {cell(c['comment']) or '(highlight only)'}")
         out.append("")
         out.append("> " + (c.get("response") or f"*No response yet ({c['status']}).*"))
         if dd and c.get("diff"):
@@ -484,6 +511,25 @@ def cmd_view(a) -> None:
             continue
         write_view(rd, d)
         print(f"wrote {rd / 'comments.md'}")
+
+
+def cmd_migrate(a) -> None:
+    from . import sends as S
+    registry = S.load_registry(a.reviews_dir)["sends"]
+    n = 0
+    for rd in rounds(a.reviews_dir):
+        raw = json.loads((rd / "comments.json").read_text())
+        before, sid = raw.get("schema", 1), raw["round"].get("send_id")
+        data = upgrade(raw)
+        if data["round"].get("send_id") is None:
+            s = S.round_send(data["round"], registry)
+            data["round"]["send_id"] = s["id"] if s else None
+        if before < SCHEMA or data["round"]["send_id"] != sid:
+            save(rd, data)
+            n += 1
+            print(f"  {data['round']['prefix']}: schema {before} -> {SCHEMA}"
+                  + (f", came back on {data['round']['send_id']}" if data["round"]["send_id"] else ""))
+    print(f"{n} round(s) rewritten" + ("; commit reviews/ to keep them" if n else ""))
 
 
 def default_reviews_dir() -> Path:
@@ -529,6 +575,9 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
 
     p = sub.add_parser("letter"); p.add_argument("round"); p.add_argument("--out")
     p.set_defaults(fn=cmd_letter)
+
+    p = sub.add_parser("migrate", help="rewrite every round in the current schema")
+    p.set_defaults(fn=cmd_migrate)
 
     a = ap.parse_args(argv)
     a.fn(a)
