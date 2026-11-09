@@ -1,0 +1,387 @@
+/** What the app does: opening papers and files, saving, rendering. The
+ * components call these; the state they change is in the store. */
+
+import { renderKey, type FileChange, type Layout, type MenuAction, type PaperInfo, type RenderFormat } from '@shared/types'
+import { editor } from './editor/controller'
+import { allFiles, DEFAULT_LAYOUT, documentOf, get, set } from './store'
+
+const api = window.api
+let stopListening: (() => void)[] = []
+let noticeTimer: ReturnType<typeof setTimeout> | undefined
+let rememberTimer: ReturnType<typeof setTimeout> | undefined
+let draftTimer: ReturnType<typeof setTimeout> | undefined
+
+function message(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e)
+  // Electron wraps errors from the main process in its own preamble
+  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+}
+
+export function notify(text: string): void {
+  set({ notice: text })
+  clearTimeout(noticeTimer)
+  noticeTimer = setTimeout(() => set({ notice: null }), 6000)
+}
+
+// ---------------------------------------------------------------------------
+// Starting up
+// ---------------------------------------------------------------------------
+
+export async function boot(): Promise<void> {
+  const initial = await api.initial()
+  set({
+    settings: initial.settings,
+    previewPreload: initial.previewPreload,
+    layout: { ...DEFAULT_LAYOUT, ...initial.settings.layout },
+  })
+  stopListening.forEach((stop) => stop())
+  stopListening = [
+    api.onInfo((info) => void onInfo(info)),
+    api.onChanges((changes) => void onChanges(changes)),
+    api.onRenderState((state) => set((s) => ({ renders: { ...s.renders, [renderKey(state)]: state } }))),
+    api.onRenderLog((key, text, fresh) =>
+      set((s) => ({ logs: { ...s.logs, [key]: ((fresh ? '' : (s.logs[key] ?? '')) + text).slice(-400_000) } })),
+    ),
+    api.onBackend((backend) => set({ backend })),
+    api.onMenu((action) => void onMenu(action)),
+    editor.onChange((path) => onEdit(path)),
+  ]
+  if (initial.paper) await openPaper(initial.paper)
+  else set({ phase: 'welcome' })
+}
+
+// ---------------------------------------------------------------------------
+// Papers
+// ---------------------------------------------------------------------------
+
+export async function pickPaper(): Promise<void> {
+  const folder = await api.pickPaper()
+  if (!folder) return
+  if (get().phase === 'ready') api.newWindow(folder)
+  else await openPaper(folder)
+}
+
+async function loadTexts(paths: string[]): Promise<Record<string, string>> {
+  const texts: Record<string, string> = {}
+  await Promise.all(
+    paths.map(async (path) => {
+      try {
+        texts[path] = (await api.read(path)).text
+      } catch {
+        // listed but unreadable: it shows in the sidebar and says so when opened
+      }
+    }),
+  )
+  return texts
+}
+
+export async function openPaper(folder: string): Promise<void> {
+  set({ phase: 'opening', openError: null })
+  try {
+    const opened = await api.openPaper(folder)
+    const info = opened.info
+    const texts = await loadTexts(allFiles(info))
+    editor.closeAll()
+    const memory = get().settings?.papers[info.repo]
+    const known = new Set(allFiles(info))
+    const tabs = (memory?.open ?? []).filter((p) => known.has(p))
+    const firstDoc = info.documents[0]?.path ?? null
+    const previewDoc = info.documents.some((d) => d.path === memory?.previewDoc) ? memory!.previewDoc : firstDoc
+    set({
+      phase: 'ready',
+      info,
+      backend: opened.backend,
+      renders: Object.fromEntries(opened.renders.map((r) => [renderKey(r), r])),
+      logs: {},
+      texts,
+      drafts: {},
+      tabs: [],
+      active: null,
+      dirty: {},
+      conflicts: {},
+      previewDoc,
+      previewFormat: 'html',
+      savedAt: {},
+      cursor: null,
+    })
+    api.setDirty(0)
+    for (const path of tabs) await openFile(path, undefined, false)
+    const active = memory?.active && tabs.includes(memory.active) ? memory.active : (tabs[0] ?? firstDoc)
+    if (active) await openFile(active)
+    if (previewDoc) requestRender('html')
+  } catch (e) {
+    set({ phase: 'welcome', openError: message(e) })
+  }
+}
+
+async function onInfo(info: PaperInfo): Promise<void> {
+  const state = get()
+  const missing = allFiles(info).filter((p) => !(p in state.texts))
+  const texts = await loadTexts(missing)
+  set((s) => ({
+    info,
+    texts: { ...s.texts, ...texts },
+    previewDoc: info.documents.some((d) => d.path === s.previewDoc) ? s.previewDoc : (info.documents[0]?.path ?? null),
+  }))
+}
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+export async function openFile(path: string, line?: number, show = true): Promise<void> {
+  if (!editor.has(path)) {
+    let text = get().texts[path]
+    if (text === undefined) {
+      try {
+        text = (await api.read(path)).text
+        set((s) => ({ texts: { ...s.texts, [path]: text! } }))
+      } catch (e) {
+        notify(`Cannot open ${path}: ${message(e)}`)
+        return
+      }
+    }
+    editor.load(path, text)
+  }
+  set((s) => ({ tabs: s.tabs.includes(path) ? s.tabs : [...s.tabs, path], active: show ? path : s.active }))
+  if (show) {
+    editor.show(path)
+    if (line) editor.goto(line)
+    else editor.focus()
+  }
+  remember()
+}
+
+export function closeFile(path: string): void {
+  if (editor.isDirty(path) && !window.confirm(`Discard the unsaved changes to ${path}?`)) return
+  editor.close(path)
+  const { tabs, active } = get()
+  const at = tabs.indexOf(path)
+  const left = tabs.filter((p) => p !== path)
+  const next = active === path ? (left[Math.min(at, left.length - 1)] ?? null) : active
+  set((s) => {
+    const { [path]: _d, ...dirty } = s.dirty
+    const { [path]: _c, ...conflicts } = s.conflicts
+    const { [path]: _t, ...drafts } = s.drafts
+    return { tabs: left, active: next, dirty, conflicts, drafts, cursor: next ? s.cursor : null }
+  })
+  if (next) editor.show(next)
+  reportDirty()
+  remember()
+}
+
+function onEdit(path: string): void {
+  const dirty = editor.isDirty(path)
+  if (get().dirty[path] !== dirty) {
+    set((s) => ({ dirty: { ...s.dirty, [path]: dirty } }))
+    reportDirty()
+  }
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(() => {
+    const drafts: Record<string, string> = {}
+    for (const p of editor.paths()) {
+      if (editor.isDirty(p)) drafts[p] = editor.text(p) ?? ''
+    }
+    set({ drafts })
+  }, 400)
+}
+
+function reportDirty(): void {
+  api.setDirty(Object.values(get().dirty).filter(Boolean).length)
+}
+
+export async function save(path: string | null = get().active): Promise<boolean> {
+  if (!path || !editor.has(path)) return false
+  const text = editor.text(path) ?? ''
+  try {
+    await api.write(path, text)
+  } catch (e) {
+    notify(`Could not save ${path}: ${message(e)}`)
+    return false
+  }
+  editor.markSaved(path)
+  set((s) => {
+    const { [path]: _c, ...conflicts } = s.conflicts
+    const { [path]: _d, ...drafts } = s.drafts
+    return { texts: { ...s.texts, [path]: text }, dirty: { ...s.dirty, [path]: false }, conflicts, drafts }
+  })
+  reportDirty()
+  sourcesChanged([path])
+  return true
+}
+
+export async function saveAll(): Promise<boolean> {
+  let ok = true
+  for (const path of editor.paths()) {
+    if (editor.isDirty(path)) ok = (await save(path)) && ok
+  }
+  return ok
+}
+
+/** Files changed on disk, by this app or by anything else. */
+async function onChanges(changes: FileChange[]): Promise<void> {
+  const changed: string[] = []
+  for (const change of changes) {
+    const tracked = change.path in get().texts || editor.has(change.path)
+    if (!tracked) continue
+    if (!change.exists) {
+      set((s) => {
+        const { [change.path]: _gone, ...texts } = s.texts
+        return { texts }
+      })
+      continue
+    }
+    let text: string
+    try {
+      text = (await api.read(change.path)).text
+    } catch {
+      continue
+    }
+    if (get().texts[change.path] === text) continue // our own save, or a touch
+    set((s) => ({ texts: { ...s.texts, [change.path]: text } }))
+    changed.push(change.path)
+    if (!editor.has(change.path)) continue
+    if (editor.isDirty(change.path)) set((s) => ({ conflicts: { ...s.conflicts, [change.path]: true } }))
+    else editor.replaceFromDisk(change.path, text)
+  }
+  if (changed.length) sourcesChanged(changed)
+}
+
+/** Take the version on disk of a file that changed there while it was being edited. */
+export function reloadFromDisk(path: string): void {
+  const text = get().texts[path]
+  if (text === undefined) return
+  editor.replaceFromDisk(path, text)
+  set((s) => {
+    const { [path]: _c, ...conflicts } = s.conflicts
+    const { [path]: _d, ...drafts } = s.drafts
+    return { conflicts, drafts, dirty: { ...s.dirty, [path]: false } }
+  })
+  reportDirty()
+}
+
+export function keepMine(path: string): void {
+  set((s) => {
+    const { [path]: _c, ...conflicts } = s.conflicts
+    return { conflicts }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+/** Saved sources changed: note it for each document they belong to, and refresh the preview. */
+function sourcesChanged(paths: string[]): void {
+  const { info, previewDoc } = get()
+  const now = Date.now()
+  const docs = new Set<string>()
+  for (const path of paths) {
+    for (const doc of info?.documents ?? []) {
+      if (doc.files.some((f) => f.path === path)) docs.add(doc.path)
+    }
+    // the bibliography and the project settings go into every document
+    if (/(\.bib|\.csl|_quarto\.ya?ml)$/.test(path)) info?.documents.forEach((d) => docs.add(d.path))
+  }
+  if (!docs.size) return
+  set((s) => ({ savedAt: { ...s.savedAt, ...Object.fromEntries([...docs].map((d) => [d, now])) } }))
+  if (previewDoc && docs.has(previewDoc)) requestRender('html')
+}
+
+export function requestRender(format: RenderFormat): void {
+  const doc = get().previewDoc
+  if (!doc) return
+  api.render({ doc, format }).catch((e) => notify(message(e)))
+}
+
+export function setPreviewDoc(doc: string): void {
+  set({ previewDoc: doc })
+  const state = get().renders[renderKey({ doc, format: 'html' })]
+  const behind = (get().savedAt[doc] ?? 0) > (state?.finishedAt ?? 0)
+  if (!state || state.status === 'idle' || state.status === 'failed' || behind) requestRender('html')
+  remember()
+}
+
+export function setPreviewFormat(format: RenderFormat): void {
+  set({ previewFormat: format })
+}
+
+// ---------------------------------------------------------------------------
+// Layout and memory
+// ---------------------------------------------------------------------------
+
+export function setLayout(change: Partial<Layout>, persist = true): void {
+  set((s) => ({ layout: { ...s.layout, ...change } }))
+  if (persist) void api.updateSettings({ layout: get().layout })
+}
+
+/** Remember which files were open in this paper, for next time. */
+function remember(): void {
+  clearTimeout(rememberTimer)
+  rememberTimer = setTimeout(() => {
+    const { info, tabs, active, previewDoc, settings } = get()
+    if (!info || !settings) return
+    const papers = { ...settings.papers, [info.repo]: { open: tabs, active, previewDoc } }
+    set({ settings: { ...settings, papers } })
+    void api.updateSettings({ papers })
+  }, 500)
+}
+
+// ---------------------------------------------------------------------------
+// The menu
+// ---------------------------------------------------------------------------
+
+async function onMenu(action: MenuAction): Promise<void> {
+  const { layout, active, phase } = get()
+  switch (action) {
+    case 'open-paper':
+      await pickPaper()
+      break
+    case 'save':
+      await save()
+      break
+    case 'save-all':
+      await saveAll()
+      break
+    case 'save-all-and-close':
+      if (await saveAll()) api.closeWindow()
+      break
+    case 'close-tab':
+      if (active) closeFile(active)
+      else window.close()
+      break
+    case 'quick-open':
+      if (phase === 'ready') set((s) => ({ quickOpen: !s.quickOpen }))
+      break
+    case 'toggle-sidebar':
+      setLayout({ sidebarOpen: !layout.sidebarOpen })
+      break
+    case 'toggle-dock':
+      setLayout({ dockOpen: !layout.dockOpen })
+      break
+    case 'toggle-log':
+      setLayout({ logOpen: !layout.logOpen })
+      break
+    case 'render-html':
+      await saveAll()
+      setPreviewFormat('html')
+      requestRender('html')
+      break
+    case 'render-pdf':
+      await renderPdf()
+      break
+  }
+}
+
+export async function renderPdf(): Promise<void> {
+  await saveAll()
+  setPreviewFormat('pdf')
+  if (!get().layout.dockOpen) setLayout({ dockOpen: true })
+  requestRender('pdf')
+}
+
+/** The document the outline and the scroll sync work on: the active file's, else the previewed one. */
+export function currentDocument() {
+  const { info, active, previewDoc } = get()
+  return documentOf(info, active) ?? info?.documents.find((d) => d.path === previewDoc)
+}

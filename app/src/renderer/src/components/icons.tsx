@@ -1,0 +1,60 @@
+import type { ReactNode, SVGProps } from 'react'
+
+function Icon({ children, ...props }: SVGProps<SVGSVGElement> & { children: ReactNode }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      {children}
+    </svg>
+  )
+}
+
+export const SidebarIcon = () => (
+  <Icon>
+    <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2" />
+    <path d="M5.7 2.7v10.6" />
+  </Icon>
+)
+
+export const DockIcon = () => (
+  <Icon>
+    <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2" />
+    <path d="M9.3 2.7v10.6" />
+  </Icon>
+)
+
+export const CloseIcon = () => (
+  <Icon width="12" height="12">
+    <path d="M4 4l8 8M12 4l-8 8" />
+  </Icon>
+)
+
+export const RefreshIcon = () => (
+  <Icon>
+    <path d="M13 8a5 5 0 1 1-1.5-3.6" />
+    <path d="M13 2.6v2.9h-2.9" />
+  </Icon>
+)
+
+export const LinkIcon = () => (
+  <Icon>
+    <path d="M6.7 9.3a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.7.7" />
+    <path d="M9.3 6.7a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.7-.7" />
+  </Icon>
+)
+
+export const ChevronIcon = ({ open }: { open: boolean }) => (
+  <Icon width="12" height="12" style={{ transform: open ? 'rotate(90deg)' : undefined, transition: 'transform 0.12s' }}>
+    <path d="M6 3.5l4.5 4.5L6 12.5" />
+  </Icon>
+)

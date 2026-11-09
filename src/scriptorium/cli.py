@@ -24,6 +24,7 @@ Paper setup
   doctor               check the env, caching, figure cells, Git LFS and secrets
   preview              quarto preview that also re-renders when a section is saved
   config               print the paper's merged settings
+  serve                answer the desktop app over JSON-RPC on stdin/stdout
 
 Figures
   fig list QMD         list a file's code cells
@@ -173,6 +174,11 @@ def _fig(argv: list[str]) -> int:
     return 2
 
 
+def _serve(argv: list[str]) -> int:
+    from . import server
+    return server.main(argv, prog="scriptorium serve")
+
+
 COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "new": _scaffold("new"),
     "update": _scaffold("update"),
@@ -182,6 +188,7 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "send": _sends("send"),
     "status": _sends("status"),
     "config": _config,
+    "serve": _serve,
     "fig": _fig,
     "intake": _review("intake"),
     "locate": _review("locate"),

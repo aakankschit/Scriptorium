@@ -1,0 +1,51 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type {
+  BackendStatus,
+  FileChange,
+  FileContent,
+  InitialState,
+  MenuAction,
+  PaperInfo,
+  RenderJob,
+  RenderState,
+  Settings,
+} from '@shared/types'
+
+function on<Args extends unknown[]>(channel: string, listener: (...args: Args) => void): () => void {
+  const wrapped = (_event: IpcRendererEvent, ...args: unknown[]): void => listener(...(args as Args))
+  ipcRenderer.on(channel, wrapped)
+  return () => ipcRenderer.removeListener(channel, wrapped)
+}
+
+export interface OpenedPaper {
+  info: PaperInfo
+  backend: BackendStatus
+  renders: RenderState[]
+}
+
+const api = {
+  initial: (): Promise<InitialState> => ipcRenderer.invoke('app:initial'),
+  pickPaper: (): Promise<string | null> => ipcRenderer.invoke('paper:pick'),
+  openPaper: (folder: string): Promise<OpenedPaper> => ipcRenderer.invoke('paper:open', folder),
+  read: (path: string): Promise<FileContent> => ipcRenderer.invoke('fs:read', path),
+  write: (path: string, text: string): Promise<FileContent> => ipcRenderer.invoke('fs:write', path, text),
+  render: (job: RenderJob): Promise<void> => ipcRenderer.invoke('render:request', job),
+  renderLog: (key: string): Promise<string> => ipcRenderer.invoke('render:log', key),
+  backendCall: <T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> =>
+    ipcRenderer.invoke('backend:call', method, params),
+  updateSettings: (change: Partial<Settings>): Promise<Settings> => ipcRenderer.invoke('settings:update', change),
+  setDirty: (count: number): void => ipcRenderer.send('window:dirty', count),
+  closeWindow: (): void => ipcRenderer.send('window:close'),
+  newWindow: (folder: string | null): void => ipcRenderer.send('window:new', folder),
+
+  onInfo: (fn: (info: PaperInfo) => void) => on('paper:info', fn),
+  onChanges: (fn: (changes: FileChange[]) => void) => on('fs:changed', fn),
+  onRenderState: (fn: (state: RenderState) => void) => on('render:state', fn),
+  onRenderLog: (fn: (key: string, text: string, fresh: boolean) => void) => on('render:log', fn),
+  onBackend: (fn: (status: BackendStatus) => void) => on('backend:status', fn),
+  onMenu: (fn: (action: MenuAction) => void) => on('menu', fn),
+}
+
+export type Api = typeof api
+
+contextBridge.exposeInMainWorld('api', api)

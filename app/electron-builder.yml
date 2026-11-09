@@ -1,0 +1,20 @@
+appId: org.scriptorium.app
+productName: Scriptorium
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - out/**
+  - package.json
+mac:
+  icon: resources/icon.icns
+  category: public.app-category.productivity
+  target:
+    - target: dir
+      arch: arm64
+  # signed for this machine only (ad hoc): no Apple developer certificate is involved
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+dmg:
+  sign: false
