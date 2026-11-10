@@ -345,11 +345,19 @@ def render_at(commit: str, docs: list[Path], repo: Path, cache: Path, cfg: dict)
                                                  cwd=repo, capture_output=True).returncode == 0]
     if not present:
         return {}
-    wt = cache.parent / "worktree"
-    if wt.exists():
-        git(repo, "worktree", "remove", "--force", str(wt), check=False)
+    # In a temporary folder, not the work folder: Quarto drops a project's _quarto.yml
+    # for a document whose path has a folder starting with a dot (.scriptorium), and the
+    # old text would then be rendered with other settings than the new, which a diff
+    # shows as changes nobody made.
+    old = cache.parent / "worktree"
+    if old.exists():   # left by an earlier version
+        git(repo, "worktree", "remove", "--force", str(old), check=False)
+    git(repo, "worktree", "prune", check=False)
+    holder = Path(tempfile.mkdtemp(prefix="scriptorium-worktree-")).resolve()
+    wt = holder / repo.name
     if subprocess.run(["git", "worktree", "add", "--detach", str(wt), commit], cwd=repo,
                       capture_output=True).returncode:
+        shutil.rmtree(holder, ignore_errors=True)
         raise SystemExit(f"could not check out {commit[:10]} into a worktree")
     out: dict[str, Path] = {}
     try:
@@ -371,6 +379,7 @@ def render_at(commit: str, docs: list[Path], repo: Path, cache: Path, cfg: dict)
             shutil.copy2(tex, out[d.stem])
     finally:
         git(repo, "worktree", "remove", "--force", str(wt), check=False)
+        shutil.rmtree(holder, ignore_errors=True)
     return out
 
 

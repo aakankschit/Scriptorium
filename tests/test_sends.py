@@ -173,7 +173,9 @@ def test_baselines_resolve_from_sends_tags_commits_the_cache_and_old_flat_files(
     head = git(paper, "rev-parse", "HEAD")
     with monkeypatch.context() as m:   # no kept copy: that commit is rendered again, in a worktree
         def render_again(repo, root, extra=(), python=None):
-            assert Path(repo).name == "worktree" and "--no-execute" in extra
+            assert Path(repo) != paper and (Path(repo) / "manuscript.qmd").exists() and "--no-execute" in extra
+            # nowhere under a dot-folder: there Quarto would render it without the paper's _quarto.yml
+            assert not any(part.startswith(".") for part in Path(repo).parts), repo
             raise SystemExit("stand-in: rendered again")
         m.setattr(texdiff, "render", render_again)
         with pytest.raises(SystemExit, match="rendered again"):
