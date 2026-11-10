@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { currentDocument, openFile } from '../actions'
+import { revealComment, setCommentFilter } from '../reviews'
 import { headings } from '../lib/outline'
-import { useStore } from '../store'
+import { passesFilter, placeOf, useStore } from '../store'
 import { ChevronIcon } from './icons'
 
 function baseName(path: string): string {
@@ -24,6 +25,15 @@ function Section({ title, children, grow }: { title: string; children: ReactNode
 function FileRow({ path, depth, label }: { path: string; depth: number; label?: string }) {
   const active = useStore((s) => s.active === path)
   const dirty = useStore((s) => !!s.dirty[path])
+  // how many comments (that the filter shows) are about this file
+  const comments = useStore((s) => {
+    let n = 0
+    for (const c of s.comments) {
+      const place = placeOf(s, c)
+      if (passesFilter(c, s.commentFilter) && place?.state !== 'gone' && place?.file === path) n++
+    }
+    return n
+  })
   return (
     <button
       className={'file-row' + (active ? ' active' : '')}
@@ -32,6 +42,11 @@ function FileRow({ path, depth, label }: { path: string; depth: number; label?: 
       onClick={() => void openFile(path)}
     >
       <span className="file-name">{label ?? baseName(path)}</span>
+      {comments > 0 && (
+        <span className="badge" title={comments === 1 ? '1 comment' : `${comments} comments`}>
+          {comments}
+        </span>
+      )}
       {dirty && <span className="dot" aria-label="unsaved changes" />}
     </button>
   )
@@ -102,12 +117,72 @@ function Outline() {
   )
 }
 
+function Reviews() {
+  const rounds = useStore((s) => s.rounds)
+  const comments = useStore((s) => s.comments)
+  const places = useStore((s) => s.places)
+  const filter = useStore((s) => s.commentFilter)
+  const selected = useStore((s) => s.selectedComment)
+  const info = useStore((s) => s.info)
+  const listed = useMemo(() => {
+    // in the order of the document: by file, then by line
+    const order = new Map((info ? info.documents.flatMap((d) => d.files.map((f) => f.path)) : []).map((p, i) => [p, i]))
+    return comments
+      .filter((c) => passesFilter(c, filter))
+      .map((comment) => ({ comment, place: places[comment.id] ?? comment.where }))
+      .sort(
+        (a, b) =>
+          (order.get(a.place?.file ?? '') ?? 999) - (order.get(b.place?.file ?? '') ?? 999) ||
+          (a.place?.line ?? 0) - (b.place?.line ?? 0) ||
+          a.comment.seq - b.comment.seq,
+      )
+  }, [comments, places, filter, info])
+  return (
+    <>
+      {rounds.map((round) => (
+        <button
+          key={round.prefix}
+          className={'round-row' + (filter.round === round.prefix ? ' active' : '')}
+          title={`${round.reviewer}, round ${round.round ?? '?'}${round.received ? ', received ' + round.received : ''}. Click to show only this round.`}
+          aria-pressed={filter.round === round.prefix}
+          onClick={() => setCommentFilter({ round: filter.round === round.prefix ? null : round.prefix })}
+        >
+          <span className="round-prefix">{round.prefix}</span>
+          <span className="file-name">{round.reviewer}</span>
+          <span className={'badge' + (round.open ? '' : ' quiet')}>
+            {round.open} open
+          </span>
+        </button>
+      ))}
+      {listed.map(({ comment, place }) => (
+        <button
+          key={comment.id}
+          className={'comment-row' + (comment.id === selected ? ' active' : '')}
+          title={comment.comment ?? ''}
+          onClick={() => void revealComment(comment.id)}
+        >
+          <span className="comment-row-id">{comment.id}</span>
+          <span className="file-name">{comment.comment?.trim() || '(highlight only)'}</span>
+          {(!place || place.state === 'gone') && <span className="badge quiet">{place ? 'removed' : 'not placed'}</span>}
+        </button>
+      ))}
+      {!listed.length && <div className="side-empty">{filter.status === 'open' ? 'No open comments.' : 'No comments.'}</div>}
+    </>
+  )
+}
+
 export function Sidebar() {
+  const hasRounds = useStore((s) => s.rounds.length > 0)
   return (
     <nav className="sidebar" aria-label="Paper">
       <Section title="Files">
         <Files />
       </Section>
+      {hasRounds && (
+        <Section title="Reviews">
+          <Reviews />
+        </Section>
+      )}
       <Section title="Outline" grow>
         <Outline />
       </Section>

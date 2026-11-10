@@ -33,6 +33,12 @@ export const DockIcon = () => (
   </Icon>
 )
 
+export const CommentIcon = () => (
+  <Icon>
+    <path d="M2.7 4.2a1.5 1.5 0 0 1 1.5-1.5h7.6a1.5 1.5 0 0 1 1.5 1.5v5.1a1.5 1.5 0 0 1-1.5 1.5H7.4l-3 2.4v-2.4h-.2a1.5 1.5 0 0 1-1.5-1.5z" />
+  </Icon>
+)
+
 export const CloseIcon = () => (
   <Icon width="12" height="12">
     <path d="M4 4l8 8M12 4l-8 8" />

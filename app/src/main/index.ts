@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type WebContents } from 'electron'
-import type { InitialState, RenderJob, Settings } from '@shared/types'
+import { RpcFailure } from '@shared/jsonrpc'
+import type { BackendAnswer, InitialState, RenderJob, Settings, TroubleKind } from '@shared/types'
 import { resolveEnv } from './env'
 import { buildMenu } from './menu'
 import { PaperSession } from './paper'
@@ -178,6 +179,18 @@ async function openPaper(contents: WebContents, folder: string): Promise<PaperSe
   return session
 }
 
+const KINDS: readonly string[] = ['sign-in', 'offline', 'gone'] satisfies TroubleKind[]
+
+/** A call's outcome as a value, so the window learns what kind of trouble it was (an error crossing to it keeps only its text). */
+async function answer<T>(call: Promise<T>): Promise<BackendAnswer<T>> {
+  try {
+    return { ok: true, result: await call }
+  } catch (e) {
+    const kind = e instanceof RpcFailure && e.data && KINDS.includes(e.data) ? (e.data as TroubleKind) : null
+    return { ok: false, message: e instanceof Error ? e.message : String(e), kind }
+  }
+}
+
 function registerIpc(): void {
   ipcMain.handle('app:initial', (event): InitialState => ({
     paper: initialPaper.get(event.sender.id) ?? null,
@@ -201,11 +214,30 @@ function registerIpc(): void {
   })
   ipcMain.handle('fs:read', (event, rel: string) => sessionOf(event.sender).read(rel))
   ipcMain.handle('fs:write', (event, rel: string, text: string) => sessionOf(event.sender).write(rel, text))
+  ipcMain.handle('fs:image', (event, rel: string) => sessionOf(event.sender).image(rel))
   ipcMain.handle('render:request', (event, job: RenderJob) => sessionOf(event.sender).render(job))
   ipcMain.handle('render:log', (event, key: string) => sessionOf(event.sender).renderLog(key))
   ipcMain.handle('backend:call', (event, method: string, params: Record<string, unknown>) =>
     sessionOf(event.sender).backend.call(method, params),
   )
+  ipcMain.handle('backend:try', (event, method: string, params: Record<string, unknown>) =>
+    answer(sessionOf(event.sender).backend.call(method, params)),
+  )
+  ipcMain.handle('reply:view', (event, round: string) => answer(sessionOf(event.sender).replyView(round)))
+  ipcMain.handle('reply:diff', (event, round: string, rebuild: boolean) =>
+    answer(sessionOf(event.sender).replyDiff(round, !!rebuild)),
+  )
+  ipcMain.handle('google:pick-client', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'OAuth Client File',
+      message: 'Choose the OAuth client file you downloaded from Google Cloud Console',
+      properties: ['openFile' as const],
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
   ipcMain.handle('settings:get', () => settings.get())
   ipcMain.handle('settings:update', (_event, change: Partial<Settings>) => settings.update(change))
   ipcMain.on('window:dirty', (event, count: number) => {

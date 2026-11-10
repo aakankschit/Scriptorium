@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react'
 import { frontMatterEnd, sourceChunks } from '@shared/textmatch'
 import { closeFile, keepMine, openFile, reloadFromDisk } from '../actions'
 import { editor } from '../editor/controller'
-import { documentOf, get, set, useStore } from '../store'
+import { selectAtLine } from '../reviews'
+import { dockTab, documentOf, get, set, useStore } from '../store'
 import { preview } from './PreviewPane'
 import { CloseIcon } from './icons'
 
@@ -60,7 +61,7 @@ function Conflict({ path }: { path: string }) {
 function syncPreview(): void {
   const { syncScroll, previewFormat, previewDoc, info, layout } = get()
   const at = editor.cursor()
-  if (!at || !syncScroll || previewFormat !== 'html' || !layout.dockOpen) return
+  if (!at || !syncScroll || previewFormat !== 'html' || !layout.dockOpen || dockTab(get()) !== 'paper') return
   if (documentOf(info, at.path)?.path !== previewDoc) return
   const text = editor.text(at.path) ?? ''
   const inFrontMatter = at.line <= frontMatterEnd(text.split('\n', at.line + 200))
@@ -77,8 +78,13 @@ export function EditorPane() {
     if (!host.current) return
     editor.attach(host.current)
     let timer: ReturnType<typeof setTimeout> | undefined
+    let last = ''
     const stop = editor.onCursor((info) => {
       set({ cursor: { line: info.line, column: info.column } })
+      // arriving on a line a comment is about selects that comment
+      const here = info.path + ':' + info.line
+      if (here !== last) selectAtLine(info.path, info.line)
+      last = here
       clearTimeout(timer)
       timer = setTimeout(syncPreview, 350)
     })

@@ -138,6 +138,8 @@ const theme = EditorView.theme({
   '.cm-cite': { color: 'var(--syn-cite)' },
   '.cm-include': { color: 'var(--syn-link)' },
   '.cm-flash': { animation: 'cm-flash 1.6s ease-out' },
+  '.cm-comment-line': { boxShadow: 'inset 3px 0 0 var(--comment-edge)', backgroundColor: 'var(--comment-line)' },
+  '.cm-comment-selected': { boxShadow: 'inset 3px 0 0 var(--comment-edge-strong)', backgroundColor: 'var(--comment-line-strong)' },
   '.cm-selectionMatch': { backgroundColor: 'var(--match)' },
   '.cm-searchMatch': { backgroundColor: 'var(--match)', outline: '1px solid var(--match-border)' },
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--match-strong)' },
@@ -245,9 +247,43 @@ const flashField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 })
 
+/** A line a review comment is about. */
+export interface CommentMark {
+  /** 1-based. */
+  line: number
+  selected: boolean
+}
+
+/** Replace the marks on the lines that comments are about. */
+export const setCommentMarks = StateEffect.define<CommentMark[]>()
+
+const commentLine = Decoration.line({ class: 'cm-comment-line' })
+const commentLineSelected = Decoration.line({ class: 'cm-comment-line cm-comment-selected' })
+
+const commentField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    value = value.map(tr.changes) // until they are worked out again, the marks move with the text
+    for (const effect of tr.effects) {
+      if (!effect.is(setCommentMarks)) continue
+      const lines = new Map<number, boolean>()
+      for (const mark of effect.value) {
+        if (mark.line >= 1 && mark.line <= tr.state.doc.lines) lines.set(mark.line, lines.get(mark.line) || mark.selected)
+      }
+      value = Decoration.set(
+        [...lines].sort((a, b) => a[0] - b[0]).map(([line, selected]) => (selected ? commentLineSelected : commentLine).range(tr.state.doc.line(line).from)),
+      )
+    }
+    return value
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
 export interface BufferHooks {
   onDocChange: () => void
   onSelection: () => void
+  /** Lines changed height or place: anything laid out beside them has to follow. */
+  onLayout: () => void
 }
 
 export function bufferExtensions(path: string, hooks: BufferHooks): Extension {
@@ -272,11 +308,13 @@ export function bufferExtensions(path: string, hooks: BufferHooks): Extension {
     matchPlugin(citeMatcher),
     matchPlugin(includeMatcher),
     flashField,
+    commentField,
     theme,
     keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, indentWithTab]),
     EditorView.updateListener.of((update) => {
       if (update.docChanged) hooks.onDocChange()
       if (update.docChanged || update.selectionSet) hooks.onSelection()
+      if (update.docChanged || update.geometryChanged || update.heightChanged || update.viewportChanged) hooks.onLayout()
     }),
   ]
 }

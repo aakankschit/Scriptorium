@@ -10,6 +10,7 @@ import {
   type PaperInfo,
   type RenderJob,
   type RenderState,
+  type ReplyRound,
 } from '@shared/types'
 import { Backend } from './backend'
 import { quartoRunner } from './quarto'
@@ -20,6 +21,8 @@ import { PaperWatcher } from './watch'
 const LOG_LIMIT = 400_000
 /** A change to one of these can change which files the paper is made of. */
 const STRUCTURAL = /(\.qmd|_quarto\.ya?ml|scriptorium\.toml|manuscript-kit\.toml)$/
+
+const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' }
 
 export interface PaperEvents {
   info: (info: PaperInfo) => void
@@ -110,6 +113,38 @@ export class PaperSession {
     const st = await fs.stat(full)
     if (STRUCTURAL.test(rel)) void this.refreshInfo()
     return { text, mtimeMs: st.mtimeMs }
+  }
+
+  /** A picture in the paper (a comment's page crop), as a data: URL the window can show. */
+  async image(rel: string): Promise<string> {
+    const type = IMAGE_TYPES[path.extname(rel).toLowerCase()]
+    if (!type) throw new Error(`${rel} is not a picture`)
+    const bytes = await fs.readFile(resolveInside(this.repo, rel))
+    return `data:${type};base64,${bytes.toString('base64')}`
+  }
+
+  /** A round's Google Doc as Google has it, saved as a page the window can show. */
+  async replyView(round: string): Promise<{ path: string }> {
+    const page = await this.backend.call<{ html: string }>('reply.html', { round })
+    // beside the shadows, in a folder of this paper's own
+    const dir = path.join(path.dirname(path.dirname(this.shadow)), 'replies', path.basename(this.shadow))
+    await fs.mkdir(dir, { recursive: true })
+    const file = path.join(dir, round.replace(/[^\w-]+/g, '_') + '.html')
+    await fs.writeFile(file, page.html, 'utf8')
+    return { path: file }
+  }
+
+  /** Build a round's diff PDF. The backend renders the text in a copy of the paper
+   * made here (a second one, so a preview and a diff never render in one folder),
+   * which keeps the paper's own .tex and PDF as they are. It takes minutes. */
+  async replyDiff(round: string, rebuild: boolean): Promise<ReplyRound> {
+    const copy = this.shadow + '-diff'
+    await syncShadow(
+      this.repo,
+      copy,
+      this.info.documents.map((d) => d.path),
+    )
+    return this.backend.call<ReplyRound>('reply.diff', { round, render_in: copy, rebuild })
   }
 
   render(job: RenderJob): void {

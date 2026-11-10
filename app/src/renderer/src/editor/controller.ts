@@ -3,7 +3,7 @@
 
 import { EditorSelection, EditorState, type StateEffect, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { bufferExtensions, flashLine } from './extensions'
+import { bufferExtensions, flashLine, setCommentMarks, type CommentMark } from './extensions'
 
 export interface CursorInfo {
   path: string
@@ -24,6 +24,9 @@ export class EditorController {
   private current: string | null = null
   private changeListeners = new Set<Listener<string>>()
   private cursorListeners = new Set<Listener<CursorInfo>>()
+  private layoutListeners = new Set<() => void>()
+  private scrollListeners = new Set<() => void>()
+  private readonly onScrolled = (): void => this.scrollListeners.forEach((fn) => fn())
   private flashTimer: ReturnType<typeof setTimeout> | undefined
 
   get active(): string | null {
@@ -40,19 +43,59 @@ export class EditorController {
     return () => this.cursorListeners.delete(fn)
   }
 
+  /** Told when lines of the showing file change height or place, and when another file is shown. */
+  onLayout(fn: () => void): () => void {
+    this.layoutListeners.add(fn)
+    return () => this.layoutListeners.delete(fn)
+  }
+
+  onScroll(fn: () => void): () => void {
+    this.scrollListeners.add(fn)
+    return () => this.scrollListeners.delete(fn)
+  }
+
   /** Put the editor in `parent`. */
   attach(parent: HTMLElement): void {
     this.detach()
     const state = this.current ? this.buffers.get(this.current) : undefined
     this.view = new EditorView({ parent, state: state ?? EditorState.create({ doc: '' }) })
+    this.view.scrollDOM.addEventListener('scroll', this.onScrolled, { passive: true })
     if (state) this.view.focus()
+    this.emitLayout()
   }
 
   detach(): void {
     if (!this.view) return
     if (this.current) this.buffers.set(this.current, this.view.state)
+    this.view.scrollDOM.removeEventListener('scroll', this.onScrolled)
     this.view.destroy()
     this.view = null
+  }
+
+  /** Mark the lines of the showing file that comments are about. */
+  setCommentMarks(marks: CommentMark[]): void {
+    this.view?.dispatch({ effects: setCommentMarks.of(marks) })
+  }
+
+  /** How far down the document each line starts, in pixels; null with no file showing. */
+  lineTops(lines: number[]): number[] | null {
+    const view = this.view
+    if (!view || !this.current) return null
+    const doc = view.state.doc
+    return lines.map((line) => view.lineBlockAt(doc.line(Math.max(1, Math.min(line, doc.lines))).from).top)
+  }
+
+  /** Where the top of the document is on the screen (above the editor once it is scrolled). */
+  documentTop(): number | null {
+    return this.view && this.current ? this.view.documentTop : null
+  }
+
+  scrollBy(pixels: number): void {
+    if (this.view) this.view.scrollDOM.scrollTop += pixels
+  }
+
+  private emitLayout(): void {
+    this.layoutListeners.forEach((fn) => fn())
   }
 
   has(path: string): boolean {
@@ -71,6 +114,7 @@ export class EditorController {
       extensions: bufferExtensions(path, {
         onDocChange: () => this.changeListeners.forEach((fn) => fn(path)),
         onSelection: () => this.emitCursor(),
+        onLayout: () => this.emitLayout(),
       }),
     })
     this.buffers.set(path, state)
@@ -92,6 +136,7 @@ export class EditorController {
       this.view.dispatch({ effects: scroll ?? EditorView.scrollIntoView(next.selection.main.head, { y: 'start' }) })
     }
     this.emitCursor()
+    this.emitLayout()
   }
 
   close(path: string): void {
@@ -101,6 +146,7 @@ export class EditorController {
     if (this.current === path) {
       this.current = null
       this.view?.setState(EditorState.create({ doc: '' }))
+      this.emitLayout()
     }
   }
 

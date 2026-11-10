@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
+  BackendAnswer,
   BackendStatus,
   FileChange,
   FileContent,
@@ -8,6 +9,7 @@ import type {
   PaperInfo,
   RenderJob,
   RenderState,
+  ReplyRound,
   Settings,
 } from '@shared/types'
 
@@ -29,10 +31,17 @@ const api = {
   openPaper: (folder: string): Promise<OpenedPaper> => ipcRenderer.invoke('paper:open', folder),
   read: (path: string): Promise<FileContent> => ipcRenderer.invoke('fs:read', path),
   write: (path: string, text: string): Promise<FileContent> => ipcRenderer.invoke('fs:write', path, text),
+  image: (path: string): Promise<string> => ipcRenderer.invoke('fs:image', path),
   render: (job: RenderJob): Promise<void> => ipcRenderer.invoke('render:request', job),
   renderLog: (key: string): Promise<string> => ipcRenderer.invoke('render:log', key),
   backendCall: <T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> =>
     ipcRenderer.invoke('backend:call', method, params),
+  /** Like `backendCall`, but a failure comes back as a value that says what kind it was. */
+  backendTry: <T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<BackendAnswer<T>> =>
+    ipcRenderer.invoke('backend:try', method, params),
+  replyView: (round: string): Promise<BackendAnswer<{ path: string }>> => ipcRenderer.invoke('reply:view', round),
+  replyDiff: (round: string, rebuild = false): Promise<BackendAnswer<ReplyRound>> => ipcRenderer.invoke('reply:diff', round, rebuild),
+  pickGoogleClient: (): Promise<string | null> => ipcRenderer.invoke('google:pick-client'),
   updateSettings: (change: Partial<Settings>): Promise<Settings> => ipcRenderer.invoke('settings:update', change),
   setDirty: (count: number): void => ipcRenderer.send('window:dirty', count),
   closeWindow: (): void => ipcRenderer.send('window:close'),

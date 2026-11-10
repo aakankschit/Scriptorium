@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { renderKey, type RenderFormat } from '@shared/types'
 import { setLayout } from '../actions'
+import { describeReply, summarize } from '../lib/replyStatus'
+import { showReply } from '../reply'
 import { useStore } from '../store'
 import { CloseIcon } from './icons'
 
@@ -44,19 +46,44 @@ function BackendStatusItem() {
   )
 }
 
+/** Where the rounds' Google Docs stand: the one most in need of attention. */
+function ReplyStatusItem() {
+  const replies = useStore((s) => s.replies)
+  const sync = useStore((s) => s.replySync)
+  const google = useStore((s) => s.google)
+  const auto = useStore((s) => s.settings?.replyAuto ?? true)
+  const worst = summarize(
+    replies.filter((r) => r.doc).map((r) => ({ prefix: r.prefix, line: describeReply(r, sync[r.prefix], google, auto) })),
+  )
+  if (!worst) return null
+  return (
+    <button
+      className="status-item status-reply"
+      data-tone={worst.line.tone}
+      title="Show the reply and its Google Doc"
+      onClick={() => showReply(worst.prefix)}
+    >
+      <span className="status-dot" />
+      {worst.prefix} Doc: {worst.line.text.replace(/^Up to date · updated/, 'updated')}
+    </button>
+  )
+}
+
 export function StatusBar() {
   const cursor = useStore((s) => s.cursor)
   const active = useStore((s) => s.active)
   const notice = useStore((s) => s.notice)
+  const tone = useStore((s) => s.noticeTone)
   return (
     <footer className="statusbar">
       <RenderStatus />
       {notice && (
-        <span className="status-item status-notice" role="status">
+        <span className="status-item status-notice" data-tone={tone} role={tone === 'error' ? 'alert' : 'status'}>
           {notice}
         </span>
       )}
       <span className="spacer" />
+      <ReplyStatusItem />
       <BackendStatusItem />
       {active && cursor && (
         <span className="status-item">

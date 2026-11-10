@@ -1,9 +1,10 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { boot, openPaper, pickPaper, setLayout } from './actions'
 import logo from './assets/icon.png'
+import { CommentMargin } from './components/CommentMargin'
+import { Dock } from './components/Dock'
 import { EditorPane } from './components/EditorPane'
-import { DockIcon, SidebarIcon } from './components/icons'
-import { PreviewPane } from './components/PreviewPane'
+import { CommentIcon, DockIcon, SidebarIcon } from './components/icons'
 import { QuickOpen } from './components/QuickOpen'
 import { Sidebar } from './components/Sidebar'
 import { LogDrawer, StatusBar } from './components/StatusBar'
@@ -11,31 +12,35 @@ import { useStore } from './store'
 
 const SIDEBAR = { min: 160, max: 420 }
 const DOCK = { min: 300, max: 1100 }
+const MARGIN = { min: 220, max: 480 }
+type Side = 'sidebar' | 'margin' | 'dock'
+const LIMITS = { sidebar: SIDEBAR, margin: MARGIN, dock: DOCK }
+const WIDTH = { sidebar: 'sidebarWidth', margin: 'marginWidth', dock: 'dockWidth' } as const
 const NONE: string[] = []
 
 /** A bar between two panes; dragging it resizes the one beside it. */
-function Splitter({ side }: { side: 'sidebar' | 'dock' }) {
+function Splitter({ side }: { side: Side }) {
   const start = useRef<{ x: number; width: number } | null>(null)
   const onDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    const layout = useStore.getState().layout
-    start.current = { x: e.clientX, width: side === 'sidebar' ? layout.sidebarWidth : layout.dockWidth }
+    start.current = { x: e.clientX, width: useStore.getState().layout[WIDTH[side]] }
     e.currentTarget.setPointerCapture(e.pointerId)
     document.body.classList.add('resizing')
   }
   const width = (e: ReactPointerEvent<HTMLDivElement>): number => {
     const from = start.current!
     const moved = e.clientX - from.x
-    const limits = side === 'sidebar' ? SIDEBAR : DOCK
+    const limits = LIMITS[side]
+    // the sidebar grows to the right; the panes right of the editor grow to the left
     const next = side === 'sidebar' ? from.width + moved : from.width - moved
     return Math.round(Math.max(limits.min, Math.min(limits.max, next)))
   }
   const onMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (!start.current) return
-    setLayout(side === 'sidebar' ? { sidebarWidth: width(e) } : { dockWidth: width(e) }, false)
+    setLayout({ [WIDTH[side]]: width(e) }, false)
   }
   const onUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (!start.current) return
-    setLayout(side === 'sidebar' ? { sidebarWidth: width(e) } : { dockWidth: width(e) })
+    setLayout({ [WIDTH[side]]: width(e) })
     start.current = null
     document.body.classList.remove('resizing')
   }
@@ -55,6 +60,7 @@ function Splitter({ side }: { side: 'sidebar' | 'dock' }) {
 function TitleBar() {
   const info = useStore((s) => s.info)
   const layout = useStore((s) => s.layout)
+  const hasRounds = useStore((s) => s.rounds.length > 0)
   return (
     <header className="titlebar">
       <div className="titlebar-lights" />
@@ -71,10 +77,20 @@ function TitleBar() {
       <div className="titlebar-title" title={info?.repo}>
         {info ? info.name : 'Scriptorium'}
       </div>
+      {info && hasRounds && (
+        <button
+          className={'icon-button' + (layout.marginOpen ? ' on' : '')}
+          title="Show or hide the review comments (⌥⌘C)"
+          aria-pressed={layout.marginOpen}
+          onClick={() => setLayout({ marginOpen: !layout.marginOpen })}
+        >
+          <CommentIcon />
+        </button>
+      )}
       {info && (
         <button
           className={'icon-button' + (layout.dockOpen ? ' on' : '')}
-          title="Show or hide the preview (⌥⌘P)"
+          title={hasRounds ? 'Show or hide the preview and the reply (⌥⌘P)' : 'Show or hide the preview (⌥⌘P)'}
           aria-pressed={layout.dockOpen}
           onClick={() => setLayout({ dockOpen: !layout.dockOpen })}
         >
@@ -124,6 +140,7 @@ export function App() {
   const phase = useStore((s) => s.phase)
   const layout = useStore((s) => s.layout)
   const quickOpen = useStore((s) => s.quickOpen)
+  const hasRounds = useStore((s) => s.rounds.length > 0)
 
   useEffect(() => {
     void boot()
@@ -149,11 +166,19 @@ export function App() {
               <EditorPane />
               {layout.logOpen && <LogDrawer />}
             </div>
+            {hasRounds && layout.marginOpen && (
+              <>
+                <Splitter side="margin" />
+                <div className="pane" style={{ width: layout.marginWidth }}>
+                  <CommentMargin />
+                </div>
+              </>
+            )}
             {layout.dockOpen && (
               <>
                 <Splitter side="dock" />
                 <div className="pane" style={{ width: layout.dockWidth }}>
-                  <PreviewPane />
+                  <Dock />
                 </div>
               </>
             )}

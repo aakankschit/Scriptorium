@@ -1,20 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { gitStatus, inPreview, launch, makePaper, menu, rendered, type Running } from './helpers'
-
-const SHOTS = process.env.SCRIPTORIUM_SHOTS
-
-/** Save a picture of the window, for looking over by eye. */
-async function shot(running: Running, name: string): Promise<void> {
-  if (!SHOTS) return
-  mkdirSync(SHOTS, { recursive: true })
-  // taken by Electron: page.screenshot() draws a <webview>'s content in the wrong place
-  const png = await running.app.evaluate(async ({ BrowserWindow }) =>
-    (await BrowserWindow.getAllWindows()[0].capturePage()).toPNG().toString('base64'),
-  )
-  writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(png, 'base64'))
-}
+import { gitStatus, inPreview, launch, makePaper, menu, quit, rendered, shot, type Running } from './helpers'
 
 const renderStatus = (page: Page) => page.locator('.status-render')
 
@@ -31,7 +18,7 @@ test.describe('a paper in the window', () => {
   })
 
   test.afterEach(async () => {
-    await running.app.close()
+    await quit(running)
   })
 
   test('lists the files in include order and previews the manuscript', async () => {
@@ -171,7 +158,7 @@ test.describe('a paper in the window', () => {
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
     await expect(page.locator('.tab')).toHaveCount(2)
     await page.waitForTimeout(900) // the memory is written after a pause
-    await running.app.close()
+    await quit(running)
     running = await launch(null, running.userData)
     page = running.page
     await expect(page.locator('.tab.active')).toContainText('_results.qmd', { timeout: 30_000 })
@@ -184,7 +171,7 @@ test('with no paper, the window offers to open one', async () => {
   await expect(running.page.locator('.welcome h1')).toHaveText('Scriptorium')
   await expect(running.page.getByRole('button', { name: 'Open Paper…' })).toBeVisible()
   await shot(running, '00-welcome')
-  await running.app.close()
+  await quit(running)
 })
 
 test('a folder that is not a paper opens with nothing to show, without failing', async () => {
@@ -193,5 +180,5 @@ test('a folder that is not a paper opens with nothing to show, without failing',
   const running = await launch(empty)
   await expect(running.page.locator('.titlebar-title')).toHaveText('empty', { timeout: 30_000 })
   await expect(running.page.locator('.empty').first()).toBeVisible()
-  await running.app.close()
+  await quit(running)
 })

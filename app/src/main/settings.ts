@@ -7,8 +7,18 @@ import type { Settings } from '@shared/types'
 export const DEFAULT_SETTINGS: Settings = {
   backendCommand: 'scriptorium',
   recent: [],
-  layout: { sidebarWidth: 240, dockWidth: 520, sidebarOpen: true, dockOpen: true, logOpen: false },
+  layout: {
+    sidebarWidth: 240,
+    dockWidth: 520,
+    marginWidth: 290,
+    sidebarOpen: true,
+    dockOpen: true,
+    marginOpen: true,
+    logOpen: false,
+    dockTab: 'paper',
+  },
   papers: {},
+  replyAuto: true,
 }
 
 const MAX_RECENT = 10

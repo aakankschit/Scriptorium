@@ -1,0 +1,362 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { COMMENT_STATUSES, type CommentPlace, type ReviewComment } from '@shared/types'
+import { editor } from '../editor/controller'
+import { layoutCards } from '../lib/marginLayout'
+import { commentsIn, cropUrl, removedFrom, revealComment, selectComment, setCommentFilter, updateComment } from '../reviews'
+import { useStore } from '../store'
+import { ChevronIcon } from './icons'
+
+const GAP = 8
+const GUESS = 58 // a collapsed card's height, until it is measured
+
+function Crop({ path, onZoom }: { path: string; onZoom: (url: string) => void }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    cropUrl(path).then(
+      (u) => live && setUrl(u),
+      () => live && setUrl(null),
+    )
+    return () => {
+      live = false
+    }
+  }, [path])
+  if (!url) return null
+  return (
+    <button className="card-crop" title="The page as the reviewer marked it. Click to enlarge." onClick={() => onZoom(url)}>
+      <img src={url} alt="The reviewer's mark on the page" />
+    </button>
+  )
+}
+
+function Response({ comment }: { comment: ReviewComment }) {
+  const saved = comment.response ?? ''
+  const [draft, setDraft] = useState(saved)
+  const [editing, setEditing] = useState(false)
+  useEffect(() => {
+    if (!editing) setDraft(saved)
+  }, [saved, editing])
+  const commit = (): void => {
+    setEditing(false)
+    if (draft.trim() !== saved.trim()) void updateComment(comment.id, { response: draft.trim() })
+  }
+  return (
+    <textarea
+      className="card-response"
+      placeholder="Your response to the reviewer…"
+      aria-label={'Response to ' + comment.id}
+      value={draft}
+      rows={Math.min(8, Math.max(2, Math.ceil(draft.length / 34)))}
+      onFocus={() => setEditing(true)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          setDraft(saved)
+          setEditing(false)
+          e.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}
+
+function Links({ comment }: { comment: ReviewComment }) {
+  const ids = useStore((s) => s.comments).map((c) => c.id)
+  const links = comment.links ?? {}
+  const items: { label: string; ref: string }[] = [
+    ...(links.duplicate_of ? [{ label: 'Duplicate of', ref: links.duplicate_of }] : []),
+    ...(links.repeat_of ? [{ label: 'Repeat of', ref: links.repeat_of }] : []),
+    ...(links.related ?? []).map((ref) => ({ label: 'Related', ref })),
+    ...(links.conflicts ?? []).map((ref) => ({ label: 'Conflicts with', ref })),
+  ]
+  if (!items.length) return null
+  return (
+    <div className="card-links">
+      {items.map(({ label, ref }) => (
+        <span key={label + ref}>
+          {label}{' '}
+          {ids.includes(ref) ? (
+            <button className="link" onClick={() => void revealComment(ref)}>
+              {ref}
+            </button>
+          ) : (
+            ref
+          )}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+function Actions({ comment }: { comment: ReviewComment }) {
+  const set = (status: string) => () => void updateComment(comment.id, { status })
+  return (
+    <div className="card-actions">
+      {comment.status === 'open' || comment.status === 'partial' || comment.status === 'deferred' ? (
+        <>
+          <button className="chip-button primary" onClick={set('applied')}>
+            Applied
+          </button>
+          {comment.status !== 'deferred' && (
+            <button className="chip-button" onClick={set('deferred')}>
+              Defer
+            </button>
+          )}
+          <button className="chip-button" onClick={set('declined')}>
+            Decline
+          </button>
+        </>
+      ) : (
+        <button className="chip-button" onClick={set('open')}>
+          Reopen
+        </button>
+      )}
+      <span className="spacer" />
+      <select aria-label={'Status of ' + comment.id} value={comment.status} onChange={(e) => void updateComment(comment.id, { status: e.target.value })}>
+        {COMMENT_STATUSES.map((status) => (
+          <option key={status} value={status}>
+            {status}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+interface CardProps {
+  comment: ReviewComment
+  place: CommentPlace | null
+  selected: boolean
+  style?: CSSProperties
+  measure?: (id: string, element: HTMLElement | null) => void
+  onZoom: (url: string) => void
+}
+
+function Card({ comment, place, selected, style, measure, onZoom }: CardProps) {
+  const ref = useCallback((element: HTMLElement | null) => measure?.(comment.id, element), [measure, comment.id])
+  const text = comment.comment?.trim() || '(highlight only)'
+  const change = comment.suggestion ?? comment.proposal
+  const replies = (comment.replies ?? []).map((r) => r.text ?? r.comment ?? '').filter(Boolean)
+  return (
+    <article
+      ref={ref}
+      className={'card' + (selected ? ' selected' : '') + (comment.open ? '' : ' closed')}
+      style={style}
+      data-comment={comment.id}
+      aria-expanded={selected}
+      onClick={() => !selected && void revealComment(comment.id)}
+    >
+      <header className="card-head">
+        <span className="card-id">{comment.id}</span>
+        <span className="card-status" data-status={comment.status}>
+          {comment.status}
+        </span>
+        {comment.kind && <span className="card-kind">{comment.kind}</span>}
+        {place?.state === 'gone' && <span className="card-kind">text removed</span>}
+        <span className="spacer" />
+        {selected && (
+          <button className="card-close" aria-label="Collapse" title="Collapse" onClick={() => selectComment(null)}>
+            ×
+          </button>
+        )}
+      </header>
+      {!selected ? (
+        <p className="card-snippet">{text}</p>
+      ) : (
+        <>
+          {comment.crop && <Crop path={comment.crop} onZoom={onZoom} />}
+          {comment.quote && <blockquote className="card-quote">{comment.quote}</blockquote>}
+          <p className="card-text">{text}</p>
+          {replies.map((reply, i) => (
+            <p key={i} className="card-reply">
+              {reply}
+            </p>
+          ))}
+          {change && (
+            <div className="card-change">
+              <del>{change.old}</del>
+              <ins>{change.new}</ins>
+            </div>
+          )}
+          <Links comment={comment} />
+          <Response comment={comment} />
+          <Actions comment={comment} />
+          <footer className="card-foot">
+            {comment.reviewer}
+            {comment.page ? ` · p. ${comment.page}` : ''}
+            {place && place.state !== 'gone' ? ` · line ${place.line}` : ''}
+          </footer>
+        </>
+      )}
+    </article>
+  )
+}
+
+function FilterBar({ here }: { here: number }) {
+  const rounds = useStore((s) => s.rounds)
+  const filter = useStore((s) => s.commentFilter)
+  return (
+    <div className="margin-bar">
+      <div className="segmented" role="radiogroup" aria-label="Which comments">
+        {(['open', 'all'] as const).map((status) => (
+          <button key={status} role="radio" aria-checked={filter.status === status} className={filter.status === status ? 'on' : ''} onClick={() => setCommentFilter({ status })}>
+            {status === 'open' ? 'Open' : 'All'}
+          </button>
+        ))}
+      </div>
+      {rounds.length > 1 && (
+        <select aria-label="Round" value={filter.round ?? ''} onChange={(e) => setCommentFilter({ round: e.target.value || null })}>
+          <option value="">All rounds</option>
+          {rounds.map((r) => (
+            <option key={r.prefix} value={r.prefix}>
+              {r.prefix} · {r.reviewer}
+            </option>
+          ))}
+        </select>
+      )}
+      <span className="spacer" />
+      <span className="margin-count">{here}</span>
+    </div>
+  )
+}
+
+/** The comments on the file in the editor, each beside the line it is about. */
+export function CommentMargin() {
+  const active = useStore((s) => s.active)
+  const comments = useStore((s) => s.comments)
+  const places = useStore((s) => s.places)
+  const filter = useStore((s) => s.commentFilter)
+  const selected = useStore((s) => s.selectedComment)
+  const here = useMemo(() => commentsIn({ comments, places, commentFilter: filter }, active), [comments, places, filter, active])
+  const texts = useStore((s) => s.texts)
+  const removed = useMemo(() => removedFrom({ comments, places, commentFilter: filter, texts }, active), [comments, places, filter, texts, active])
+
+  const host = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
+  const elements = useRef(new Map<string, HTMLElement>())
+  const [lineTops, setLineTops] = useState<number[]>([])
+  const [heights, setHeights] = useState<Record<string, number>>({})
+  const [removedToggled, setRemovedOpen] = useState(false)
+  // a removed comment that is selected (from the sidebar, say) has to be on show
+  const removedOpen = removedToggled || removed.some((c) => c.id === selected)
+  const [zoom, setZoom] = useState<string | null>(null)
+
+  // the lines' places in the document, whenever the editor lays them out again
+  const lines = useMemo(() => here.map((p) => p.place.line), [here])
+  useEffect(() => {
+    const measure = (): void => {
+      const tops = editor.lineTops(lines) ?? []
+      setLineTops((old) => (old.length === tops.length && old.every((t, i) => t === tops[i]) ? old : tops))
+    }
+    measure()
+    return editor.onLayout(measure)
+  }, [lines])
+
+  // the cards move with the editor's text as it scrolls
+  useEffect(() => {
+    const follow = (): void => {
+      const top = editor.documentTop()
+      if (top === null || !host.current || !inner.current) return
+      inner.current.style.transform = `translateY(${top - host.current.getBoundingClientRect().top}px)`
+    }
+    follow()
+    const stops = [editor.onScroll(follow), editor.onLayout(follow)]
+    window.addEventListener('resize', follow)
+    return () => {
+      stops.forEach((stop) => stop())
+      window.removeEventListener('resize', follow)
+    }
+  }, [])
+
+  // each card's height, as it is drawn (a selected card is taller; a crop arrives late)
+  const observer = useRef<ResizeObserver | null>(null)
+  const measure = useCallback((id: string, element: HTMLElement | null) => {
+    observer.current ??= new ResizeObserver((entries) => {
+      setHeights((old) => {
+        const next = { ...old }
+        let changed = false
+        for (const entry of entries) {
+          const cid = (entry.target as HTMLElement).dataset.comment
+          const height = Math.round(entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height)
+          if (cid && next[cid] !== height) {
+            next[cid] = height
+            changed = true
+          }
+        }
+        return changed ? next : old
+      })
+    })
+    const old = elements.current.get(id)
+    if (old && old !== element) observer.current.unobserve(old)
+    if (element) {
+      elements.current.set(id, element)
+      observer.current.observe(element)
+    } else {
+      elements.current.delete(id)
+    }
+  }, [])
+  useEffect(() => () => observer.current?.disconnect(), [])
+
+  // the editor marks the same lines
+  useLayoutEffect(() => {
+    editor.setCommentMarks(here.map((p) => ({ line: p.place.line, selected: p.comment.id === selected })))
+  }, [here, selected, active])
+  useEffect(() => () => editor.setCommentMarks([]), [])
+
+  const tops = useMemo(
+    () =>
+      layoutCards(
+        here.map((p, i) => ({ id: p.comment.id, top: lineTops[i] ?? 0, height: heights[p.comment.id] ?? GUESS })),
+        GAP,
+        selected,
+      ),
+    [here, lineTops, heights, selected],
+  )
+
+  return (
+    <aside className="margin" aria-label="Review comments">
+      <FilterBar here={here.length + removed.length} />
+      <div className="margin-host" ref={host} onWheel={(e) => editor.scrollBy(e.deltaY)}>
+        <div className="margin-inner" ref={inner}>
+          {here.map((p) => (
+            <Card
+              key={p.comment.id}
+              comment={p.comment}
+              place={p.place}
+              selected={p.comment.id === selected}
+              style={{ top: tops[p.comment.id] ?? 0 }}
+              measure={measure}
+              onZoom={setZoom}
+            />
+          ))}
+        </div>
+        {active && !here.length && !removed.length && (
+          <div className="margin-empty">{filter.status === 'open' ? 'No open comments on this file.' : 'No comments on this file.'}</div>
+        )}
+      </div>
+      {removed.length > 0 && (
+        <section className="margin-removed">
+          <button className="side-heading" aria-expanded={removedOpen} onClick={() => setRemovedOpen(!removedToggled)}>
+            <ChevronIcon open={removedOpen} />
+            Removed text ({removed.length})
+          </button>
+          {removedOpen && (
+            <div className="margin-removed-list">
+              <p className="margin-note">The sentences these comments were about are no longer in the paper.</p>
+              {removed.map((comment) => (
+                <Card key={comment.id} comment={comment} place={places[comment.id] ?? comment.where} selected={comment.id === selected} onZoom={setZoom} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+      {zoom && (
+        <div className="overlay lightbox" onClick={() => setZoom(null)}>
+          <img src={zoom} alt="The reviewer's mark on the page, enlarged" />
+        </div>
+      )}
+    </aside>
+  )
+}

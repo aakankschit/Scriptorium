@@ -3,6 +3,8 @@
 
 import { renderKey, type FileChange, type Layout, type MenuAction, type PaperInfo, type RenderFormat } from '@shared/types'
 import { editor } from './editor/controller'
+import { buildDiff, resetReply, showReply, updateNow } from './reply'
+import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate } from './reviews'
 import { allFiles, DEFAULT_LAYOUT, documentOf, get, set } from './store'
 
 const api = window.api
@@ -17,8 +19,9 @@ function message(e: unknown): string {
   return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 }
 
-export function notify(text: string): void {
-  set({ notice: text })
+/** Say something in the status bar for a few seconds: a failure, or (`info`) what was just done. */
+export function notify(text: string, tone: 'error' | 'info' = 'error'): void {
+  set({ notice: text, noticeTone: tone })
   clearTimeout(noticeTimer)
   noticeTimer = setTimeout(() => set({ notice: null }), 6000)
 }
@@ -103,8 +106,15 @@ export async function openPaper(folder: string): Promise<void> {
       previewFormat: 'html',
       savedAt: {},
       cursor: null,
+      rounds: [],
+      comments: [],
+      places: {},
+      selectedComment: null,
+      commentFilter: { round: null, status: 'open' },
     })
+    resetReply()
     api.setDirty(0)
+    void loadReviews()
     for (const path of tabs) await openFile(path, undefined, false)
     const active = memory?.active && tabs.includes(memory.active) ? memory.active : (tabs[0] ?? firstDoc)
     if (active) await openFile(active)
@@ -176,6 +186,7 @@ function onEdit(path: string): void {
     set((s) => ({ dirty: { ...s.dirty, [path]: dirty } }))
     reportDirty()
   }
+  scheduleRelocate()
   clearTimeout(draftTimer)
   draftTimer = setTimeout(() => {
     const drafts: Record<string, string> = {}
@@ -221,6 +232,8 @@ export async function saveAll(): Promise<boolean> {
 /** Files changed on disk, by this app or by anything else. */
 async function onChanges(changes: FileChange[]): Promise<void> {
   const changed: string[] = []
+  const reviewsDir = get().info?.reviews_dir
+  if (reviewsDir && changes.some((c) => isLedgerFile(c.path, reviewsDir))) reloadReviewsSoon()
   for (const change of changes) {
     const tracked = change.path in get().texts || editor.has(change.path)
     if (!tracked) continue
@@ -258,6 +271,7 @@ export function reloadFromDisk(path: string): void {
     return { conflicts, drafts, dirty: { ...s.dirty, [path]: false } }
   })
   reportDirty()
+  scheduleRelocate(0)
 }
 
 export function keepMine(path: string): void {
@@ -283,6 +297,7 @@ function sourcesChanged(paths: string[]): void {
     // the bibliography and the project settings go into every document
     if (/(\.bib|\.csl|_quarto\.ya?ml)$/.test(path)) info?.documents.forEach((d) => docs.add(d.path))
   }
+  scheduleRelocate(0)
   if (!docs.size) return
   set((s) => ({ savedAt: { ...s.savedAt, ...Object.fromEntries([...docs].map((d) => [d, now])) } }))
   if (previewDoc && docs.has(previewDoc)) requestRender('html')
@@ -359,8 +374,26 @@ async function onMenu(action: MenuAction): Promise<void> {
     case 'toggle-dock':
       setLayout({ dockOpen: !layout.dockOpen })
       break
+    case 'toggle-margin':
+      setLayout({ marginOpen: !layout.marginOpen })
+      break
     case 'toggle-log':
       setLayout({ logOpen: !layout.logOpen })
+      break
+    case 'locate-comments':
+      if (phase === 'ready') await locateComments()
+      break
+    case 'show-reply':
+      if (phase === 'ready' && get().rounds.length) showReply()
+      break
+    case 'update-reply':
+      if (phase === 'ready') updateNow()
+      break
+    case 'build-diff':
+      if (phase === 'ready') {
+        showReply()
+        await buildDiff()
+      }
       break
     case 'render-html':
       await saveAll()

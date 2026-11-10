@@ -40,6 +40,7 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
       label: 'View',
       submenu: [
         { label: 'Toggle Sidebar', accelerator: 'Ctrl+Cmd+S', click: send('toggle-sidebar') },
+        { label: 'Toggle Comments', accelerator: 'Alt+Cmd+C', click: send('toggle-margin') },
         { label: 'Toggle Preview', accelerator: 'Alt+Cmd+P', click: send('toggle-dock') },
         { label: 'Toggle Render Log', accelerator: 'Alt+Cmd+L', click: send('toggle-log') },
         { type: 'separator' },
@@ -58,6 +59,16 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
       submenu: [
         { label: 'Render Preview', accelerator: 'CmdOrCtrl+R', click: send('render-html') },
         { label: 'Render PDF', accelerator: 'CmdOrCtrl+Shift+R', click: send('render-pdf') },
+      ],
+    },
+    {
+      label: 'Review',
+      submenu: [
+        { label: 'Show Reply', accelerator: 'Alt+Cmd+G', click: send('show-reply') },
+        { label: 'Update Google Doc Now', click: send('update-reply') },
+        { label: 'Build the Diff', click: send('build-diff') },
+        { type: 'separator' },
+        { label: 'Record Where Comments Are Now', click: send('locate-comments') },
       ],
     },
     { role: 'windowMenu' },

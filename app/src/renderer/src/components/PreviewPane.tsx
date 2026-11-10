@@ -28,14 +28,24 @@ function jumpToSource(block: string, at: number): void {
   if (found) void openFile(found.path, found.line)
 }
 
-/** One rendered output in a <webview>, reloaded when a new render lands. */
-function Viewer({ state, format, hidden }: { state: RenderState | undefined; format: RenderFormat; hidden: boolean }) {
+/** One page or PDF on disk in a <webview>, reloaded when its version goes up.
+ * With `follow`, it is the paper's preview: the editor's cursor moves it, and a
+ * double-click in it moves the editor. `css` restyles a page that is not ours. */
+export function Viewer(props: {
+  output: string | undefined
+  version: number
+  format: RenderFormat
+  hidden: boolean
+  follow?: boolean
+  css?: string
+}) {
+  const { output, version, format, hidden, follow = false } = props
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<WebviewTag | null>(null)
   const scroll = useRef(0)
+  const css = useRef(props.css)
+  css.current = props.css
   const preload = useStore((s) => s.previewPreload)
-  const output = state?.output
-  const version = state?.outputVersion ?? 0
 
   useEffect(() => {
     if (!host.current || !output || !preload) return
@@ -48,18 +58,19 @@ function Viewer({ state, format, hidden }: { state: RenderState | undefined; for
     webview.setAttribute('preload', preload)
     webview.setAttribute('src', url)
     webview.addEventListener('dom-ready', () => {
+      if (css.current) void webview.insertCSS(css.current)
       if (format === 'html' && scroll.current > 0) webview.send('scroll:restore', scroll.current)
     })
     webview.addEventListener('ipc-message', (event) => {
       if (event.channel === 'preview:scroll') scroll.current = event.args[0] as number
-      if (event.channel === 'sync:from') {
+      if (follow && event.channel === 'sync:from') {
         const { block, at } = event.args[0] as { block: string; at: number }
         jumpToSource(block, at)
       }
     })
     host.current.appendChild(webview)
     view.current = webview
-  }, [output, version, preload, format])
+  }, [output, version, preload, format, follow])
 
   // a different document is a different page: start again from the top
   useEffect(() => {
@@ -67,12 +78,12 @@ function Viewer({ state, format, hidden }: { state: RenderState | undefined; for
   }, [output])
 
   useEffect(() => {
-    if (format !== 'html' || hidden) return
+    if (!follow || format !== 'html' || hidden) return
     preview.syncTo = (chunks) => view.current?.send('sync:to', chunks)
     return () => {
       preview.syncTo = () => {}
     }
-  }, [format, hidden])
+  }, [follow, format, hidden])
 
   useEffect(
     () => () => {
@@ -96,7 +107,7 @@ function describe(state: RenderState | undefined): string {
   return `${state.seconds} s · ${when}`
 }
 
-function Segmented<T extends string>(props: {
+export function Segmented<T extends string>(props: {
   label: string
   value: T
   options: { value: T; label: string }[]
@@ -136,9 +147,9 @@ export function PreviewPane() {
   const pdfBehind =
     format === 'pdf' && !!pdf?.output && !busy && (savedAt > (pdf.finishedAt ?? 0) || (html?.finishedAt ?? 0) > (pdf.finishedAt ?? 0) + 1000)
 
-  if (!info || !doc) return <aside className="dock" />
+  if (!info || !doc) return <section className="dock-page" />
   return (
-    <aside className="dock" aria-label="Preview">
+    <section className="dock-page" aria-label="Preview">
       <div className="dock-bar">
         {info.documents.length > 1 && (
           <Segmented
@@ -195,8 +206,8 @@ export function PreviewPane() {
       )}
 
       <div className="dock-body">
-        <Viewer key={'html:' + doc} state={html} format="html" hidden={format !== 'html'} />
-        <Viewer key={'pdf:' + doc} state={pdf} format="pdf" hidden={format !== 'pdf'} />
+        <Viewer key={'html:' + doc} output={html?.output} version={html?.outputVersion ?? 0} format="html" hidden={format !== 'html'} follow />
+        <Viewer key={'pdf:' + doc} output={pdf?.output} version={pdf?.outputVersion ?? 0} format="pdf" hidden={format !== 'pdf'} />
         {!state?.output && (
           <div className="empty">
             {state?.status === 'failed' ? (
@@ -222,6 +233,6 @@ export function PreviewPane() {
           </div>
         )}
       </div>
-    </aside>
+    </section>
   )
 }
