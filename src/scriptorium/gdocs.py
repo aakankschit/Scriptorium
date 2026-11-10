@@ -85,6 +85,16 @@ INSTALL = ("Google Drive needs Google's client libraries, the optional [google] 
 EXPIRED = "error: your Google sign-in has expired or was withdrawn: scriptorium google login"
 
 
+class SignInNeeded(SystemExit):
+    """Nobody is signed in to Google, or the sign-in no longer works."""
+    kind = "sign-in"
+
+
+class Unreachable(SystemExit):
+    """Google could not be reached: no network, or one that gets in the way."""
+    kind = "offline"
+
+
 def need_google() -> None:
     if not GOOGLE:
         raise SystemExit("error: " + INSTALL)
@@ -193,8 +203,8 @@ class Drive:
         need_google()
         s = load_store()
         if not signed_in_store(s):
-            raise SystemExit("error: not signed in to Google. Run `scriptorium google login --client FILE` "
-                             "(`scriptorium google -h` explains where the file comes from).")
+            raise SignInNeeded("error: not signed in to Google. Run `scriptorium google login --client FILE` "
+                               "(`scriptorium google -h` explains where the file comes from).")
         return cls(s)
 
     def run(self, request, missing_ok: bool = False):
@@ -205,11 +215,15 @@ class Drive:
                 return None
             raise SystemExit(explain(e.resp.status, e.content)) from None
         except RefreshError as e:
-            raise SystemExit(EXPIRED if "invalid_grant" in str(e) else f"error: Google refused the sign-in: {e}") from None
+            raise self.refused(e) from None
         except (TransportError, httplib2.HttpLib2Error, OSError) as e:
-            raise SystemExit(unreachable(e)) from None
+            raise Unreachable(unreachable(e)) from None
         finally:
             self.keep_token()
+
+    @staticmethod
+    def refused(e: Exception) -> SystemExit:
+        return SignInNeeded(EXPIRED) if "invalid_grant" in str(e) else SystemExit(f"error: Google refused the sign-in: {e}")
 
     def keep_token(self) -> None:
         """Save a refreshed access token, so the next command does not refresh it again."""
@@ -256,8 +270,10 @@ class Drive:
         except HttpError as e:
             if b"exportSizeLimitExceeded" not in (e.content or b""):
                 raise SystemExit(explain(e.resp.status, e.content)) from None
+        except RefreshError as e:
+            raise self.refused(e) from None
         except (TransportError, httplib2.HttpLib2Error, OSError) as e:
-            raise SystemExit(unreachable(e)) from None
+            raise Unreachable(unreachable(e)) from None
         finally:
             self.keep_token()
         url = (self.run(self.api.files().get(fileId=fid, fields="exportLinks")).get("exportLinks") or {}).get(mime)
@@ -265,8 +281,10 @@ class Drive:
             raise SystemExit(f"error: Google offers no {mime} export of {fid}")
         try:
             resp, data = self.http.request(url)
+        except RefreshError as e:
+            raise self.refused(e) from None
         except (TransportError, httplib2.HttpLib2Error, OSError) as e:
-            raise SystemExit(unreachable(e)) from None
+            raise Unreachable(unreachable(e)) from None
         finally:
             self.keep_token()
         if resp.status != 200:
@@ -285,6 +303,18 @@ class Drive:
             page = self.run(self.api.comments().list(fileId=fid, fields=fields, pageSize=100,
                                                      includeDeleted=False, pageToken=token))
             out += page.get("comments") or []
+            token = page.get("nextPageToken")
+            if not token:
+                return out
+
+    def permissions(self, fid: str) -> list[dict]:
+        """Who can open the file: its owner, and everyone it is shared with."""
+        out, token = [], None
+        while True:
+            page = self.run(self.api.permissions().list(
+                fileId=fid, fields="nextPageToken,permissions(id,type,role,emailAddress,displayName)",
+                pageSize=100, pageToken=token))
+            out += page.get("permissions") or []
             token = page.get("nextPageToken")
             if not token:
                 return out
@@ -350,19 +380,40 @@ def revoke(token: str) -> bool:
     return resp.status == 200
 
 
-def cmd_login(a) -> int:
-    need_google()
+def status() -> dict:
+    """Where the sign-in stands, from what is kept on this computer (Google is not asked)."""
+    s = load_store()
+    return {"installed": GOOGLE, "client": bool(s.get("client_id")), "signed_in": signed_in_store(s),
+            "account": s.get("account") if signed_in_store(s) else None}
+
+
+def saved_client(path: str | None = None) -> dict | None:
+    """The OAuth client to sign in with: the file given, else the one kept from last time."""
+    if path:
+        return read_client(path)
     old = load_store()
-    client = read_client(a.client) if a.client else {k: old[k] for k in CLIENT_KEYS if old.get(k)}
-    if not client.get("client_id"):
-        print("error: give the OAuth client file: scriptorium google login --client client_secret.json\n", file=sys.stderr)
-        print(__doc__[__doc__.index("Setting up"):], file=sys.stderr)
-        return 1
-    store = sign_in(client, open_browser=not a.no_browser, timeout=a.timeout)
+    client = {k: old[k] for k in CLIENT_KEYS if old.get(k)}
+    return client if client.get("client_id") else None
+
+
+def login(client: dict, open_browser: bool = True, timeout: float = 300) -> dict:
+    """Sign in through the browser and keep the sign-in. Returns Google's name and address for the account."""
+    store = sign_in(client, open_browser=open_browser, timeout=timeout)
     save_store(store)
     who = Drive(store).about()
     store["account"] = who.get("emailAddress")
     save_store(store)
+    return who
+
+
+def cmd_login(a) -> int:
+    need_google()
+    client = saved_client(a.client)
+    if not client:
+        print("error: give the OAuth client file: scriptorium google login --client client_secret.json\n", file=sys.stderr)
+        print(__doc__[__doc__.index("Setting up"):], file=sys.stderr)
+        return 1
+    who = login(client, open_browser=not a.no_browser, timeout=a.timeout)
     print(f"signed in as {who.get('displayName') or '?'} <{who.get('emailAddress') or '?'}>. Scriptorium can see only "
           f"the files it makes (drive.file). Kept in {store_path()}")
     return 0
@@ -432,6 +483,13 @@ def check_in_place(d: "Drive", work: Path, R) -> int:
 # ---------------------------------------------------------------------------
 # publish
 # ---------------------------------------------------------------------------
+
+def file_stamp(path: Path) -> str:
+    """Which version of a file this is, cheaply: its size and when it was written.
+    Kept with an upload, it tells when the file has been built again since."""
+    st = Path(path).stat()
+    return f"{st.st_size}-{st.st_mtime_ns}"
+
 
 def short(title: str, n: int = 60) -> str:
     t = re.sub(r"\s+", " ", title).strip()
@@ -634,7 +692,7 @@ def cmd_publish(a) -> int:
     if out.get("diff"):
         old = d.get((rec.get("diff") or {}).get("id"))
         f = d.put(out["diff"], diff_name, PDF, parent=folder["id"], fid=old["id"] if old else None)
-        rec["diff"] = {"id": f["id"], "url": f.get("webViewLink")}
+        rec["diff"] = {"id": f["id"], "url": f.get("webViewLink"), "stamp": file_stamp(out["diff"])}
         link = f.get("webViewLink")
         print(f"  {'updated' if old else 'uploaded'} the diff PDF: {link}")
     staging = p.work / "publish"
@@ -650,6 +708,8 @@ def cmd_publish(a) -> int:
     rec["doc"] = {"id": f["id"], "url": f.get("webViewLink")}
     rec["published"] = datetime.now().isoformat(timespec="seconds")
     rec["commit"] = sends.git(p.repo, "rev-parse", "--short=10", "HEAD", check=False) or None
+    # what the Doc now says, so the desktop app can tell when the ledger has moved on from it
+    rec["key"] = R.content_key(out["target"], R.Sections(p.docs, p.repo), bool(out.get("diff")), link)
     save()
     print(f"{t.name}: {'updated' if old else 'published'} “{doc_name}”: {rec['doc']['url']}")
 

@@ -29,135 +29,13 @@ import httplib2  # noqa: E402
 import requests  # noqa: E402
 
 import wordkit  # noqa: E402
+from fakegoogle import FakeGoogle, credentials  # noqa: E402
 from scriptorium import gdocs, ledger, respond, review  # noqa: E402
 from test_respond import first_send_copy, intake, round_dir, set_  # noqa: E402
 from conftest import git  # noqa: E402
 from test_sends import TODAY, annotate, edit_and_commit, registry, send  # noqa: E402
 
 DOCX = respond.DOCX_MIME
-
-
-class FakeGoogle:
-    """Google's token endpoint and the parts of Drive v3 that Scriptorium uses,
-    including resumable uploads."""
-
-    def __init__(self):
-        self.files: dict[str, dict] = {}
-        self.perms: list[dict] = []
-        self.calls: list[tuple[str, str]] = []
-        self.uploading: dict[str, dict] = {}
-        self.challenge = None
-        self.token = "at-0"
-        self.refreshes = 0
-        self.reject_next = False
-        self.scope = gdocs.SCOPE
-        self.n = 0
-        self.timeout = 120
-
-    # -- the two ways Google's libraries talk HTTP ---------------------------
-    def request(self, uri, method="GET", body=None, headers=None, **kw):   # httplib2.Http
-        status, data, extra = self.handle(method, uri, headers, body)
-        return httplib2.Response({"status": str(status), "content-type": "application/json", **extra}), data
-
-    def send(self, prepared, **kw):   # requests' HTTPAdapter.send, for the sign-in's code exchange
-        status, data, extra = self.handle(prepared.method, prepared.url, dict(prepared.headers), prepared.body)
-        r = requests.Response()
-        r.status_code, r._content, r.url, r.request, r.encoding = status, data, prepared.url, prepared, "utf-8"
-        r.headers.update({"Content-Type": "application/json", **extra})
-        return r
-
-    # -- Google -------------------------------------------------------------
-    def link(self, f):
-        return {gdocs.GDOC: f"https://docs.google.com/document/d/{f['id']}/edit",
-                gdocs.FOLDER: f"https://drive.google.com/drive/folders/{f['id']}"}.get(
-            f["mimeType"], f"https://drive.google.com/file/d/{f['id']}/view")
-
-    def meta(self, f):
-        return {k: f[k] for k in ("id", "name", "mimeType", "trashed")} | {"webViewLink": self.link(f)}
-
-    def handle(self, method, url, headers, body):
-        headers = {k.lower(): v for k, v in (headers or {}).items()}
-        body = body.read() if hasattr(body, "read") else body   # an upload's bytes come as a stream
-        body = body.encode() if isinstance(body, str) else (body or b"")
-        u = urllib.parse.urlsplit(url)
-        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-        self.calls.append((method, u.path))
-        ok = lambda d: (200, json.dumps(d).encode(), {})  # noqa: E731
-        if u.netloc == "oauth2.googleapis.com":
-            form = {k: v[0] for k, v in urllib.parse.parse_qs(body.decode()).items()}
-            if u.path == "/revoke":
-                return 200, b"", {}
-            if form["grant_type"] == "authorization_code":
-                want = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=")
-                if form["code"] != "the-code" or want.decode() != self.challenge:
-                    return 400, b'{"error": "invalid_grant"}', {}
-                self.token = "at-1"
-                return ok({"access_token": "at-1", "expires_in": 3600, "refresh_token": "rt-1",
-                           "scope": self.scope, "token_type": "Bearer"})
-            if form.get("refresh_token") != "rt-1":
-                return 400, b'{"error": "invalid_grant", "error_description": "Token has been expired or revoked."}', {}
-            self.refreshes += 1
-            self.token = f"at-r{self.refreshes}"
-            return ok({"access_token": self.token, "expires_in": 3600, "token_type": "Bearer"})
-
-        if headers.get("authorization") != f"Bearer {self.token}" or self.reject_next:
-            self.reject_next = False
-            return 401, b'{"error": {"code": 401, "message": "Invalid Credentials"}}', {}
-        if u.path == "/drive/v3/about":
-            return ok({"user": {"displayName": "Lead Author", "emailAddress": "lead@example.org"}})
-        upload, fid, tail = re.fullmatch(r"/(upload/)?drive/v3/files(?:/([^/]+))?(/permissions|/export|/comments)?",
-                                         u.path).groups()
-        if fid and fid not in self.files:
-            return 404, b'{"error": {"code": 404, "message": "File not found"}}', {}
-        if tail == "/permissions":
-            self.perms.append({"file": fid, **json.loads(body), "message": q.get("emailMessage"),
-                               "notify": q.get("sendNotificationEmail")})
-            if q.get("sendNotificationEmail") == "false":
-                assert "emailMessage" not in q, "Drive refuses a message without the email"
-            return ok({"id": "p1"})
-        if tail == "/export":
-            if q["mimeType"] == DOCX:   # a Doc exported as Word: what was uploaded, with the coauthor's edits
-                return 200, self.files[fid]["docx"], {}
-            assert q["mimeType"] == "text/plain"
-            return 200, self.files[fid]["content"], {}
-        if tail == "/comments":
-            assert "quotedFileContent" in q["fields"]
-            return ok({"comments": self.files[fid].get("comments", [])})
-        if upload and q.get("uploadType") == "resumable":   # start: the metadata; the bytes follow in a PUT
-            sid = f"u{len(self.uploading) + 1}"
-            self.uploading[sid] = {"fid": fid, "meta": json.loads(body or b"{}"),
-                                   "mime": headers["x-upload-content-type"]}
-            return 200, b"", {"location": f"https://www.googleapis.com/upload/drive/v3/files?upload_id={sid}"}
-        if upload and method == "PUT":
-            up = self.uploading.pop(q["upload_id"])
-            meta, mime = up["meta"], up["mime"]
-            f = self.files[up["fid"]] if up["fid"] else self.new(meta.get("mimeType") or mime, meta)
-            f["name"] = meta.get("name", f["name"])
-            if meta.get("mimeType"):
-                f["mimeType"] = meta["mimeType"]
-            if f["mimeType"] == gdocs.GDOC and mime == DOCX:   # Drive converts Word to a Doc's text
-                f["docx"] = body
-                with zipfile.ZipFile(io.BytesIO(body)) as z:
-                    f["content"] = html.unescape(z.read("word/document.xml").decode()).encode()
-            else:
-                f["content"] = body
-            return ok(self.meta(f))
-        assert not upload, "uploads are resumable"
-        if method == "POST":
-            return ok(self.meta(self.new(json.loads(body)["mimeType"], json.loads(body))))
-        if method == "PATCH":
-            self.files[fid].update(json.loads(body))
-        return ok(self.meta(self.files[fid]))
-
-    def new(self, mime, meta):
-        self.n += 1
-        f = {"id": f"f{self.n}", "name": meta.get("name"), "mimeType": mime, "parents": meta.get("parents"),
-             "trashed": False, "content": b""}
-        self.files[f["id"]] = f
-        return f
-
-    def uploads(self, method):
-        return sum(1 for m, p in self.calls if m == method and p.startswith("/upload/"))
 
 
 @pytest.fixture
@@ -167,11 +45,6 @@ def google(monkeypatch, tmp_path) -> FakeGoogle:
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", g.send)
     monkeypatch.setenv("SCRIPTORIUM_CONFIG_DIR", str(tmp_path / "config"))
     return g
-
-
-def credentials(token="at-1", expiry="2999-01-01T00:00:00Z") -> dict:
-    return {"token": token, "refresh_token": "rt-1", "token_uri": gdocs.TOKEN_URI, "client_id": "cid",
-            "client_secret": "secret", "scopes": [gdocs.SCOPE], "expiry": expiry}
 
 
 @pytest.fixture
@@ -329,7 +202,8 @@ def test_publish_makes_then_updates_one_doc_and_shares_on_request(paper, diffs, 
     posts = g.uploads("POST")
     assert gdocs.main(["publish", "WJ1", "--share"]) == 0
     rec2 = json.loads((round_dir(paper, "WJ1") / "comments.json").read_text())["round"]["publish"]
-    assert (rec2["doc"], rec2["diff"]) == (rec["doc"], rec["diff"]), "the same Doc and PDF, updated in place"
+    same = lambda r: (r["doc"], r["diff"]["id"], r["diff"]["url"])  # noqa: E731  (the diff's stamp says it was built again)
+    assert same(rec2) == same(rec), "the same Doc and PDF, updated in place"
     assert g.uploads("POST") == posts and g.uploads("PATCH") == 2
     assert "now defined in Methods" in doc_text(g, rec2)
     assert sorted((p["file"], p["emailAddress"], p["role"]) for p in g.perms) == sorted(

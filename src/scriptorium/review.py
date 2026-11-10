@@ -991,28 +991,38 @@ def intake_text(a, got: dict) -> int:
 # locate
 # ---------------------------------------------------------------------------
 
-def cmd_locate(a) -> int:
-    index = build_index(L.source_files(Path(a.root) if a.root else None), read_at(None))
-    moved = 0
-    for rd in L.rounds(a.reviews_dir):
+def locate(reviews_dir: Path, root: Path | None = None, round_ref: str | None = None,
+           every: bool = False) -> list[dict]:
+    """Move each anchor to where its sentence sits now, and save the rounds touched.
+    Closed comments are left alone unless `every`. Returns the anchors that changed."""
+    index = build_index(L.source_files(root), read_at(None))
+    moved = []
+    for rd in L.rounds(reviews_dir):
         data = L.load(rd)
-        if a.round and a.round not in (rd.name, data["round"]["prefix"]):
+        if round_ref and round_ref not in (rd.name, data["round"]["prefix"]):
             continue
         changed = False
         for c in data["comments"]:
-            if not c.get("anchor") or (not a.all and c["status"] in L.CLOSED):
+            if not c.get("anchor") or (not every and c["status"] in L.CLOSED):
                 continue
             cur = {**relocate(c["anchor"], index), "checked": date.today().isoformat()}
             old = c.get("current") or {}
             if (old.get("file"), old.get("line"), old.get("state")) != (cur["file"], cur["line"], cur["state"]):
-                moved += 1
-                print(f"  {c['id']}: {old.get('file')}:{old.get('line')} -> "
-                      f"{cur['file']}:{cur['line']} ({cur['state']})")
+                moved.append({"id": c["id"], "from": {"file": old.get("file"), "line": old.get("line")},
+                              "to": {"file": cur["file"], "line": cur["line"]}, "state": cur["state"]})
             c["current"] = cur
             changed = True
         if changed:
             L.save(rd, data)
-    print(f"{moved} anchor(s) changed")
+    return moved
+
+
+def cmd_locate(a) -> int:
+    moved = locate(a.reviews_dir, Path(a.root) if a.root else None, a.round, a.all)
+    for m in moved:
+        print(f"  {m['id']}: {m['from']['file']}:{m['from']['line']} -> "
+              f"{m['to']['file']}:{m['to']['line']} ({m['state']})")
+    print(f"{len(moved)} anchor(s) changed")
     return 0
 
 
@@ -1186,11 +1196,15 @@ def text_key(repo: Path, docs: list[Path]) -> str:
 
 
 def plain_diff(base: str, repo: Path, cfg: dict, root: Path, docs: list[Path], reviews_dir: Path,
-               lineno: bool = True, rebuild: bool = False) -> dict:
+               lineno: bool = True, rebuild: bool = False, render_in: Path | None = None) -> dict:
     """The latexdiff PDF of the manuscript and SI since `base` (a send, tag, commit
     or .tex), before any legend or margin IDs. It is kept in the work folder under
     the base, the version and the text, so asking for the same diff again (respond
     after diff, or a second reviewer of the same send) reuses it.
+
+    The text as it is now is rendered in the paper's own folder, which rewrites
+    the .tex and PDF there. `render_in` names a copy of the paper to render in
+    instead (the desktop app keeps one), so the paper's own outputs are left alone.
 
     Returns {pdf, key, label, tag, base_commit, dirty, added, deleted, documents,
     tex_errors, built, reused}."""
@@ -1218,7 +1232,8 @@ def plain_diff(base: str, repo: Path, cfg: dict, root: Path, docs: list[Path], r
         if d.stem not in b["texs"]:
             continue
         print(f"  rendering {d.name} as it is now ({tag}) ...", flush=True)
-        tex, eng = texdiff.render(repo, d, python=cfg.get("python"))
+        where = Path(render_in).resolve() if render_in else repo
+        tex, eng = texdiff.render(where, where / d.resolve().relative_to(repo.resolve()), python=cfg.get("python"))
         engine = engine or eng
         kept = work / "diff" / f"new-{d.stem}.tex"
         kept.parent.mkdir(parents=True, exist_ok=True)
@@ -1307,6 +1322,19 @@ def mark_diff(plain: Path, datas: list[dict], out: Path, base_label: str) -> lis
     return results
 
 
+def record_diff(rd: Path, data: dict, p: dict) -> tuple[list, list]:
+    """Mark a round's comments in the plain diff `p`, write the result to the round's
+    diff.pdf, and record the diff and each comment's place in it in the ledger.
+    Returns the comments found in it and the IDs of those that were not."""
+    rnd = data["round"]
+    ((located, missing),) = mark_diff(p["pdf"], [data], rd / "diff.pdf", p["label"])
+    rnd["diff"] = {"pdf": "diff.pdf", "base": p["label"], "new": p["tag"], "built": p["built"],
+                   "added": p["added"], "deleted": p["deleted"], "documents": p["documents"],
+                   "sources": L.source_hash(), "key": p["key"], "marked": L.status_key(data)}
+    L.save(rd, data)
+    return located, missing
+
+
 def diff_round(rd: Path, data: dict, repo: Path, cfg: dict, root: Path, docs: list[Path], reviews_dir: Path,
                since: str | None = None, lineno: bool = True, rebuild: bool = False, quiet: bool = False) -> bool:
     """`diff WJ3`: the diff since the version the round's reviewer read, IDs in the
@@ -1319,11 +1347,7 @@ def diff_round(rd: Path, data: dict, repo: Path, cfg: dict, root: Path, docs: li
               "Scriptorium stamp). Pass --since COMMIT, or --since path/to/the-sent.tex.", file=sys.stderr)
         return False
     p = plain_diff(base, repo, cfg, root, docs, reviews_dir, lineno=lineno, rebuild=rebuild)
-    ((located, missing),) = mark_diff(p["pdf"], [data], rd / "diff.pdf", p["label"])
-    rnd["diff"] = {"pdf": "diff.pdf", "base": p["label"], "new": p["tag"], "built": p["built"],
-                   "added": p["added"], "deleted": p["deleted"], "documents": p["documents"],
-                   "sources": L.source_hash(), "key": p["key"]}
-    L.save(rd, data)
+    located, missing = record_diff(rd, data, p)
 
     live = [c for c in data["comments"] if c["status"] != "duplicate"]
     print(f"{rnd['prefix']}: diff.pdf -> {rd}/diff.pdf; {len([c for c in located if c['status'] != 'duplicate'])} "

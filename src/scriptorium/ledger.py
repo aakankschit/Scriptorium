@@ -28,6 +28,7 @@ Google Docs, which have no pages. Line numbers are a convenience that
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -326,33 +327,49 @@ def cmd_show(a) -> None:
         print(f"crop:    {rd / c['crop']}")
 
 
-def cmd_set(a) -> None:
-    rd, data, c = locate_id(a.reviews_dir, a.id)
-    if a.status:
-        if a.status not in STATUSES:
+UNSET = object()   # "leave this field alone", where None means "clear it"
+
+
+def set_fields(reviews_dir: Path, cid: str, *, status: str | None = None, kind: str | None = None,
+               response: str | None = None, group=UNSET, proposal=UNSET, resolved_in: str | None = None,
+               flag: list[str] | tuple = (), unflag: list[str] | tuple = ()) -> dict:
+    """Change one comment's fields and save its round. Returns the comment."""
+    rd, data, c = locate_id(reviews_dir, cid)
+    if status:
+        if status not in STATUSES:
             sys.exit(f"error: status must be one of {', '.join(STATUSES)}")
-        c["status"] = a.status
-    if a.kind:
-        if a.kind not in KINDS:
+        c["status"] = status
+    if kind:
+        if kind not in KINDS:
             sys.exit(f"error: kind must be one of {', '.join(KINDS)}")
-        c["kind"] = a.kind
-    if a.response is not None:
-        c["response"] = a.response
-    if a.group is not None:
-        c["group"] = a.group or None
-    if a.proposal is not None:
-        try:
-            c["proposal"] = json.loads(a.proposal) if a.proposal else None
-        except json.JSONDecodeError:
-            sys.exit('error: --proposal takes JSON: {"file": ..., "line": N, "old": "...", "new": "..."}')
-    if a.resolved_in:
-        c["resolved_in"] = git_head() if a.resolved_in == "HEAD" else a.resolved_in
-    if a.flag:
-        c["flags"] = sorted(set(c.get("flags") or []) | set(a.flag))
-    if a.unflag:
-        c["flags"] = [f for f in c.get("flags") or [] if f not in a.unflag]
+        c["kind"] = kind
+    if response is not None:
+        c["response"] = response
+    if group is not UNSET:
+        c["group"] = group or None
+    if proposal is not UNSET:
+        c["proposal"] = proposal or None
+    if resolved_in:
+        c["resolved_in"] = git_head() if resolved_in == "HEAD" else resolved_in
+    if flag:
+        c["flags"] = sorted(set(c.get("flags") or []) | set(flag))
+    if unflag:
+        c["flags"] = [f for f in c.get("flags") or [] if f not in unflag]
     c["updated"] = date.today().isoformat()
     save(rd, data)
+    return c
+
+
+def cmd_set(a) -> None:
+    proposal = UNSET
+    if a.proposal is not None:
+        try:
+            proposal = json.loads(a.proposal) if a.proposal else None
+        except json.JSONDecodeError:
+            sys.exit('error: --proposal takes JSON: {"file": ..., "line": N, "old": "...", "new": "..."}')
+    c = set_fields(a.reviews_dir, a.id, status=a.status, kind=a.kind, response=a.response,
+                   group=UNSET if a.group is None else a.group, proposal=proposal,
+                   resolved_in=a.resolved_in, flag=a.flag or (), unflag=a.unflag or ())
     print(f"{c['id']}: {c['status']}{' · ' + c['kind'] if c.get('kind') else ''}")
 
 
@@ -374,17 +391,23 @@ def cmd_link(a) -> None:
     print(f"{c['id']}: {links_text(c)}")
 
 
-def cmd_anchor(a) -> None:
-    rd, data, c = locate_id(a.reviews_dir, a.id)
-    text = read_line(a.file, a.line)
+def set_anchor(reviews_dir: Path, cid: str, file: str, line: int, method: str = "manual") -> dict:
+    """Pin a comment to a source line, by hand. Returns the comment."""
+    rd, data, c = locate_id(reviews_dir, cid)
+    text = read_line(file, line)
     if not text:
-        sys.exit(f"error: {a.file}:{a.line} does not exist")
-    c["anchor"] = {"file": os.path.normpath(a.file), "line": a.line, "text": text,
-                   "score": None, "method": a.method}
-    c["current"] = {"file": os.path.normpath(a.file), "line": a.line, "state": "same",
+        sys.exit(f"error: {file}:{line} does not exist")
+    c["anchor"] = {"file": os.path.normpath(file), "line": line, "text": text,
+                   "score": None, "method": method}
+    c["current"] = {"file": os.path.normpath(file), "line": line, "state": "same",
                     "checked": date.today().isoformat()}
     c["flags"] = [f for f in c.get("flags") or [] if f != "needs_review"]
     save(rd, data)
+    return c
+
+
+def cmd_anchor(a) -> None:
+    c = set_anchor(a.reviews_dir, a.id, a.file, a.line, a.method)
     print(f"{c['id']} → {a.file}:{a.line}")
 
 
@@ -411,6 +434,12 @@ def cmd_groups(a) -> None:
         label = (f"{k[1]}:{k[2]}-{k[3]}" if k[0] == "p" else
                  f"group {k[1]}" if k[0] == "g" else "not located")
         print(f"{label}:  {', '.join(c['id'] for c in sorted(v, key=lambda c: doc_key(c, files)))}")
+
+
+def status_key(data: dict) -> str:
+    """A fingerprint of every comment's status in a round. A diff PDF colours each
+    ID by status, so it is behind once this differs from the one it was marked with."""
+    return hashlib.sha1("\n".join(f"{c['id']}:{c['status']}" for c in data["comments"]).encode()).hexdigest()[:12]
 
 
 def diff_where(c: dict, data: dict) -> str:

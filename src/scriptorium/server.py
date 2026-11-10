@@ -26,6 +26,7 @@ from typing import Any, Callable
 
 from . import __version__
 from . import config as kitconfig
+from . import ledger as L
 from . import sends
 from .project import INCLUDE_RE
 
@@ -41,13 +42,20 @@ SKIP_DIRS = {"_output", "_site", "_book", "_freeze", "_extensions", "node_module
 SUPPORT_FILES = ("_quarto.yml", "references.bib", kitconfig.CONFIG_NAME, kitconfig.LEGACY_CONFIG_NAME)
 
 METHODS: dict[str, tuple[Callable[[dict], Any], bool]] = {}
+UNLOCKED: set[Callable[[dict], Any]] = set()   # slow methods that do not take their turn at the paper
+# The reused code shares one working folder and one ledger: one handler at a time works on them.
+WORK_LOCK = threading.Lock()
 
 
-def method(name: str, slow: bool = False):
+def method(name: str, slow: bool = False, locked: bool = True):
     """Register a handler. A `slow` one runs on the thread pool, so it does not hold
-    up the quick ones behind it."""
+    up the quick ones behind it. One that is not `locked` does not wait its turn at
+    the paper either: it writes nothing, or (a call to Google) it takes WORK_LOCK
+    itself, only around its own reads and writes of the ledger."""
     def register(fn: Callable[[dict], Any]):
         METHODS[name] = (fn, slow)
+        if slow and not locked:
+            UNLOCKED.add(fn)
         return fn
     return register
 
@@ -131,6 +139,193 @@ def paper_open(_: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# The review ledger
+# ---------------------------------------------------------------------------
+
+# What a comment card shows. The rest of a ledger entry (the PDF rectangle, the
+# other lines the anchor could have been) stays in the ledger.
+COMMENT_FIELDS = ("id", "seq", "page", "type", "author", "created", "comment", "quote", "quote_kind", "context",
+                  "replies", "crop_size", "kind", "status", "response", "links", "group", "proposal",
+                  "suggestion", "resolved_in", "flags", "updated", "document")
+
+
+def reviews_dir() -> Path:
+    cfg = kitconfig.load()
+    return sends.reviews_path(cfg, Path(cfg["repo"]))
+
+
+def comment_view(rd: Path, data: dict, c: dict) -> dict:
+    """A ledger entry as the app shows it: with its round, where it is now, and
+    its crop's path from the paper's folder."""
+    repo = Path.cwd()
+    out = {k: c.get(k) for k in COMMENT_FIELDS}
+    anchor = c.get("anchor")
+    file, line = L.where(c)
+    crop = rd / c["crop"] if c.get("crop") else None
+    out.update({
+        "round": data["round"]["prefix"],
+        "reviewer": data["round"].get("reviewer") or c.get("author") or "",
+        "open": c["status"] not in L.CLOSED,
+        "anchor": {k: anchor.get(k) for k in ("file", "line", "text")} if anchor else None,
+        "where": {"file": file, "line": line, "state": (c.get("current") or {}).get("state")} if file else None,
+        "crop": crop.resolve().relative_to(repo.resolve()).as_posix() if crop and crop.exists() else None,
+    })
+    return out
+
+
+@method("ledger.rounds")
+def ledger_rounds(_: dict) -> list[dict]:
+    """Each round of comments, oldest first, with how many comments have each status."""
+    out = []
+    base = reviews_dir()
+    for rd in L.rounds(base):
+        data = L.load(rd)
+        r = data["round"]
+        counts: dict[str, int] = {}
+        for c in data["comments"]:
+            counts[c["status"]] = counts.get(c["status"], 0) + 1
+        out.append({
+            "prefix": r["prefix"], "reviewer": r.get("reviewer") or "", "round": r.get("round"),
+            "received": r.get("received"), "source": r.get("source"), "folder": rd.name,
+            "total": len(data["comments"]), "counts": counts,
+            "open": sum(n for status, n in counts.items() if status not in L.CLOSED),
+        })
+    return out
+
+
+@method("ledger.comments")
+def ledger_comments(p: dict) -> list[dict]:
+    """Every comment (of one round, with `round`), in the ledger's order."""
+    return [comment_view(rd, data, c) for rd, data, c in L.all_comments(reviews_dir(), p.get("round"))]
+
+
+@method("ledger.relocate", slow=True, locked=False)
+def ledger_relocate(p: dict) -> dict:
+    """Where each anchored sentence sits now, as `{id: {file, line, state}}`. `buffers`
+    maps a file to text that is not saved yet, which is read instead of the file, so
+    the answer follows the editor. Nothing is written."""
+    from . import review   # here, not at the top: it needs PyMuPDF and RapidFuzz, and says so by exiting
+    buffers = {os.path.normpath(k): v for k, v in (p.get("buffers") or {}).items()}
+
+    def reader(path: Path) -> str | None:
+        text = buffers.get(os.path.normpath(path))
+        if text is not None:
+            return text
+        try:
+            return path.read_text(errors="ignore")
+        except OSError:
+            return None
+
+    index = review.build_index(L.source_files(), reader)
+    return {c["id"]: review.relocate(c["anchor"], index)
+            for _, _, c in L.all_comments(reviews_dir()) if c.get("anchor")}
+
+
+def _one(p: dict, key: str, kind: type):
+    value = p.get(key)
+    if not isinstance(value, kind):
+        raise SystemExit(f"error: {key} is needed")
+    return value
+
+
+@method("ledger.set")
+def ledger_set(p: dict) -> dict:
+    """Change a comment's status, response, kind, group or flags. Returns the comment."""
+    cid = _one(p, "id", str)
+    L.set_fields(reviews_dir(), cid, status=p.get("status"), kind=p.get("kind"), response=p.get("response"),
+                 group=p["group"] if "group" in p else L.UNSET, resolved_in=p.get("resolved_in"),
+                 flag=p.get("flag") or (), unflag=p.get("unflag") or ())
+    return comment_view(*L.locate_id(reviews_dir(), cid))
+
+
+@method("ledger.anchor")
+def ledger_anchor(p: dict) -> dict:
+    """Pin a comment to a source line. Returns the comment."""
+    cid = _one(p, "id", str)
+    L.set_anchor(reviews_dir(), cid, _one(p, "file", str), _one(p, "line", int))
+    return comment_view(*L.locate_id(reviews_dir(), cid))
+
+
+@method("ledger.locate", slow=True)
+def ledger_locate(p: dict) -> list[dict]:
+    """Write every anchor's present place into the ledger. Returns those that changed."""
+    from . import review
+    return review.locate(reviews_dir(), None, p.get("round"), bool(p.get("all")))
+
+
+# ---------------------------------------------------------------------------
+# The reply to a round, kept in a Google Doc
+# ---------------------------------------------------------------------------
+
+@method("google.status")
+def google_status(_: dict) -> dict:
+    """Whether Google's libraries are there and someone is signed in. Google is not asked."""
+    from . import gdocs
+    return gdocs.status()
+
+
+@method("google.login", slow=True, locked=False)
+def google_login(p: dict) -> dict:
+    """Sign in to Google in the browser, and wait for the answer (five minutes at
+    most). `client` is the OAuth client file, needed the first time only."""
+    from . import gdocs
+    gdocs.need_google()
+    client = gdocs.saved_client(p.get("client"))
+    if not client:
+        raise SystemExit("error: the first sign-in needs the OAuth client file from Google Cloud Console "
+                         "(`scriptorium google -h` says how to make one)")
+    gdocs.login(client, timeout=float(p.get("timeout") or 300))
+    return gdocs.status()
+
+
+@method("reply.rounds", slow=True, locked=False)
+def reply_rounds(_: dict) -> dict:
+    """Each round's reply: its Google Doc, whether the Doc is behind the ledger, who
+    it is shared with, which comments have no answer; and the people with an address."""
+    from . import reply
+    return reply.states(reviews_dir())
+
+
+@method("reply.update", slow=True, locked=False)
+def reply_update(p: dict) -> dict:
+    """Put the round's response table in its Google Doc; with `create`, make the Doc."""
+    from . import reply
+    return reply.update(_one(p, "round", str), reviews_dir(), create=bool(p.get("create")), lock=WORK_LOCK)
+
+
+@method("reply.diff", slow=True, locked=False)
+def reply_diff(p: dict) -> dict:
+    """Build the round's diff PDF (minutes, the first time). `render_in` is a copy of
+    the paper to render the text in, so the paper's own outputs are not rewritten."""
+    from . import reply
+    return reply.diff(_one(p, "round", str), reviews_dir(), render_in=Path(p["render_in"]) if p.get("render_in") else None,
+                      rebuild=bool(p.get("rebuild")), lock=WORK_LOCK)
+
+
+@method("reply.share", slow=True, locked=False)
+def reply_share(p: dict) -> dict:
+    """Share the round's Doc with `emails`, as `role`; Google emails them unless `notify` is false."""
+    from . import reply
+    return reply.share(_one(p, "round", str), reviews_dir(), _one(p, "emails", list),
+                       role=p.get("role") or "commenter", message=p.get("message"),
+                       notify=p.get("notify") is not False, lock=WORK_LOCK)
+
+
+@method("reply.html", slow=True, locked=False)
+def reply_html(p: dict) -> dict:
+    """The round's Doc as Google has it, as a web page."""
+    from . import reply
+    return reply.html(_one(p, "round", str), reviews_dir())
+
+
+@method("reply.access", slow=True, locked=False)
+def reply_access(p: dict) -> list[dict]:
+    """Who can open the round's Doc, as Google has it."""
+    from . import reply
+    return reply.access(_one(p, "round", str), reviews_dir())
+
+
+# ---------------------------------------------------------------------------
 # The protocol
 # ---------------------------------------------------------------------------
 
@@ -138,7 +333,6 @@ class Server:
     def __init__(self, out) -> None:
         self.out = out
         self.write_lock = threading.Lock()
-        self.work_lock = threading.Lock()   # the reused code shares one working folder and one ledger
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="scriptorium")
 
     def send(self, message: dict) -> None:
@@ -155,15 +349,16 @@ class Server:
 
     def run(self, rid, fn: Callable[[dict], Any], params: dict, slow: bool) -> None:
         try:
-            if slow:
+            if slow and fn in UNLOCKED:
                 result = fn(params)
             else:
-                with self.work_lock:
+                with WORK_LOCK:
                     result = fn(params)
         except SystemExit as e:
             code = e.code
             message = code if isinstance(code, str) else f"the command stopped (exit {code})"
-            self.error(rid, COMMAND_ERROR, message)
+            # `kind` names trouble the app handles itself: "sign-in", "offline", "gone"
+            self.error(rid, COMMAND_ERROR, message, getattr(e, "kind", None))
         except Exception as e:   # noqa: BLE001  (one bad request must not end the server)
             self.error(rid, INTERNAL_ERROR, f"{type(e).__name__}: {e}", traceback.format_exc()[-4000:])
         else:

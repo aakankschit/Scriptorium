@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import os
 import re
 import shutil
@@ -231,6 +232,15 @@ def counts_text(datas: list[dict]) -> str:
     text = f"{len(shown)} comment{'' if len(shown) == 1 else 's'}: " + ", ".join(f"{by[s]} {s}" for s in order)
     folded = len(cs) - len(shown)
     return text + (f" (and {folded} repeated note{'' if folded == 1 else 's'}, folded in)." if folded else ".")
+
+
+def content_key(t: "Target", sections: Sections, with_diff: bool, diff_link: str | None = None) -> str:
+    """A fingerprint of what a response table says: its tally, its rows and the diff
+    it points to. The date in the header is left out, so the same answers give the
+    same key on another day."""
+    datas = [d for _, d in t.rounds]
+    body = [counts_text(datas), diff_link or "", *table(rows(datas, sections, with_diff))]
+    return hashlib.sha1("\n".join(body).encode()).hexdigest()[:16]
 
 
 def head_state(repo: Path, reviews_dir: Path, docs: list[Path]) -> str:
