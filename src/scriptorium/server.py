@@ -103,6 +103,13 @@ def other_sources(repo: Path, listed: set[str]) -> list[str]:
     return found
 
 
+def plugin_dir() -> str | None:
+    """The Claude Code plugin's folder, when this package runs from a checkout that has
+    it beside the sources. The app loads it for a chat if the author's settings do not."""
+    plugin = Path(__file__).resolve().parents[2] / "plugin"
+    return str(plugin) if (plugin / ".claude-plugin" / "plugin.json").exists() else None
+
+
 @method("ping")
 def ping(_: dict) -> dict:
     return {"version": __version__, "cwd": os.getcwd()}
@@ -133,6 +140,7 @@ def paper_open(_: dict) -> dict:
         "others": other_sources(repo, listed),
         "python": cfg.get("python"),
         "reviews_dir": cfg.get("reviews_dir") or "reviews",
+        "plugin_dir": plugin_dir(),
         "has_config": kitconfig.config_path(repo).exists(),
         "config": {k: v for k, v in cfg.items() if k != "journal_profile"},
     }
@@ -323,6 +331,27 @@ def reply_access(p: dict) -> list[dict]:
     """Who can open the round's Doc, as Google has it."""
     from . import reply
     return reply.access(_one(p, "round", str), reviews_dir())
+
+
+@method("reply.threads", slow=True, locked=False)
+def reply_threads(p: dict) -> list[dict]:
+    """The comments made in the round's Doc, as Google has them, each with the row it is about."""
+    from . import reply
+    return reply.threads(_one(p, "round", str), reviews_dir())
+
+
+@method("reply.comment", slow=True, locked=False)
+def reply_comment(p: dict) -> dict:
+    """Add a comment to the round's Doc, about the row for comment `on` or about the whole reply."""
+    from . import reply
+    return reply.comment(_one(p, "round", str), reviews_dir(), _one(p, "text", str), p.get("on"))
+
+
+@method("reply.answer", slow=True, locked=False)
+def reply_answer(p: dict) -> dict:
+    """Reply to a comment in the round's Doc; `action` resolves it or opens it again."""
+    from . import reply
+    return reply.answer(_one(p, "round", str), reviews_dir(), _one(p, "thread", str), p.get("text"), p.get("action"))
 
 
 # ---------------------------------------------------------------------------

@@ -44,6 +44,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
@@ -69,6 +70,10 @@ else:
     GOOGLE = True
 
 SCOPE = "https://www.googleapis.com/auth/drive.file"
+# what is read of a comment (Drive gives nothing of a comment unless the fields are named)
+COMMENT = ("id,author(displayName,me),content,createdTime,resolved,deleted,quotedFileContent,"
+           "replies(id,author(displayName,me),content,createdTime,deleted,action)")
+STORE_LOCK = threading.Lock()   # the saved sign-in is written by one call at a time
 AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 REVOKE_URI = "https://oauth2.googleapis.com/revoke"
@@ -122,15 +127,21 @@ def load_store() -> dict:
 
 
 def save_store(data: dict) -> None:
-    """Written readable by you only: it holds a token that can change the files Scriptorium made."""
+    """Written readable by you only: it holds a token that can change the files Scriptorium made.
+    Two calls to Google at once (the server makes them) may each save a refreshed token:
+    each writes a file of its own, and one at a time puts it in place."""
     d = config_dir()
     d.mkdir(parents=True, exist_ok=True)
     os.chmod(d, 0o700)
-    tmp = d / ".google.json.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        json.dump(data, fh, indent=1)
-    os.replace(tmp, store_path())
+    with STORE_LOCK:
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".google.", suffix=".tmp")   # made readable by you only
+        try:
+            with os.fdopen(fd, "w") as fh:
+                json.dump(data, fh, indent=1)
+            os.replace(tmp, store_path())
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
 
 
 def signed_in_store(s: dict) -> bool:
@@ -297,15 +308,33 @@ class Drive:
     def comments(self, fid: str) -> list[dict]:
         """Every comment on the file, with its quoted text and replies."""
         out, token = [], None
-        fields = ("nextPageToken,comments(id,author(displayName,me),content,createdTime,resolved,deleted,"
-                  "quotedFileContent,replies(author(displayName,me),content,createdTime,deleted,action))")
         while True:
-            page = self.run(self.api.comments().list(fileId=fid, fields=fields, pageSize=100,
-                                                     includeDeleted=False, pageToken=token))
+            page = self.run(self.api.comments().list(fileId=fid, fields=f"nextPageToken,comments({COMMENT})",
+                                                     pageSize=100, includeDeleted=False, pageToken=token))
             out += page.get("comments") or []
             token = page.get("nextPageToken")
             if not token:
                 return out
+
+    def comment(self, fid: str, cid: str) -> dict:
+        """One comment on the file, with its replies."""
+        return self.run(self.api.comments().get(fileId=fid, commentId=cid, fields=COMMENT))
+
+    def add_comment(self, fid: str, text: str, quoted: str | None = None) -> dict:
+        """A new comment on the file. Google's editors show a comment made here in
+        the Doc's list of comments, not beside a place in the text; `quoted` records
+        what it is about all the same."""
+        body: dict = {"content": text}
+        if quoted:
+            body["quotedFileContent"] = {"mimeType": "text/plain", "value": quoted}
+        return self.run(self.api.comments().create(fileId=fid, body=body, fields=COMMENT))
+
+    def add_reply(self, fid: str, cid: str, text: str | None = None, action: str | None = None) -> dict:
+        """A reply to a comment. `action` ("resolve" or "reopen") closes the thread
+        or opens it again, with or without words."""
+        body = {k: v for k, v in (("content", text), ("action", action)) if v}
+        return self.run(self.api.replies().create(fileId=fid, commentId=cid, body=body,
+                                                  fields="id,content,createdTime,action"))
 
     def permissions(self, fid: str) -> list[dict]:
         """Who can open the file: its owner, and everyone it is shared with."""

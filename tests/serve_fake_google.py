@@ -9,6 +9,7 @@ The folder named by SCRIPTORIUM_FAKE_GOOGLE holds what a test reads and writes:
     state.json     what "Google" holds: each file with its text, and who it is shared with
     control.json   {"fail": "expired" | "offline"} breaks every call until the file changes;
                    {"trash": [ids]} puts those files in the bin, as the person might in Drive;
+                   {"comments": {id: [comments]}} puts comments in a Doc, as a reader of it might;
                    {"signed_in": false}, read once at the start: nobody is signed in yet
     config/        the sign-in, as ~/.config/scriptorium would hold it
 """

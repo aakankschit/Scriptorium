@@ -351,3 +351,27 @@ def test_intake_reads_a_coauthors_google_docs(paper, fake_tex, signed_in, capsys
         review.main(["intake", "https://docs.google.com/document/d/" + "x" * 30 + "/edit", "--from", "WJ"])
     with pytest.raises(SystemExit, match="no Google Docs were sent to DM"):
         review.main(["intake", "--gdoc", "--from", "DM"])
+
+
+def test_the_sign_in_is_saved_whole_when_two_calls_save_it_at_once(google):
+    """The server asks Google from several threads, and each may save a refreshed token."""
+    import threading
+    failed: list[BaseException] = []
+
+    def save(i: int) -> None:
+        try:
+            for n in range(40):
+                gdocs.save_store({"client_id": "cid", "credentials": {"token": f"at-{i}-{n}", "refresh_token": "rt-1"}})
+        except BaseException as e:   # noqa: BLE001
+            failed.append(e)
+
+    threads = [threading.Thread(target=save, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not failed, failed
+    p = gdocs.store_path()
+    assert gdocs.load_store()["credentials"]["refresh_token"] == "rt-1"
+    assert stat.S_IMODE(p.stat().st_mode) == 0o600
+    assert [f.name for f in p.parent.iterdir()] == ["google.json"], "no half-written copy is left behind"

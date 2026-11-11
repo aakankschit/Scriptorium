@@ -120,6 +120,105 @@ def test_the_doc_is_read_back_as_a_page(paper, ledger, signed_in, word):
     assert page["url"] == s["doc"]["url"] and "<body" in page["html"] and "Removed." in page["html"]
 
 
+def theirs(cid: str, content: str, quoted: str = "", when: str = "2026-11-09T09:00:00.000Z", **more) -> dict:
+    """A comment as someone made it in Google Docs, on the words they had selected."""
+    return {"id": cid, "author": {"displayName": "Willem Jespers", "me": False}, "content": content,
+            "createdTime": when, "resolved": False, "deleted": False,
+            "quotedFileContent": {"mimeType": "text/html", "value": quoted}, "replies": [], **more}
+
+
+def test_comments_in_the_doc_are_read_with_the_row_each_is_about(paper, ledger, signed_in, word):
+    g, rv = signed_in, paper / "reviews"
+    with pytest.raises(SystemExit, match="no Google Doc for WJ1 yet"):
+        reply.threads("WJ1", rv)
+    s = reply.update("WJ1", rv, create=True)
+    assert [r["id"] for r in s["rows"]] == ["WJ1.01", "WJ1.02", "WJ1.03"], "the Doc's rows, in its order"
+    assert s["rows"][0].keys() == {"id", "also", "page", "section", "now"}
+    assert reply.threads("WJ1", rv) == []
+
+    g.files[s["doc"]["id"]]["comments"] = [
+        theirs("k2", "Is it gone from the SI too?", "Removed.", "2026-11-09T10:00:00.000Z",
+               replies=[{"id": "r1", "author": {"displayName": "Lead Author", "me": True}, "content": "Yes, both.",
+                         "createdTime": "2026-11-09T11:00:00.000Z", "deleted": False},
+                        {"id": "r2", "author": {"displayName": "Lead Author", "me": True}, "content": "",
+                         "createdTime": "2026-11-09T11:01:00.000Z", "deleted": True}]),
+        theirs("k1", "Thanks for these.", when="2026-11-09T08:00:00.000Z"),
+        theirs("k3", "Still open, I see.", "open", "2026-11-09T12:00:00.000Z"),
+        theirs("k4", "This row first, please.", "WJ1.02 4 Introduction", "2026-11-09T13:00:00.000Z", resolved=True),
+        theirs("k5", "Deleted since.", "Removed.", "2026-11-09T14:00:00.000Z", deleted=True),
+        theirs("k6", "The &amp; is Google&#39;s.", "No response yet.", "2026-11-09T15:00:00.000Z"),
+    ]
+    got = reply.threads("WJ1", rv)
+    assert [(c["id"], c["about"]) for c in got] == [
+        ("k1", None),          # on no words: about the whole reply
+        ("k2", "WJ1.03"),      # the one row whose response is "Removed."
+        ("k3", None),          # "open" is in two rows: it cannot be told which
+        ("k4", "WJ1.02"),      # words from several cells of a row: its ID settles it
+        ("k6", None),          # two rows have no response yet
+    ], "oldest first, without the deleted one"
+    k2 = got[1]
+    assert (k2["author"], k2["mine"], k2["quoted"], k2["resolved"]) == ("Willem Jespers", False, "Removed.", False)
+    assert k2["replies"] == [{"id": "r1", "author": "Lead Author", "mine": True, "content": "Yes, both.",
+                              "created": "2026-11-09T11:00:00.000Z", "action": None}]
+    assert got[3]["resolved"] is True and got[0]["quoted"] is None
+
+
+def test_a_comment_is_added_to_the_doc_about_a_row_or_the_whole_reply(paper, ledger, signed_in, word):
+    g, rv = signed_in, paper / "reviews"
+    s = reply.update("WJ1", rv, create=True)
+    held = lambda: g.files[s["doc"]["id"]].get("comments", [])  # noqa: E731
+
+    with pytest.raises(SystemExit, match="the comment has no words"):
+        reply.comment("WJ1", rv, "   ")
+    with pytest.raises(SystemExit, match="XX1.01 has no row in the reply to WJ1"):
+        reply.comment("WJ1", rv, "About nothing here.", on="XX1.01")
+    assert held() == []
+
+    c = reply.comment("WJ1", rv, " Shall I cite the 2024 paper here? ", on="WJ1.02")
+    assert (c["about"], c["mine"], c["author"], c["resolved"]) == ("WJ1.02", True, "Lead Author", False)
+    # Google has no place in the text for it, so its words say which row it is about
+    assert held()[0]["content"] == "WJ1.02: Shall I cite the 2024 paper here?"
+    assert held()[0]["quotedFileContent"] == {"mimeType": "text/plain", "value": "WJ1.02"}
+
+    whole = reply.comment("WJ1", rv, "Two rows are still to come.")
+    assert whole["about"] is None and held()[1]["content"] == "Two rows are still to come."
+    assert "quotedFileContent" not in held()[1]
+    assert [c["id"] for c in reply.threads("WJ1", rv)] == [c["id"], whole["id"]]
+
+    # the Doc's text is replaced; its comments stay, and are still about their rows
+    set_("WJ1.02", "--response", "Cited.")
+    reply.update("WJ1", rv)
+    assert [(t["id"], t["about"]) for t in reply.threads("WJ1", rv)] == [(c["id"], "WJ1.02"), (whole["id"], None)]
+
+
+def test_a_comment_is_answered_resolved_and_opened_again(paper, ledger, signed_in, word):
+    g, rv = signed_in, paper / "reviews"
+    s = reply.update("WJ1", rv, create=True)
+    g.files[s["doc"]["id"]]["comments"] = [theirs("k1", "Is it gone from the SI too?", "Removed.")]
+
+    with pytest.raises(SystemExit, match="the reply has no words"):
+        reply.answer("WJ1", rv, "k1", "  ")
+    with pytest.raises(SystemExit, match="can resolve or reopen a comment, not 'delete'"):
+        reply.answer("WJ1", rv, "k1", "x", action="delete")
+    with pytest.raises(SystemExit, match="Comment not found"):
+        reply.answer("WJ1", rv, "nope", "Hello?")
+
+    t = reply.answer("WJ1", rv, "k1", "Yes, from both.")
+    assert (t["about"], t["resolved"]) == ("WJ1.03", False)
+    assert [(r["content"], r["mine"], r["action"]) for r in t["replies"]] == [("Yes, from both.", True, None)]
+
+    t = reply.answer("WJ1", rv, "k1", action="resolve")
+    assert t["resolved"] is True and [(r["content"], r["action"]) for r in t["replies"]][-1] == ("", "resolve")
+    t = reply.answer("WJ1", rv, "k1", "On second thoughts, one mention is left.", action="reopen")
+    assert t["resolved"] is False and t["replies"][-1]["action"] == "reopen" and len(t["replies"]) == 3
+
+    g.files[s["doc"]["id"]]["trashed"] = True
+    for call in (lambda: reply.threads("WJ1", rv), lambda: reply.comment("WJ1", rv, "Anyone?"),
+                 lambda: reply.answer("WJ1", rv, "k1", "Anyone?")):
+        with pytest.raises(reply.Gone):
+            call()
+
+
 def test_trouble_with_google_is_named_by_kind(paper, ledger, google, word, tmp_path):
     rv = paper / "reviews"
     with pytest.raises(gdocs.SignInNeeded, match="not signed in to Google") as e:
@@ -305,6 +404,27 @@ def test_the_server_keeps_a_rounds_doc_current_and_shares_it(fake):
     assert [(p["emailAddress"], p["message"]) for p in held(fake)["perms"]] == [("wj@example.org", "For you.")]
     assert [p["role"] for p in fake.result("reply.access", round="WJ1")] == ["owner", "commenter"]
     assert fake.call("reply.share", round="WJ1", emails=["nobody"])["error"]["message"].endswith("is not an email address")
+
+
+@needs_pandoc
+def test_the_server_reads_and_answers_the_comments_in_a_doc(fake):
+    s = fake.result("reply.update", round="WJ1", create=True)
+    fid = s["doc"]["id"]
+    assert fake.result("reply.threads", round="WJ1") == []
+    # someone comments in Google Docs, on words of the third row
+    (fake.home / "control.json").write_text(json.dumps({"comments": {fid: [theirs("k1", "From the SI too?", "Removed.")]}}))
+    [t] = fake.result("reply.threads", round="WJ1")
+    assert (t["id"], t["about"], t["author"], t["mine"]) == ("k1", "WJ1.03", "Willem Jespers", False)
+
+    t = fake.result("reply.answer", round="WJ1", thread="k1", text="Yes, both.", action="resolve")
+    assert t["resolved"] is True and t["replies"][0]["content"] == "Yes, both."
+    mine = fake.result("reply.comment", round="WJ1", text="Is this the row you meant?", on="WJ1.01")
+    assert mine["about"] == "WJ1.01"
+    said = held(fake)["files"][fid]["comments"]
+    assert [c["content"] for c in said] == ["From the SI too?", "WJ1.01: Is this the row you meant?"]
+    assert said[0]["resolved"] is True and said[0]["replies"][0]["action"] == "resolve"
+    assert fake.call("reply.comment", round="WJ1", text="")["error"]["message"] == "error: the comment has no words"
+    assert fake.call("reply.answer", round="WJ1", text="x")["error"]["message"] == "error: thread is needed"
 
 
 @needs_pandoc

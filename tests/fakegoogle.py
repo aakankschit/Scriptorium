@@ -12,6 +12,7 @@ import html
 import io
 import json
 import re
+import threading
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -42,6 +43,7 @@ class FakeGoogle:
         self.scope = gdocs.SCOPE
         self.n = 0
         self.timeout = 120
+        self.lock = threading.RLock()   # the server asks from several threads; this Google answers one at a time
 
     # -- the two ways Google's libraries talk HTTP ---------------------------
     def request(self, uri, method="GET", body=None, headers=None, **kw):   # httplib2.Http
@@ -65,6 +67,10 @@ class FakeGoogle:
         return {k: f[k] for k in ("id", "name", "mimeType", "trashed")} | {"webViewLink": self.link(f)}
 
     def answer(self, method, url, headers, body):
+        with self.lock:
+            return self.answer_one(method, url, headers, body)
+
+    def answer_one(self, method, url, headers, body):
         fail = None
         if self.control_file and self.control_file.exists():
             control = json.loads(self.control_file.read_text() or "{}")
@@ -72,6 +78,10 @@ class FakeGoogle:
             for fid in control.get("trash") or []:   # as if the person had binned them in Drive
                 if fid in self.files:
                     self.files[fid]["trashed"] = True
+            for fid, said in (control.get("comments") or {}).items():   # as if someone had commented in the Doc
+                if fid in self.files:
+                    held = self.files[fid].setdefault("comments", [])
+                    held += [c for c in said if c["id"] not in {h["id"] for h in held}]
         if fail == "offline":
             raise OSError("[Errno 8] nodename nor servname provided, or not known")
         if fail == "expired":   # the sign-in was withdrawn: no call is accepted and no new token is given
@@ -87,7 +97,7 @@ class FakeGoogle:
         if not self.state_file:
             return
         files = {k: {"name": f["name"], "mimeType": f["mimeType"], "trashed": f["trashed"], "parents": f.get("parents"),
-                     "text": doc_text(f)} for k, f in self.files.items()}
+                     "text": doc_text(f), "comments": f.get("comments", [])} for k, f in self.files.items()}
         tmp = self.state_file.with_suffix(".tmp")
         tmp.write_text(json.dumps({"files": files, "perms": self.perms, "uploads": self.uploads("PUT")}, indent=1))
         tmp.replace(self.state_file)
@@ -122,8 +132,9 @@ class FakeGoogle:
             return 401, b'{"error": {"code": 401, "message": "Invalid Credentials"}}', {}
         if u.path == "/drive/v3/about":
             return ok({"user": {"displayName": "Lead Author", "emailAddress": "lead@example.org"}})
-        upload, fid, tail = re.fullmatch(r"/(upload/)?drive/v3/files(?:/([^/]+))?(/permissions|/export|/comments)?",
-                                         u.path).groups()
+        upload, fid, tail = re.fullmatch(
+            r"/(upload/)?drive/v3/files(?:/([^/]+))?(/permissions|/export|/comments(?:/[^/]+(?:/replies)?)?)?",
+            u.path).groups()
         if fid and fid not in self.files:
             return 404, b'{"error": {"code": 404, "message": "File not found"}}', {}
         if tail == "/permissions" and method == "GET":
@@ -145,9 +156,30 @@ class FakeGoogle:
                 return 200, doc_html(self.files[fid]).encode(), {}
             assert q["mimeType"] == "text/plain"
             return 200, self.files[fid]["content"], {}
-        if tail == "/comments":
+        if tail == "/comments" and method == "GET":
             assert "quotedFileContent" in q["fields"]
             return ok({"comments": self.files[fid].get("comments", [])})
+        if tail and tail.startswith("/comments"):
+            assert q.get("fields"), "Drive gives nothing of a comment unless its fields are named"
+            held = self.files[fid].setdefault("comments", [])
+            cid = tail.split("/")[2:3]
+            self.n += 1
+            mine = {"author": {"displayName": "Lead Author", "me": True}, "deleted": False,
+                    "createdTime": f"2026-11-10T10:{self.n % 60:02d}:00.000Z"}
+            if not cid:   # a new comment: made through the API, it has no place in the text
+                held.append({"id": f"c{self.n}", **mine, "resolved": False, "replies": [], **json.loads(body)})
+                return ok(held[-1])
+            c = next((c for c in held if c["id"] == cid[0]), None)
+            if c is None:
+                return 404, b'{"error": {"code": 404, "message": "Comment not found"}}', {}
+            if not tail.endswith("/replies"):
+                return ok(c)
+            said = json.loads(body)
+            assert said.get("content") or said.get("action"), "a reply needs words or an action"
+            c.setdefault("replies", []).append({"id": f"r{self.n}", **mine, **said})
+            if said.get("action") in ("resolve", "reopen"):
+                c["resolved"] = said["action"] == "resolve"
+            return ok(c["replies"][-1])
         if upload and q.get("uploadType") == "resumable":   # start: the metadata; the bytes follow in a PUT
             sid = f"u{len(self.uploading) + 1}"
             self.uploading[sid] = {"fid": fid, "meta": json.loads(body or b"{}"),

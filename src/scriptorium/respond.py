@@ -207,6 +207,7 @@ def rows(datas: list[dict], sections: Sections, with_diff: bool) -> list[dict]:
     for c in shown:
         f, line = L.where(c)
         out.append({"id": c["id"] + (f" (also {', '.join(dups[c['id']])})" if c["id"] in dups else ""),
+                    "cid": c["id"], "also": dups.get(c["id"], []),
                     "page": str(c.get("page") or "-"), "section": sections(f, line), "comment": comment_cell(c),
                     "response": md_cell(c.get("response")) or "*No response yet.*",
                     "status": c["status"], "now": now_at(c, with_diff)})
@@ -234,12 +235,13 @@ def counts_text(datas: list[dict]) -> str:
     return text + (f" (and {folded} repeated note{'' if folded == 1 else 's'}, folded in)." if folded else ".")
 
 
-def content_key(t: "Target", sections: Sections, with_diff: bool, diff_link: str | None = None) -> str:
+def content_key(t: "Target", sections: Sections, with_diff: bool, diff_link: str | None = None,
+                rs: list[dict] | None = None) -> str:
     """A fingerprint of what a response table says: its tally, its rows and the diff
     it points to. The date in the header is left out, so the same answers give the
-    same key on another day."""
+    same key on another day. `rs` is the table's rows, if they are already worked out."""
     datas = [d for _, d in t.rounds]
-    body = [counts_text(datas), diff_link or "", *table(rows(datas, sections, with_diff))]
+    body = [counts_text(datas), diff_link or "", *table(rows(datas, sections, with_diff) if rs is None else rs)]
     return hashlib.sha1("\n".join(body).encode()).hexdigest()[:16]
 
 

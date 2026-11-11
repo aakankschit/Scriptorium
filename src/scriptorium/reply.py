@@ -13,8 +13,13 @@ enough to follow each answer:
     share     give people access by email address; Google emails them the link
     html      the Doc as Google has it, to show in the app
     access    who can open it, as Google has it
+    threads   the comments people have made in the Doc, each with the row it is about
+    comment   add a comment to the Doc, about one row or about the whole reply
+    answer    reply to a comment there, and resolve it or open it again
 
-The ledger stays the record: the Doc is written to, never read back into it.
+The ledger stays the record: the Doc's text is written, never read back into it.
+A response is changed in the ledger, and the Doc follows. Comments are the one
+thing that lives in the Doc alone: they are Google's, and are read from it.
 
 Neither Google nor a render is waited for with the caller's lock held. `lock`
 guards only the reads and writes of the ledger, so answering comments never
@@ -29,6 +34,7 @@ import re
 import shutil
 import threading
 from datetime import date, datetime
+from html import unescape
 from pathlib import Path
 
 from . import gdocs as G
@@ -97,6 +103,8 @@ def state_of(p: R.Paper, registry: dict, rd: Path, data: dict) -> dict:
     t = R.Target("round", [(rd, data)], sends.round_send(r, registry["sends"]), registry)
     link = diff_link(rd, data)
     diff = diff_state(rd, data)
+    sections = R.Sections(p.docs, p.repo)
+    rs = R.rows([data], sections, bool(link))
     shown = [c for c in data["comments"] if not (c.get("links") or {}).get("duplicate_of")]
     base = L.sent_commit(r)
     return {
@@ -109,8 +117,11 @@ def state_of(p: R.Paper, registry: dict, rd: Path, data: dict) -> dict:
         "base": base[:10] if base else None,
         "published": rec.get("published") if doc else None,
         # behind when the table would read differently, or a diff built since has not gone up
-        "stale": bool(doc) and (rec.get("key") != R.content_key(t, R.Sections(p.docs, p.repo), bool(link), link)
+        "stale": bool(doc) and (rec.get("key") != R.content_key(t, sections, bool(link), link, rs)
                                 or bool(diff and not diff["uploaded"])),
+        # the table's rows, in the Doc's order: the comment each is for, and the repeats folded into it
+        "rows": [{"id": r["cid"], "also": r["also"], "page": r["page"], "section": r["section"], "now": r["now"]}
+                 for r in rs],
         "shared": [{"who": who, "email": v.get("email"), "role": v.get("role"), "date": v.get("date")}
                    for who, v in (rec.get("shared") or {}).items()] if doc else [],
         "total": len(shown),
@@ -331,3 +342,105 @@ def access(ref: str, reviews_dir: Path) -> list[dict]:
     people = [{"email": p.get("emailAddress"), "name": p.get("displayName"), "role": p.get("role"), "type": p.get("type")}
               for p in d.permissions(rec["doc"]["id"])]
     return sorted(people, key=lambda p: (p["role"] != "owner", (p["email"] or "").lower()))
+
+
+# ---------------------------------------------------------------------------
+# Comments in the Doc
+# ---------------------------------------------------------------------------
+
+CELLS = ("id", "page", "section", "comment", "response", "status", "now")
+MARKS = re.compile(r"[\\*_`]")
+LEADING_ID = re.compile(r"\s*\[?([A-Za-z]+\d*\.\d+)\]?\s*[:,–-]")
+ACTIONS = ("resolve", "reopen")
+
+
+def squash(text: str | None) -> str:
+    """Words near enough as they read in the Doc to be compared: markdown's marks
+    dropped, spaces evened out."""
+    return re.sub(r"\s+", " ", MARKS.sub("", text or "")).strip()
+
+
+def about(quoted: str, content: str, rs: list[dict]) -> str | None:
+    """Which row of the table a comment in the Doc is about. A comment made in the
+    app quotes its row's ID and starts with it. One made in Google Docs quotes the
+    words it was made on: the row is the one that holds them, or, when several do,
+    the one whose ID is among them. None when it cannot be told."""
+    ids = {i: r["cid"] for r in rs for i in (r["cid"], *r["also"])}
+    q = squash(quoted)
+    if q in ids:
+        return ids[q]
+    m = LEADING_ID.match(content or "")
+    if m and m.group(1) in ids:
+        return ids[m.group(1)]
+    if not q:
+        return None
+    hits = {r["cid"] for r in rs if q in squash(" ".join(r[k] for k in CELLS))}
+    if len(hits) != 1:
+        hits = {cid for i, cid in ids.items() if re.search(rf"(?<![\w.]){re.escape(i)}(?!\d)", q)}
+    return hits.pop() if len(hits) == 1 else None
+
+
+def thread_view(c: dict, rs: list[dict]) -> dict:
+    """A comment in the Doc and its replies, as the app shows them."""
+    def who(x: dict) -> dict:
+        a = x.get("author") or {}
+        return {"author": a.get("displayName") or "", "mine": bool(a.get("me"))}
+
+    quoted = unescape((c.get("quotedFileContent") or {}).get("value") or "").strip()
+    content = (c.get("content") or "").strip()
+    return {
+        "id": c["id"], **who(c), "content": content, "created": c.get("createdTime"),
+        "resolved": bool(c.get("resolved")), "quoted": quoted or None, "about": about(quoted, content, rs),
+        "replies": [{"id": r.get("id"), **who(r), "content": (r.get("content") or "").strip(),
+                     "created": r.get("createdTime"), "action": r.get("action") if r.get("action") in ACTIONS else None}
+                    for r in c.get("replies") or []
+                    if not r.get("deleted") and ((r.get("content") or "").strip() or r.get("action") in ACTIONS)],
+    }
+
+
+def doc_and_rows(ref: str, reviews_dir: Path, root: str | None = None) -> tuple["G.Drive", str, R.Target, list[dict]]:
+    """The round's Doc, which must still be in Drive, and the rows of its table."""
+    d = G.Drive.signed_in()
+    t, rec = record(ref, reviews_dir)
+    if d.get(rec["doc"]["id"]) is None:
+        raise gone(t)
+    p = R.Paper(reviews_dir, root)
+    rd, data = t.rounds[0]
+    return d, rec["doc"]["id"], t, R.rows([data], R.Sections(p.docs, p.repo), bool(diff_link(rd, data)))
+
+
+def threads(ref: str, reviews_dir: Path, root: str | None = None) -> list[dict]:
+    """The comments made in the round's Doc, as Google has them now, oldest first,
+    each with the row of the table it is about."""
+    d, fid, _, rs = doc_and_rows(ref, reviews_dir, root)
+    return sorted((thread_view(c, rs) for c in d.comments(fid) if not c.get("deleted")),
+                  key=lambda c: c["created"] or "")
+
+
+def comment(ref: str, reviews_dir: Path, text: str, on: str | None = None, root: str | None = None) -> dict:
+    """Add a comment to the round's Doc: about the row for comment `on`, or about the
+    whole reply. Google shows a comment made this way in the Doc's list of comments,
+    not beside the text, so one about a row starts with the row's ID. Everyone the
+    Doc is shared with can read it. Returns the comment."""
+    text = (text or "").strip()
+    if not text:
+        raise SystemExit("error: the comment has no words")
+    d, fid, t, rs = doc_and_rows(ref, reviews_dir, root)
+    if on is not None and on not in {r["cid"] for r in rs}:
+        raise SystemExit(f"error: {on} has no row in the reply to {t.name}")
+    return thread_view(d.add_comment(fid, f"{on}: {text}" if on else text, quoted=on), rs)
+
+
+def answer(ref: str, reviews_dir: Path, thread: str, text: str | None = None, action: str | None = None,
+           root: str | None = None) -> dict:
+    """Reply to a comment in the round's Doc; `action` "resolve" closes the thread
+    and "reopen" opens it again, with words or without. Returns the comment as it
+    then stands."""
+    text = (text or "").strip() or None
+    if action is not None and action not in ACTIONS:
+        raise SystemExit(f"error: a reply can {' or '.join(ACTIONS)} a comment, not {action!r}")
+    if not text and not action:
+        raise SystemExit("error: the reply has no words")
+    d, fid, _, rs = doc_and_rows(ref, reviews_dir, root)
+    d.add_reply(fid, thread, text, action)
+    return thread_view(d.comment(fid, thread), rs)
