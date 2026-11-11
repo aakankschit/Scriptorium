@@ -1,11 +1,12 @@
 /** The reply to a round of comments, kept in a Google Doc: making the Doc,
- * bringing it up to date as the answers change, showing it, and sharing it. */
+ * bringing it up to date as the answers change, showing it, sharing it, and
+ * reading and answering the comments people make in it. */
 
-import type { GoogleStatus, ReplyAccess, ReplyRound, ReplyState, ShareRole, TroubleKind } from '@shared/types'
+import type { GoogleStatus, ReplyAccess, ReplyRound, ReplyState, ReplyThread, ShareRole, TroubleKind } from '@shared/types'
 import { notify, saveAll, setLayout } from './actions'
 import { plain } from './lib/replyStatus'
 import { SyncQueue } from './lib/syncQueue'
-import { dockTab, get, set, type AppState, type ReplySync, type ReplyView } from './store'
+import { dockTab, get, set, type AppState, type ReplyShow, type ReplySync, type ReplyThreads, type ReplyView } from './store'
 
 const api = window.api
 /** How long after the last change to an answer the Doc is updated: a run of edits is one upload. */
@@ -69,13 +70,15 @@ export function resetReply(): void {
   queue.clear()
   creating.clear()
   forced.clear()
+  threadRuns.clear()
   set({
     replies: [],
     people: [],
     replyRound: null,
     replySync: {},
     replyViews: {},
-    replyShow: 'table',
+    replyThreads: {},
+    replyShow: 'edit',
     replyDiffing: {},
     replyDiffErrors: {},
     shareOpen: false,
@@ -146,9 +149,14 @@ async function push(prefix: string): Promise<void> {
   }
   putRound(answer.result)
   setSync(prefix, null)
-  if (create) notify('The Google Doc is made. Only you can open it until you share it.', 'info')
-  if (showing(prefix)) void refreshView(prefix)
-  else setView(prefix, null) // fetched again when it is next shown
+  if (create) {
+    notify('The Google Doc is made. Only you can open it until you share it.', 'info')
+    setThreads(prefix, null) // a new Doc has no comments of the old one's
+  }
+  // the copy of the Doc is fetched again where it is on show, and otherwise when it next is
+  if (showing(prefix) && get().replyShow === 'doc') void refreshView(prefix)
+  else setView(prefix, null)
+  if (showing(prefix)) void loadThreads(prefix)
 }
 
 /** Make the round's Google Doc: the one step that puts something in Drive without an answer having changed. */
@@ -206,8 +214,14 @@ export async function buildDiff(prefix: string | null = get().replyRound, rebuil
   if (answer.result.doc && get().settings?.replyAuto) updateNow(prefix)
 }
 
-export function setReplyShow(show: 'table' | 'diff'): void {
+export function setReplyShow(show: ReplyShow): void {
   set({ replyShow: show })
+}
+
+/** Bring a row of the table into view, where its response is written. */
+export function showRow(id: string): void {
+  set({ replyShow: 'edit' })
+  requestAnimationFrame(() => document.querySelector(`.reply-edit [data-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }))
 }
 
 // ---------------------------------------------------------------------------
@@ -261,6 +275,80 @@ export async function copyLink(prefix: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// The comments people make in the Doc
+// ---------------------------------------------------------------------------
+
+/** How long the comments read from Google are taken as current when the window is come back to. */
+const THREADS_FRESH = 60_000
+const threadRuns = new Map<string, number>()
+
+function setThreads(prefix: string, change: Partial<ReplyThreads> | null): void {
+  set((s) => {
+    const { [prefix]: old, ...rest } = s.replyThreads
+    return { replyThreads: change ? { ...rest, [prefix]: { ...(old ?? { list: [], loading: false, at: 0 }), ...change } } : rest }
+  })
+}
+
+function putThread(prefix: string, thread: ReplyThread): void {
+  const list = get().replyThreads[prefix]?.list ?? []
+  setThreads(prefix, { list: list.some((t) => t.id === thread.id) ? list.map((t) => (t.id === thread.id ? thread : t)) : [...list, thread] })
+}
+
+/** Read the comments in the round's Doc from Google, as they are now. */
+export async function loadThreads(prefix: string): Promise<void> {
+  if (!roundOf(prefix)?.doc || get().google?.signed_in === false) return
+  const run = (threadRuns.get(prefix) ?? 0) + 1
+  threadRuns.set(prefix, run)
+  setThreads(prefix, { loading: true })
+  const answer = await api.backendTry<ReplyThread[]>('reply.threads', { round: prefix })
+  if (threadRuns.get(prefix) !== run || !roundOf(prefix)) return // read again meanwhile, or another paper was opened
+  if (answer.ok) setThreads(prefix, { list: answer.result, loading: false, error: undefined, at: Date.now() })
+  else {
+    setThreads(prefix, { loading: false, error: plain(answer.message), at: Date.now() })
+    // signing in again, or making the Doc again, is what the pane then offers
+    if (answer.kind === 'sign-in' || answer.kind === 'gone') failed(prefix, answer.message, answer.kind)
+  }
+}
+
+/** Read the round's comments if they have not been read, or (with `stale`) not for a while. */
+export function ensureThreads(prefix: string, stale = false): void {
+  const have = get().replyThreads[prefix]
+  if (have?.loading) return
+  if (!have || (stale && Date.now() - have.at > THREADS_FRESH)) void loadThreads(prefix)
+}
+
+/** Fetch everything the pane shows of the round from Google again. */
+export function refreshReply(prefix: string): void {
+  if (get().replyShow === 'doc') void refreshView(prefix)
+  else setView(prefix, null)
+  void loadThreads(prefix)
+}
+
+/** Add a comment to the round's Doc, about one row (`on`) or about the whole reply.
+ * Everyone the Doc is shared with can read it. Returns what went wrong, or null. */
+export async function postComment(prefix: string, text: string, on: string | null): Promise<string | null> {
+  const answer = await api.backendTry<ReplyThread>('reply.comment', { round: prefix, text, ...(on ? { on } : {}) })
+  if (!answer.ok) {
+    if (answer.kind === 'sign-in' || answer.kind === 'gone') failed(prefix, answer.message, answer.kind)
+    return plain(answer.message)
+  }
+  putThread(prefix, answer.result)
+  return null
+}
+
+/** Reply to a comment in the round's Doc, and resolve it or open it again. Returns what went wrong, or null. */
+export async function answerThread(prefix: string, thread: string, text: string, action: 'resolve' | 'reopen' | null = null): Promise<string | null> {
+  const params = { round: prefix, thread, ...(text.trim() ? { text: text.trim() } : {}), ...(action ? { action } : {}) }
+  const answer = await api.backendTry<ReplyThread>('reply.answer', params)
+  if (!answer.ok) {
+    if (answer.kind === 'sign-in' || answer.kind === 'gone') failed(prefix, answer.message, answer.kind)
+    return plain(answer.message)
+  }
+  putThread(prefix, answer.result)
+  return null
+}
+
+// ---------------------------------------------------------------------------
 // Sharing, and signing in
 // ---------------------------------------------------------------------------
 
@@ -310,6 +398,7 @@ export async function signIn(): Promise<void> {
     google: answer.result,
     replySync: Object.fromEntries(Object.entries(s.replySync).filter(([, sync]) => sync.kind !== 'sign-in')),
     replyViews: Object.fromEntries(Object.entries(s.replyViews).filter(([, view]) => !view.error)),
+    replyThreads: Object.fromEntries(Object.entries(s.replyThreads).filter(([, threads]) => !threads.error)),
   }))
   notify(`Signed in to Google${answer.result.account ? ' as ' + answer.result.account : ''}.`, 'info')
   await loadReply()

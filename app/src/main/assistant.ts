@@ -1,0 +1,174 @@
+/** What every assistant's chat has in common, whichever program runs it.
+ *
+ * An assistant is someone's command-line agent (Claude Code, Codex, Gemini CLI)
+ * started in the paper's folder and spoken to over its own protocol. Each is
+ * signed in by the author, in that program: the app starts it and listens, and
+ * never sees or keeps the sign-in. Whatever it wants to do to the paper is put
+ * to the author in the window first.
+ */
+
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import type { AppToolName, AssistantInfo, ChatAnswer, ChatEvent, ChatPast, ChatPhase, EditPreview } from '@shared/types'
+
+/** What is learned about an assistant by looking at it or starting it. */
+export type Found = Partial<Pick<AssistantInfo, 'state' | 'account' | 'help' | 'models'>>
+
+/** What a chat is started with. */
+export interface ChatSetup {
+  /** The paper's folder. */
+  cwd: string
+  env: NodeJS.ProcessEnv
+  /** The author's choice of model and effort; null leaves each to the assistant. */
+  model: string | null
+  effort: string | null
+  /** A chat to go on with. */
+  resume?: string
+  emit: (event: ChatEvent) => void
+  /** Ask the window to do, or tell, something for one of the `app` tools. */
+  callWindow: (name: AppToolName, args: Record<string, unknown>) => Promise<unknown>
+  /** The chat has an id it can be continued by. */
+  onSession: (sessionId: string) => void
+  /** Starting it showed who is signed in, or which models there are. */
+  onFound: (found: Found) => void
+}
+
+export interface ChatSession {
+  readonly phase: ChatPhase
+  readonly sessionId: string | null
+  /** Start the assistant's process and begin listening. Nothing is sent to anyone until the first message. */
+  start(): void
+  /** Say something. One turn at a time: the window holds anything typed meanwhile. */
+  send(text: string): Promise<void>
+  /** Stop the turn under way. The chat stays, for the next message. */
+  interrupt(): Promise<void>
+  /** From the next message on. */
+  setModel(model: string | null): Promise<void>
+  setEffort(effort: string | null): Promise<void>
+  answer(id: string, answer: ChatAnswer): void
+  /** What was said before, in the chat this one goes on from. */
+  past(): Promise<ChatPast[]>
+  close(): void
+}
+
+/** The largest file whose edit is shown as a diff. */
+export const PREVIEW_LIMIT = 400_000
+export const RESULT_LIMIT = 6000
+
+/** What an assistant is told about where it is. `tools` says whether it has the app's own tools. */
+export function appPrompt(tools: boolean): string {
+  return [
+    "You are working inside Scriptorium, a desktop app for writing a Quarto manuscript, together with its author. The working directory is the paper's folder.",
+    '',
+    '- The author sees an editor, a rendered preview, review comments beside the text, and this chat. A message may end with a <scriptorium-context> block saying what they have open: the file, the cursor\'s line, any selected text, and the selected review comment. Read "this", "here" and "this comment" as that.',
+    ...(tools
+      ? ['- The app tools act on the window: editor_state says what is open, open_location shows a file at a line, show_comment selects a review comment, refresh_preview renders the preview again. After an edit the author should look at, call open_location.']
+      : []),
+    '- Sources have one sentence per line. Keep that layout and keep edits small. The preview renders again by itself when a file changes, so do not run quarto render or quarto preview unless asked.',
+    '- Review comments are in a ledger under the reviews folder. Read and change it only through the scriptorium command (scriptorium ledger show DM2.42; scriptorium ledger set DM2.42 --status applied --response "..."), never by editing comments.json. The window shows ledger changes at once.',
+    '- Every edit to a file is shown to the author as a diff to accept or reject. Propose one coherent change at a time, and say in a sentence what it does.',
+    '- The chat renders Markdown. Answer in plain prose.',
+  ].join('\n')
+}
+
+/** Whether a shell command only reads the paper's state: the ones that need no say each time.
+ * It may come wrapped in the login shell an agent runs it through. */
+export function readOnlyCommand(command: string): boolean {
+  let line = command.trim()
+  const wrapped = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh -l?c (['"])([\s\S]*)\1$/.exec(line)
+  if (wrapped) line = wrapped[2].trim()
+  if (!/^(?:git (?:status|diff|log)|scriptorium ledger (?:show|list|summary))(?: [\w@%+=:,.\/~^-]+)*$/.test(line)) return false
+  // git can be told to write what it would print
+  return !line.split(' ').some((word) => word.startsWith('--output') || word === '-o')
+}
+
+/** A message without the block the window put under it. */
+export function withoutContext(text: string): string {
+  return text.replace(/\n\n<scriptorium-context>[\s\S]*$/, '').trim()
+}
+
+/** Text short enough to show as what a tool gave back. */
+export function clip(text: string, limit = RESULT_LIMIT): string {
+  return text.length > limit ? text.slice(0, limit) + '\n…' : text
+}
+
+/** A path as the window names it: from the paper's folder, or whole for a file outside it. */
+export function paperPath(cwd: string, file: string): string {
+  const full = path.resolve(cwd, file)
+  const rel = path.relative(cwd, full)
+  return rel.startsWith('..') || path.isAbsolute(rel) ? full : rel.split(path.sep).join('/')
+}
+
+/** A file's text now, and whether it is there at all. */
+export async function readNow(cwd: string, file: string): Promise<{ text: string; exists: boolean }> {
+  try {
+    return { text: await fs.readFile(path.resolve(cwd, file), 'utf8'), exists: true }
+  } catch {
+    return { text: '', exists: false }
+  }
+}
+
+/** A preview, unless either side is too large to show. */
+export function preview(cwd: string, file: string, before: string, after: string, created: boolean): EditPreview | null {
+  if (before.length > PREVIEW_LIMIT || after.length > PREVIEW_LIMIT) return null
+  return { path: paperPath(cwd, file), before, after, created }
+}
+
+/** A file as a unified diff would leave it, or null when the diff does not fit the text it is given.
+ *
+ * The diff may be a whole `diff --git` section or only its `@@` hunks; line counts in
+ * the hunk headers are not trusted (some tools leave them out), only the lines themselves. */
+export function applyUnifiedDiff(before: string, diff: string): string | null {
+  const source = before.split('\n')
+  const out: string[] = []
+  let at = 0 // lines of `source` used so far
+  let inHunk = false
+  /** The hunk under way said where it starts, so its lines must be exactly there. */
+  let placed = false
+  let endsWithoutNewline = false
+  const lines = diff.split('\n')
+  if (lines[lines.length - 1] === '') lines.pop()
+  for (const line of lines) {
+    const head = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line)
+    if (head) {
+      const start = Math.max(0, Number(head[1]) - 1)
+      if (start < at) return null
+      out.push(...source.slice(at, start))
+      at = start
+      inHunk = true
+      placed = true
+      continue
+    }
+    if (line.startsWith('@@')) {
+      // a bare "@@": the hunk's place is found by its first line
+      inHunk = true
+      placed = false
+      continue
+    }
+    if (!inHunk) continue // the file header
+    if (line === '\\ No newline at end of file') {
+      endsWithoutNewline = true
+      continue
+    }
+    const mark = line[0]
+    const text = line.slice(1)
+    if (mark === '+') out.push(text)
+    else if (mark === '-' || mark === ' ' || line === '') {
+      const want = line === '' ? '' : text
+      if (source[at] !== want) {
+        // a hunk without line numbers: move forward to where its first old line is
+        const found = placed ? -1 : source.indexOf(want, at)
+        if (found < 0) return null
+        out.push(...source.slice(at, found))
+        at = found
+      }
+      placed = true // the lines after the first follow on from it
+      if (mark !== '-') out.push(source[at])
+      at += 1
+    } else return null
+  }
+  if (!inHunk) return null
+  out.push(...source.slice(at))
+  const text = out.join('\n')
+  return endsWithoutNewline ? text.replace(/\n$/, '') : text
+}

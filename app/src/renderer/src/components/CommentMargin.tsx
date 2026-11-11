@@ -1,6 +1,8 @@
+import { askAssistant, fixWithAssistant } from '../chat'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { COMMENT_STATUSES, type CommentPlace, type ReviewComment } from '@shared/types'
 import { editor } from '../editor/controller'
+import { currentAssistant } from '../lib/assistants'
 import { layoutCards } from '../lib/marginLayout'
 import { commentsIn, cropUrl, removedFrom, revealComment, selectComment, setCommentFilter, updateComment } from '../reviews'
 import { useStore } from '../store'
@@ -29,7 +31,8 @@ function Crop({ path, onZoom }: { path: string; onZoom: (url: string) => void })
   )
 }
 
-function Response({ comment }: { comment: ReviewComment }) {
+/** The response to a comment, to write: saved on leaving the box. `perLine` is roughly how many letters a line of the box holds. */
+export function Response({ comment, perLine = 34 }: { comment: ReviewComment; perLine?: number }) {
   const saved = comment.response ?? ''
   const [draft, setDraft] = useState(saved)
   const [editing, setEditing] = useState(false)
@@ -46,7 +49,7 @@ function Response({ comment }: { comment: ReviewComment }) {
       placeholder="Your response to the reviewer…"
       aria-label={'Response to ' + comment.id}
       value={draft}
-      rows={Math.min(8, Math.max(2, Math.ceil(draft.length / 34)))}
+      rows={Math.min(8, Math.max(2, Math.ceil(draft.length / perLine)))}
       onFocus={() => setEditing(true)}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
@@ -91,6 +94,7 @@ function Links({ comment }: { comment: ReviewComment }) {
 }
 
 function Actions({ comment }: { comment: ReviewComment }) {
+  const who = useStore((s) => currentAssistant(s.assist)?.name ?? 'Claude')
   const set = (status: string) => () => void updateComment(comment.id, { status })
   return (
     <div className="card-actions">
@@ -111,6 +115,14 @@ function Actions({ comment }: { comment: ReviewComment }) {
       ) : (
         <button className="chip-button" onClick={set('open')}>
           Reopen
+        </button>
+      )}
+      <button className="chip-button claude" title={`Start a message to ${who} about this comment`} onClick={() => askAssistant(comment.id)}>
+        Ask {who}
+      </button>
+      {comment.open && (
+        <button className="chip-button claude" title={`Hand this comment to ${who} to resolve. Its edits wait for you to accept them.`} onClick={() => fixWithAssistant(comment.id)}>
+          Fix with {who}
         </button>
       )}
       <span className="spacer" />

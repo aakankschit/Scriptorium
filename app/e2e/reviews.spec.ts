@@ -180,7 +180,7 @@ test('a paper with no reviews has no comments column', async () => {
   await expect(running.page.locator('.status-render')).toContainText('Preview rendered', { timeout: 60_000 })
   await expect(running.page.locator('.margin')).toHaveCount(0)
   await expect(running.page.locator('.side-heading', { hasText: 'Reviews' })).toHaveCount(0)
-  // and nothing to reply to: the right pane is the paper alone
-  await expect(running.page.locator('.dock-tabs')).toHaveCount(0)
+  // and nothing to reply to: the right pane has the paper and Claude
+  await expect(running.page.locator('.dock-tabs button')).toHaveText(['Paper', 'Claude'])
   await quit(running)
 })

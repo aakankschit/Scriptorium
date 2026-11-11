@@ -1,14 +1,33 @@
 import { createHash } from 'node:crypto'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, shell, type WebContents } from 'electron'
 import { RpcFailure } from '@shared/jsonrpc'
-import type { BackendAnswer, InitialState, RenderJob, Settings, TroubleKind } from '@shared/types'
-import { resolveEnv } from './env'
+import {
+  ASSISTANT_IDS,
+  type AppToolName,
+  type AssistantId,
+  type BackendAnswer,
+  type ChatAnswer,
+  type ChatPast,
+  type ChatStatus,
+  type ClaudeAuth,
+  type InitialState,
+  type RenderJob,
+  type Settings,
+  type TroubleKind,
+} from '@shared/types'
+import { AcpSession, lookAtAcp } from './acp'
+import type { ChatSession, ChatSetup, Found } from './assistant'
+import { ClaudeSession, type Sdk } from './claude'
+import { CODEX_MISSING, CodexSession, lookAtCodex } from './codex'
+import { resolveEnv, which } from './env'
+import { lookAtOllama } from './ollama'
 import { buildMenu } from './menu'
 import { PaperSession } from './paper'
+import { KeyStore } from './secrets'
 import { SettingsStore } from './settings'
 
 // A separate user-data folder, for tests and for trying things without touching real settings.
@@ -28,8 +47,23 @@ const dev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL
 const previewPreload = path.join(__dirname, '../preload/preview.js')
 
 let settings: SettingsStore
+let keys: KeyStore
 let env: Promise<NodeJS.ProcessEnv>
 const sessions = new Map<number, PaperSession>()
+/** Each window's chat with its assistant, once it has one. */
+const chats = new Map<number, ChatSession>()
+/** Calls of an assistant's `app` tools that the window has not answered yet. */
+const toolCalls = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
+let toolCallSeq = 0
+/** A stand-in for the SDK's `query`, for tests: the path of a module that exports one. */
+const fakeClaude = process.env.SCRIPTORIUM_FAKE_CLAUDE
+/** Keep the API key in memory only, never on disk: for tests, and for trying a key without saving it. */
+const keysInMemory = !!fakeClaude || process.env.SCRIPTORIUM_KEYS === 'memory'
+/** The other assistants' programs. A test names stand-ins, or names nothing that exists so that no real sign-in is touched. */
+const codexCommand = process.env.SCRIPTORIUM_CODEX || 'codex'
+const acpCommand = process.env.SCRIPTORIUM_ACP || 'agy acp'
+const acpModelsCommand = process.env.SCRIPTORIUM_ACP ? process.env.SCRIPTORIUM_ACP_MODELS : 'agy models'
+const ollamaUrl = (process.env.SCRIPTORIUM_OLLAMA || 'http://127.0.0.1:11434').replace(/\/$/, '')
 const initialPaper = new Map<number, string | null>()
 const dirty = new Map<number, number>()
 const closing = new Set<number>()
@@ -103,6 +137,7 @@ function createWindow(paper: string | null): BrowserWindow {
     }
   })
   win.on('closed', () => {
+    endChat(id)
     sessions.get(id)?.dispose()
     sessions.delete(id)
     initialPaper.delete(id)
@@ -157,7 +192,192 @@ function sessionOf(contents: WebContents): PaperSession {
   return session
 }
 
+// ---------------------------------------------------------------------------
+// The assistant
+// ---------------------------------------------------------------------------
+
+/** What the window calls each assistant, and the program that does its work. */
+const ASSISTANTS: Record<AssistantId, { name: string; engine: string }> = {
+  claude: { name: 'Claude', engine: 'Claude Code' },
+  chatgpt: { name: 'ChatGPT', engine: 'Codex' },
+  gemini: { name: 'Gemini', engine: 'Antigravity' },
+  local: { name: 'On this Mac', engine: 'Ollama' },
+}
+
+/** What has been learned about each assistant on this computer, by looking at it or by starting it. */
+const found: Record<AssistantId, Found> = { claude: {}, chatgpt: {}, gemini: {}, local: {} }
+const looking = new Map<AssistantId, Promise<void>>()
+
+let sdk: Promise<Sdk> | undefined
+
+/** The Claude Agent SDK, loaded when the first chat starts (it is an ES module, and a large one). */
+function loadSdk(): Promise<Sdk> {
+  sdk ??= (async () => {
+    const real = await import('@anthropic-ai/claude-agent-sdk')
+    if (!fakeClaude) return real
+    const fake = (await import(pathToFileURL(fakeClaude).href)) as Partial<Sdk>
+    return { ...real, ...fake } as Sdk
+  })()
+  return sdk
+}
+
+/** Claude Code's executable inside the packaged app, where it sits outside the archive so it can be run. */
+function bundledClaude(): string | undefined {
+  if (!app.isPackaged) return undefined
+  const file = path.join(
+    process.resourcesPath,
+    'app.asar.unpacked',
+    'node_modules',
+    '@anthropic-ai',
+    `claude-agent-sdk-${process.platform}-${process.arch}`,
+    'claude',
+  )
+  return existsSync(file) ? file : undefined
+}
+
+/** Whether the author's own Claude Code settings already load the scriptorium plugin. */
+function pluginEnabled(): boolean {
+  try {
+    const user = JSON.parse(readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8')) as {
+      enabledPlugins?: Record<string, unknown>
+    }
+    return Object.entries(user.enabledPlugins ?? {}).some(([name, on]) => /^scriptorium@/.test(name) && on !== false)
+  } catch {
+    return false
+  }
+}
+
+function endChat(id: number): void {
+  chats.get(id)?.close()
+  chats.delete(id)
+}
+
+function endAllChats(): void {
+  for (const id of [...chats.keys()]) endChat(id)
+}
+
+/** Ask the window something for one of an assistant's `app` tools, and wait (not for ever) for its answer. */
+function callWindow(contents: WebContents, name: AppToolName, args: Record<string, unknown>): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    if (contents.isDestroyed()) return reject(new Error('The window is closed.'))
+    const id = String(++toolCallSeq)
+    const timer = setTimeout(() => {
+      toolCalls.delete(id)
+      reject(new Error('The window did not answer.'))
+    }, 15_000)
+    toolCalls.set(id, {
+      resolve: (value) => (clearTimeout(timer), resolve(value)),
+      reject: (error) => (clearTimeout(timer), reject(error)),
+    })
+    contents.send('chat:tool', id, name, args)
+  })
+}
+
+/** How Claude signs in: as chosen, or (not chosen yet) with a saved key if there is one, otherwise Claude Code's own sign-in. */
+function claudeAuth(): ClaudeAuth {
+  return settings.get().claudeAuth ?? (keys.status().present ? 'key' : 'plan')
+}
+
+function chatStatus(contents: WebContents): ChatStatus {
+  const s = settings.get()
+  const repo = sessions.get(contents.id)?.repo
+  return {
+    current: s.assistant,
+    claudeAuth: claudeAuth(),
+    key: keys.status(),
+    assistants: ASSISTANT_IDS.map((id) => ({
+      id,
+      ...ASSISTANTS[id],
+      state: found[id].state ?? 'unknown',
+      account: found[id].account ?? null,
+      help: found[id].help ?? null,
+      models: found[id].models ?? [],
+      model: s.choices[id].model,
+      effort: s.choices[id].effort,
+      last: (repo && s.chats[repo]?.[id]) || null,
+    })),
+  }
+}
+
+/** Tell every window where the assistants stand now. */
+function pushStatus(): void {
+  for (const win of BrowserWindow.getAllWindows()) send(win.webContents, 'chat:status', chatStatus(win.webContents))
+}
+
+function learn(id: AssistantId, news: Found): void {
+  found[id] = { ...found[id], ...news }
+  pushStatus()
+}
+
+/** Look at an assistant without starting a chat: is its program here, who is signed in, which models are there. */
+function look(id: AssistantId, cwd: string): Promise<void> {
+  const under = looking.get(id)
+  if (under) return under
+  const job = (async (): Promise<void> => {
+    const e = await env
+    if (id === 'chatgpt') learn(id, await lookAtCodex(codexCommand, e, cwd))
+    else if (id === 'gemini') learn(id, await lookAtAcp(acpCommand, e, cwd, acpModelsCommand))
+    else if (id === 'local') {
+      const local = await lookAtOllama(ollamaUrl)
+      // the models are Ollama's; the hands that edit with them are Codex's
+      learn(id, local.state === 'ready' && !which(codexCommand.split(' ')[0], e) ? { ...local, state: 'missing', help: `Local models are run through Codex. ${CODEX_MISSING}` } : local)
+    }
+    // Claude says who is signed in only once its process is started: see chat:start
+  })()
+    .catch(() => {})
+    .finally(() => looking.delete(id))
+  looking.set(id, job)
+  return job
+}
+
+/** The window's chat, started if there is none: with the assistant, model and effort chosen, in the paper's folder. */
+async function chatFor(contents: WebContents, resume?: string): Promise<ChatSession> {
+  const existing = chats.get(contents.id)
+  if (existing && existing.phase !== 'off') return existing
+  const paper = sessionOf(contents)
+  const s = settings.get()
+  const id = s.assistant
+  const setup: ChatSetup = {
+    cwd: paper.repo,
+    env: await env,
+    model: s.choices[id].model,
+    effort: s.choices[id].effort,
+    resume,
+    emit: (event) => send(contents, 'chat:event', event),
+    callWindow: (name, args) => callWindow(contents, name, args),
+    onSession: (sessionId) => {
+      const now = settings.get().chats
+      settings.update({ chats: { ...now, [paper.repo]: { ...now[paper.repo], [id]: { sessionId, at: new Date().toISOString() } } } })
+      pushStatus()
+    },
+    onFound: (news) => learn(id, news),
+  }
+  let chat: ChatSession
+  if (id === 'claude') {
+    const apiKey = claudeAuth() === 'key' ? keys.read() : null
+    if (claudeAuth() === 'key' && !apiKey) throw new Error('Add your Anthropic API key in Settings first.')
+    chat = new ClaudeSession({
+      ...setup,
+      sdk: await loadSdk(),
+      apiKey,
+      executable: bundledClaude(),
+      plugin: !pluginEnabled() && paper.info.plugin_dir ? paper.info.plugin_dir : undefined,
+    })
+  } else if (id === 'chatgpt') chat = new CodexSession({ ...setup, command: codexCommand })
+  else if (id === 'local') {
+    // a local chat needs a model named: the one chosen, or the first Ollama has
+    if (!found.local.models) await look('local', paper.repo)
+    const model = setup.model ?? found.local.models?.[0]?.value ?? null
+    if (!model) throw new Error(found.local.help ?? 'There is no local model to talk to.')
+    chat = new CodexSession({ ...setup, model, effort: null, command: codexCommand, provider: 'ollama' })
+  } else chat = new AcpSession({ ...setup, command: acpCommand, engine: ASSISTANTS.gemini.engine })
+  chats.set(contents.id, chat)
+  chat.start()
+  return chat
+}
+
 async function openPaper(contents: WebContents, folder: string): Promise<PaperSession> {
+  endChat(contents.id) // a chat is about one paper
   sessions.get(contents.id)?.dispose()
   sessions.delete(contents.id)
   const session = await PaperSession.open(folder, settings.get().backendCommand, await env, shadowFor, {
@@ -186,7 +406,7 @@ async function answer<T>(call: Promise<T>): Promise<BackendAnswer<T>> {
   try {
     return { ok: true, result: await call }
   } catch (e) {
-    const kind = e instanceof RpcFailure && e.data && KINDS.includes(e.data) ? (e.data as TroubleKind) : null
+    const kind = e instanceof RpcFailure && typeof e.data === 'string' && KINDS.includes(e.data) ? (e.data as TroubleKind) : null
     return { ok: false, message: e instanceof Error ? e.message : String(e), kind }
   }
 }
@@ -238,6 +458,90 @@ function registerIpc(): void {
     const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     return result.canceled ? null : result.filePaths[0]
   })
+  ipcMain.handle('chat:status', (event) => chatStatus(event.sender))
+  // look at the assistants named (all of them, if none is): what is learned comes back as chat:status
+  ipcMain.handle('chat:look', async (event, ids?: AssistantId[]) => {
+    const cwd = sessions.get(event.sender.id)?.repo ?? os.homedir()
+    await Promise.all((ids?.length ? ids : ASSISTANT_IDS).filter((id) => ASSISTANT_IDS.includes(id)).map((id) => look(id, cwd)))
+  })
+  ipcMain.handle('chat:choose', (event, id: AssistantId) => {
+    if (!ASSISTANT_IDS.includes(id)) throw new Error('There is no such assistant.')
+    if (id !== settings.get().assistant) {
+      settings.update({ assistant: id })
+      endAllChats() // a chat is with one assistant
+      pushStatus()
+    }
+    return chatStatus(event.sender)
+  })
+  ipcMain.handle('chat:set-key', (event, key: string) => {
+    keys.set(String(key))
+    settings.update({ claudeAuth: 'key' })
+    found.claude = {}
+    endAllChats() // the next message starts a chat on the new key
+    pushStatus()
+    return chatStatus(event.sender)
+  })
+  ipcMain.handle('chat:clear-key', (event) => {
+    keys.clear()
+    found.claude = {}
+    endAllChats()
+    pushStatus()
+    return chatStatus(event.sender)
+  })
+  ipcMain.handle('chat:claude-auth', (event, auth: ClaudeAuth) => {
+    if (auth !== 'plan' && auth !== 'key') throw new Error('Claude signs in with a plan or with a key.')
+    if (auth !== claudeAuth()) {
+      settings.update({ claudeAuth: auth })
+      found.claude = {}
+      if (settings.get().assistant === 'claude') endAllChats()
+      pushStatus()
+    }
+    return chatStatus(event.sender)
+  })
+  // start the assistant's process ahead of the first message: it says who is signed in and which models there are,
+  // and the first answer is quicker. Nothing is sent to anyone by this.
+  ipcMain.handle('chat:start', async (event) => {
+    const id = settings.get().assistant
+    if (id === 'claude' && claudeAuth() === 'key' && !keys.read()) return
+    if (id !== 'claude') void look(id, sessionOf(event.sender).repo)
+    await chatFor(event.sender)
+  })
+  ipcMain.handle('chat:send', async (event, text: string) => {
+    void (await chatFor(event.sender)).send(String(text))
+  })
+  ipcMain.handle('chat:resume', async (event): Promise<ChatPast[]> => {
+    const status = chatStatus(event.sender)
+    const last = status.assistants.find((a) => a.id === status.current)?.last
+    if (!last) return []
+    endChat(event.sender.id)
+    const chat = await chatFor(event.sender, last.sessionId)
+    return chat.past().catch(() => [])
+  })
+  ipcMain.handle('chat:stop', (event) => chats.get(event.sender.id)?.interrupt())
+  ipcMain.handle('chat:new', (event) => endChat(event.sender.id))
+  ipcMain.handle('chat:model', async (event, model: string | null) => {
+    const s = settings.get()
+    const next = typeof model === 'string' && model ? model : null
+    settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], model: next } } })
+    pushStatus()
+    // a local chat is with one model from its first word: another model is another chat
+    if (s.assistant === 'local') endChat(event.sender.id)
+    else await chats.get(event.sender.id)?.setModel(next)
+  })
+  ipcMain.handle('chat:effort', async (event, effort: string | null) => {
+    const s = settings.get()
+    const next = typeof effort === 'string' && effort ? effort : null
+    settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], effort: next } } })
+    pushStatus()
+    await chats.get(event.sender.id)?.setEffort(next)
+  })
+  ipcMain.on('chat:answer', (event, id: string, answer: ChatAnswer) => chats.get(event.sender.id)?.answer(id, answer))
+  ipcMain.on('chat:tool-reply', (_event, id: string, ok: boolean, value: unknown) => {
+    const call = toolCalls.get(id)
+    toolCalls.delete(id)
+    if (ok) call?.resolve(value)
+    else call?.reject(new Error(String(value)))
+  })
   ipcMain.handle('settings:get', () => settings.get())
   ipcMain.handle('settings:update', (_event, change: Partial<Settings>) => settings.update(change))
   ipcMain.on('window:dirty', (event, count: number) => {
@@ -276,6 +580,12 @@ if (!app.requestSingleInstanceLock()) {
     // the packaged app carries its icon; run from the build folder, the Dock would show Electron's
     if (!app.isPackaged) app.dock?.setIcon(path.join(__dirname, '../../resources/icon.png'))
     settings = new SettingsStore(path.join(app.getPath('userData'), 'settings.json'))
+    // the API key: encrypted by the system's own store (or, when asked, kept in memory and never written)
+    keys = new KeyStore(keysInMemory ? null : path.join(app.getPath('userData'), 'anthropic.key'), {
+      available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (data) => safeStorage.decryptString(data),
+    })
     env = resolveEnv()
     registerIpc()
     Menu.setApplicationMenu(buildMenu({ newWindow: () => createWindow(null), dev }))

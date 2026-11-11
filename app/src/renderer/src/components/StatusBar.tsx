@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { renderKey, type RenderFormat } from '@shared/types'
 import { setLayout } from '../actions'
+import { showChat } from '../chat'
+import { currentAssistant } from '../lib/assistants'
+import { money } from '../lib/transcript'
 import { describeReply, summarize } from '../lib/replyStatus'
 import { showReply } from '../reply'
 import { useStore } from '../store'
@@ -69,6 +72,24 @@ function ReplyStatusItem() {
   )
 }
 
+/** The assistant at a glance: at work, waiting for the author, or (where a chat has a price) what it has cost. */
+function ChatStatusItem() {
+  const phase = useStore((s) => s.chat.phase)
+  const cost = useStore((s) => s.chat.costUsd)
+  const asking = useStore((s) => s.chat.items.some((item) => item.kind === 'ask' && item.state === 'waiting'))
+  const started = useStore((s) => s.chat.items.length > 0)
+  const who = useStore((s) => currentAssistant(s.assist)?.name ?? 'Claude')
+  const priced = useStore((s) => s.assist?.current === 'claude' && s.assist.claudeAuth === 'key')
+  if (!started) return null
+  const text = asking ? `${who} is waiting for your say` : phase === 'running' || phase === 'starting' ? `${who} is at work…` : priced ? `${who} · ${money(cost)}` : who
+  return (
+    <button className="status-item status-claude" data-tone={asking ? 'asking' : phase === 'running' ? 'busy' : 'idle'} title={`Show the chat with ${who}`} onClick={showChat}>
+      <span className="status-dot" />
+      {text}
+    </button>
+  )
+}
+
 export function StatusBar() {
   const cursor = useStore((s) => s.cursor)
   const active = useStore((s) => s.active)
@@ -83,6 +104,7 @@ export function StatusBar() {
         </span>
       )}
       <span className="spacer" />
+      <ChatStatusItem />
       <ReplyStatusItem />
       <BackendStatusItem />
       {active && cursor && (

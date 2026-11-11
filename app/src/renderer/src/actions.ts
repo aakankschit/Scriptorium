@@ -2,6 +2,7 @@
  * components call these; the state they change is in the store. */
 
 import { renderKey, type FileChange, type Layout, type MenuAction, type PaperInfo, type RenderFormat } from '@shared/types'
+import { listenToChat, loadChat, newChat, showChat } from './chat'
 import { editor } from './editor/controller'
 import { buildDiff, resetReply, showReply, updateNow } from './reply'
 import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate } from './reviews'
@@ -48,6 +49,7 @@ export async function boot(): Promise<void> {
     api.onBackend((backend) => set({ backend })),
     api.onMenu((action) => void onMenu(action)),
     editor.onChange((path) => onEdit(path)),
+    ...listenToChat(),
   ]
   if (initial.paper) await openPaper(initial.paper)
   else set({ phase: 'welcome' })
@@ -113,6 +115,7 @@ export async function openPaper(folder: string): Promise<void> {
       commentFilter: { round: null, status: 'open' },
     })
     resetReply()
+    void loadChat()
     api.setDirty(0)
     void loadReviews()
     for (const path of tabs) await openFile(path, undefined, false)
@@ -388,6 +391,15 @@ async function onMenu(action: MenuAction): Promise<void> {
       break
     case 'update-reply':
       if (phase === 'ready') updateNow()
+      break
+    case 'show-chat':
+      if (phase === 'ready') showChat()
+      break
+    case 'new-chat':
+      if (phase === 'ready') {
+        showChat()
+        await newChat()
+      }
       break
     case 'build-diff':
       if (phase === 'ready') {

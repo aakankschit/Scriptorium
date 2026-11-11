@@ -1,5 +1,6 @@
 /** What every editor buffer is set up with: language, look, keys. */
 
+import { unifiedMergeView } from '@codemirror/merge'
 import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
@@ -315,6 +316,29 @@ export function bufferExtensions(path: string, hooks: BufferHooks): Extension {
       if (update.docChanged) hooks.onDocChange()
       if (update.docChanged || update.selectionSet) hooks.onSelection()
       if (update.docChanged || update.geometryChanged || update.heightChanged || update.viewportChanged) hooks.onLayout()
+    }),
+  ]
+}
+
+/** A file as an edit would leave it, with what the edit changes marked against the text
+ * as it is now: removed text shown struck where it stood, added text highlighted.
+ * It is for looking at, not typing in. */
+export function proposalExtensions(path: string, before: string, onLayout: () => void): Extension {
+  return [
+    lineNumbers(),
+    drawSelection(),
+    EditorView.lineWrapping,
+    EditorState.tabSize.of(4),
+    languageFor(path),
+    syntaxHighlighting(highlight),
+    monoBlocks,
+    flashField,
+    theme,
+    EditorState.readOnly.of(true),
+    EditorView.editable.of(false),
+    unifiedMergeView({ original: before, mergeControls: false, highlightChanges: true, gutter: true }),
+    EditorView.updateListener.of((update) => {
+      if (update.geometryChanged || update.heightChanged || update.viewportChanged) onLayout()
     }),
   ]
 }

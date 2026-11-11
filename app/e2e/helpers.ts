@@ -161,17 +161,53 @@ export interface Running {
   userData: string
   /** The folder the stand-in for Google reads and writes, when the app was launched with one. */
   google: string
+  /** Where the stand-ins for Codex and the ACP agent say what they were started with and asked. */
+  agents: string
+  /** The folder the stand-in for Claude writes what it was started with, and its chats. */
+  claude: string
+}
+
+/** What the stand-in for Claude was last started with. The key itself is never written: only its last four characters. */
+export function claudeStarted(running: Running): Record<string, any> {
+  return JSON.parse(readFileSync(path.join(running.claude, 'started.json'), 'utf8'))
 }
 
 export interface LaunchOptions {
   /** Run the backend on a stand-in for Google (tests/serve_fake_google.py): signed in, or not yet.
    * 'real' is for the live check alone: the installed backend, with whoever is signed in to Google. */
   google?: 'in' | 'out' | 'real'
+  /** Run the chat on a stand-in for Claude (e2e/fake-claude.mjs): no model, no network, no cost.
+   * `source` is the credential the stand-in says it started on, to test that anything but the key is refused. */
+  claude?: boolean | { source?: string; plan?: string }
+  /** Stand-ins for the other assistants' programs (e2e/fake-codex.mjs, e2e/fake-acp.mjs, e2e/fake-ollama.mjs). Without them, those programs are "not installed". */
+  codex?: boolean | 'signed-out'
+  acp?: boolean
+  ollama?: number
 }
 
 /** What the stand-in for Google holds: its files with their text, who they are shared with, how many uploads it took. */
+/** A comment in a Doc, as Drive holds it. */
+export interface GoogleComment {
+  id: string
+  author: { displayName: string; me: boolean }
+  content: string
+  createdTime: string
+  resolved: boolean
+  deleted: boolean
+  quotedFileContent?: { mimeType: string; value: string }
+  replies: { id?: string; content?: string; action?: string }[]
+}
+
+/** A comment as a reader of the Doc made it in Google Docs, on the words they had selected. */
+export function googleComment(id: string, content: string, quoted = '', author = 'Willem Jespers'): GoogleComment {
+  return {
+    id, author: { displayName: author, me: false }, content, createdTime: '2026-11-09T09:00:00.000Z', resolved: false, deleted: false,
+    quotedFileContent: { mimeType: 'text/html', value: quoted }, replies: [],
+  }
+}
+
 export interface GoogleState {
-  files: Record<string, { name: string; mimeType: string; trashed: boolean; text: string }>
+  files: Record<string, { name: string; mimeType: string; trashed: boolean; text: string; comments: GoogleComment[] }>
   perms: { file: string; emailAddress: string; role: string; message: string | null; notify: string }[]
   uploads: number
 }
@@ -188,8 +224,12 @@ export function googleDocs(running: Running): { id: string; name: string; text: 
     .map(([id, f]) => ({ id, name: f.name, text: f.text }))
 }
 
-/** Break the stand-in (`fail`), or put files in its bin (`trash`), from its next request on. */
-export function googleControl(running: Running, control: { fail?: 'expired' | 'offline'; trash?: string[] }): void {
+/** Break the stand-in (`fail`), put files in its bin (`trash`), or put comments in a Doc as its readers
+ * would (`comments`, by the Doc's ID), from its next request on. */
+export function googleControl(
+  running: Running,
+  control: { fail?: 'expired' | 'offline'; trash?: string[]; comments?: Record<string, GoogleComment[]> },
+): void {
   writeFileSync(path.join(running.google, 'control.json'), JSON.stringify(control))
 }
 
@@ -213,11 +253,41 @@ export async function launch(paper: string | null, userData?: string, options: L
     if (!existsSync(path.join(google, 'control.json'))) googleControl({ google } as Running, {})
     if (options.google === 'out') writeFileSync(path.join(google, 'control.json'), JSON.stringify({ signed_in: false }))
   }
+  const claude = path.join(data, 'claude')
+  const agents = path.join(data, 'agents')
+  mkdirSync(agents, { recursive: true })
+  const how = typeof options.claude === 'object' ? options.claude : {}
+  // Claude signs in by key in these tests unless one names a plan (the plan may be '', for "Claude Code is not signed in")
+  if (how.plan === undefined) {
+    const settings = path.join(data, 'settings.json')
+    const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
+    if (saved.claudeAuth === undefined) writeFileSync(settings, JSON.stringify({ ...saved, claudeAuth: 'key' }))
+  }
+  const node = process.execPath
+  const stand = (file: string): string => `"${node}" "${path.join(APP_DIR, 'e2e', file)}"`
+  // No test ever starts a real assistant or sees a real sign-in: Claude is always the stand-in, and the other
+  // programs are stand-ins when asked for and otherwise "not installed".
+  const fake = {
+    SCRIPTORIUM_FAKE_CLAUDE: path.join(APP_DIR, 'e2e', 'fake-claude.mjs'),
+    SCRIPTORIUM_FAKE_CLAUDE_LOG: claude,
+    ...(how.source ? { SCRIPTORIUM_FAKE_CLAUDE_SOURCE: how.source } : {}),
+    ...(how.plan ? { SCRIPTORIUM_FAKE_CLAUDE_PLAN: how.plan } : {}),
+    // a login from elsewhere on this computer: it must not reach a chat that is on the key
+    CLAUDE_CODE_OAUTH_TOKEN: 'a-token-from-elsewhere',
+    SCRIPTORIUM_CODEX: options.codex ? stand('fake-codex.mjs') : '/nowhere/codex',
+    SCRIPTORIUM_ACP: options.acp ? stand('fake-acp.mjs') : '/nowhere/agy acp',
+    SCRIPTORIUM_OLLAMA: `http://127.0.0.1:${options.ollama ?? 9}`,
+    SCRIPTORIUM_FAKE_AGENT_LOG: agents,
+    ...(options.codex === 'signed-out' ? { SCRIPTORIUM_FAKE_CODEX: 'signed-out' } : {}),
+  }
+  // SCRIPTORIUM_PACKAGED names a built app's executable, to run the same tests on the build that is handed over
+  const built = process.env.SCRIPTORIUM_PACKAGED
   const app = await _electron.launch({
-    args: [APP_DIR, ...(paper ? [paper] : [])],
+    ...(built ? { executablePath: built, args: paper ? [paper] : [] } : { args: [APP_DIR, ...(paper ? [paper] : [])] }),
     cwd: APP_DIR,
     env: {
       ...env,
+      ...fake,
       SCRIPTORIUM_USER_DATA: data,
       SCRIPTORIUM_CACHE: path.join(data, 'cache'),
       SCRIPTORIUM_NO_FOCUS: '1',
@@ -226,7 +296,7 @@ export async function launch(paper: string | null, userData?: string, options: L
     },
   })
   const page = await app.firstWindow()
-  return { app, page, userData: data, google }
+  return { app, page, userData: data, google, claude, agents }
 }
 
 /** Save a picture of the window as the compositor draws it, when SCRIPTORIUM_SHOTS names a folder. */

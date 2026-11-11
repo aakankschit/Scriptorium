@@ -3,7 +3,7 @@
 
 import { EditorSelection, EditorState, type StateEffect, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { bufferExtensions, flashLine, setCommentMarks, type CommentMark } from './extensions'
+import { bufferExtensions, flashLine, proposalExtensions, setCommentMarks, type CommentMark } from './extensions'
 
 export interface CursorInfo {
   path: string
@@ -28,6 +28,9 @@ export class EditorController {
   private scrollListeners = new Set<() => void>()
   private readonly onScrolled = (): void => this.scrollListeners.forEach((fn) => fn())
   private flashTimer: ReturnType<typeof setTimeout> | undefined
+  /** The file whose proposed edit the view shows in place of its buffer, if any. */
+  private proposal: string | null = null
+  private proposalListeners = new Set<Listener<string | null>>()
 
   get active(): string | null {
     return this.current
@@ -54,6 +57,47 @@ export class EditorController {
     return () => this.scrollListeners.delete(fn)
   }
 
+  /** Told when a proposed edit starts or stops being shown (with its file, or null). */
+  onProposal(fn: Listener<string | null>): () => void {
+    this.proposalListeners.add(fn)
+    return () => this.proposalListeners.delete(fn)
+  }
+
+  get proposing(): string | null {
+    return this.proposal
+  }
+
+  /** Show, in place of a file's buffer, the file as an edit would leave it: the changes
+   * marked against `before`. Nothing can be typed, and the buffer underneath is not touched. */
+  showProposal(path: string, before: string, after: string, line?: number): void {
+    if (!this.view || !this.buffers.has(path)) return
+    if (this.proposal) this.endProposal()
+    this.show(path)
+    this.buffers.set(path, this.view.state)
+    this.scrolls.set(path, this.view.scrollSnapshot())
+    this.proposal = path
+    this.view.setState(EditorState.create({ doc: after, extensions: proposalExtensions(path, before, () => this.emitLayout()) }))
+    if (line) this.goto(line, false)
+    this.proposalListeners.forEach((fn) => fn(path))
+    this.emitLayout()
+  }
+
+  /** Go back from a proposed edit to the file's own buffer. */
+  endProposal(): void {
+    const path = this.proposal
+    if (!path) return
+    this.proposal = null
+    const back = this.buffers.get(path)
+    if (this.view && back && this.current === path) {
+      this.view.setState(back)
+      const scroll = this.scrolls.get(path)
+      if (scroll) this.view.dispatch({ effects: scroll })
+    }
+    this.proposalListeners.forEach((fn) => fn(null))
+    this.emitCursor()
+    this.emitLayout()
+  }
+
   /** Put the editor in `parent`. */
   attach(parent: HTMLElement): void {
     this.detach()
@@ -66,6 +110,7 @@ export class EditorController {
 
   detach(): void {
     if (!this.view) return
+    this.endProposal()
     if (this.current) this.buffers.set(this.current, this.view.state)
     this.view.scrollDOM.removeEventListener('scroll', this.onScrolled)
     this.view.destroy()
@@ -123,6 +168,7 @@ export class EditorController {
 
   /** Show a file's buffer in the view. */
   show(path: string): void {
+    this.endProposal() // choosing a file is choosing to look at the file
     const next = this.buffers.get(path)
     if (!next || path === this.current) return
     if (this.view && this.current && this.buffers.has(this.current)) {
@@ -140,6 +186,7 @@ export class EditorController {
   }
 
   close(path: string): void {
+    if (this.proposal === path) this.endProposal()
     this.buffers.delete(path)
     this.saved.delete(path)
     this.scrolls.delete(path)
@@ -154,8 +201,9 @@ export class EditorController {
     for (const path of this.paths()) this.close(path)
   }
 
+  /** A file's own buffer: what the view holds, unless the view is showing a proposed edit over it. */
   private state(path: string): EditorState | undefined {
-    return path === this.current && this.view ? this.view.state : this.buffers.get(path)
+    return path === this.current && this.view && !this.proposal ? this.view.state : this.buffers.get(path)
   }
 
   text(path: string): string | undefined {
@@ -194,7 +242,7 @@ export class EditorController {
     })
     // before the change is announced, so that the buffer is not taken for edited
     this.saved.set(path, tr.state.doc)
-    if (path === this.current && this.view) this.view.dispatch(tr)
+    if (path === this.current && this.view && !this.proposal) this.view.dispatch(tr)
     else this.buffers.set(path, tr.state)
   }
 
@@ -214,6 +262,15 @@ export class EditorController {
 
   focus(): void {
     this.view?.focus()
+  }
+
+  /** The text selected in the showing file, if any, with the lines it runs over. */
+  selection(): { text: string; fromLine: number; toLine: number } | null {
+    if (!this.view) return null
+    const { from, to } = this.view.state.selection.main
+    if (from === to) return null
+    const doc = this.view.state.doc
+    return { text: doc.sliceString(from, to), fromLine: doc.lineAt(from).number, toLine: doc.lineAt(to).number }
   }
 
   cursor(): CursorInfo | null {

@@ -3,9 +3,12 @@
  * It runs only when asked for:   SCRIPTORIUM_LIVE_GOOGLE=1 npx playwright test e2e/live-google.spec.ts
  *
  * It makes a folder, a Doc and a diff PDF in that Drive, all named "Scriptorium live check",
- * shares them with nobody, and puts them in the bin when it is done. Nothing of a real paper
- * goes anywhere. What only Google can answer is checked here: that the Doc is made and replaced
- * in place, that the pane can show Google's own export of it, and that its access can be listed. */
+ * shares them with nobody, posts one comment and one reply in the Doc, and puts all three in
+ * the bin when it is done. Nothing of a real paper goes anywhere. What only Google can answer
+ * is checked here: that the Doc is made and replaced in place, that the pane can show Google's
+ * own export of it, that its access can be listed, and that a comment posted from the pane is
+ * kept by Google, can be answered and resolved, and is still there once the Doc's text has
+ * been replaced. */
 
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -64,7 +67,13 @@ test('against the real Google: a Doc is made, shown, updated in place, and its a
     const page = running.page
     const facts = page.locator('.reply-facts')
     const status = page.locator('.reply-status')
-    const shown = (): Promise<string> => inPreview<string>(page, 'document.body.innerText').catch(() => '')
+    /** What the pane shows of the Doc: the page fetched from Google (on the pane's Doc view). */
+    const shown = async (): Promise<string> => {
+      const view = page.getByRole('radio', { name: 'Doc', exact: true })
+      if ((await view.getAttribute('aria-checked')) !== 'true') await view.click()
+      return inPreview<string>(page, 'document.body.innerText').catch(() => '')
+    }
+    const updated = (): string => JSON.parse(readFileSync(path.join(paper, LEDGER), 'utf8')).round.publish?.published ?? ''
     const took = async (what: string, wait: () => Promise<void>): Promise<void> => {
       const from = Date.now()
       await wait()
@@ -116,6 +125,37 @@ test('against the real Google: a Doc is made, shown, updated in place, and its a
     await shot(running, 'live-2-share')
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     expect(table(layout)).toBe(true)
+
+    // a comment posted from the pane is kept by Google, and read back under its row
+    await page.getByRole('radio', { name: 'Write' }).click()
+    const row = page.locator('.reply-edit .reply-row[data-row="WJ1.01"]')
+    const again = page.getByRole('button', { name: 'Read the Doc and its comments from Google again' })
+    await expect(facts).toContainText('Nobody has commented in the Doc.', { timeout: 60_000 })
+    await row.getByRole('button', { name: 'Comment in the Doc' }).click()
+    await row.getByLabel('Comment on WJ1.01 in the Doc').fill('A comment from the live check.')
+    await row.getByRole('button', { name: 'Post to the Doc' }).click()
+    await took('a comment posted to the Doc', () => expect(row.locator('.thread-text')).toHaveText('A comment from the live check.', { timeout: 60_000 }))
+    await again.click()
+    await took('the comments read back from Google', () => expect(facts).toContainText('1 open comment in the Doc: on WJ1.01.', { timeout: 60_000 }))
+    await expect(row.locator('.thread-head')).toContainText('You')
+
+    // it is answered and resolved from the pane
+    await row.locator('.thread').getByLabel('Reply to your comment').fill('And a reply to it.')
+    await row.locator('.thread').getByRole('button', { name: 'Reply and resolve' }).click()
+    await took('a reply that resolves it', () => expect(row.locator('.thread')).toHaveClass(/resolved/, { timeout: 60_000 }))
+    await expect(row.locator('.thread-reply')).toContainText('And a reply to it.')
+    await expect(facts).toContainText('Every comment in the Doc is resolved.')
+
+    // the Doc's text is replaced once more: Google still has the comment, and it is still under its row
+    const before = updated()
+    execFileSync('scriptorium', ['ledger', 'set', 'WJ1.03', '--response', 'Updated after the comment.'], { cwd: paper })
+    await expect.poll(updated, { timeout: 120_000 }).not.toBe(before)
+    await expect(status).toContainText('Up to date', { timeout: 60_000 })
+    await again.click()
+    await expect(again).toBeEnabled({ timeout: 60_000 })
+    await expect(row.locator('.thread-text')).toHaveText('A comment from the live check.')
+    await expect(row.locator('.thread')).toHaveClass(/resolved/)
+    await shot(running, 'live-3-comments')
   } finally {
     if (running) await quit(running)
     const ids = driveIds(paper)

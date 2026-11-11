@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, lstatSync, rmSync, 
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { claudeEnv, editPreview, questionsOf, resultText, textOf } from '../src/main/claude'
 import { mergePath, splitCommand, which } from '../src/main/env'
 import { resolveInside } from '../src/main/paper'
 import { frontMatter, outputPath, pdfNumbersSections, quartoArgs } from '../src/main/quarto'
 import { errorExcerpt, RenderQueue, type RunResult } from '../src/main/renderQueue'
+import { KeyStore, looksLikeKey, type Cipher } from '../src/main/secrets'
 import { isRenderOutput, syncShadow } from '../src/main/shadow'
 import { isWatched } from '../src/main/watch'
 import { JsonRpcClient, RpcFailure } from '../src/shared/jsonrpc'
@@ -354,5 +356,115 @@ describe('paths and watching', () => {
     for (const no of ['.git/index', '_output/manuscript.tex', '.scriptorium/preview/a.json', '.quarto/x.json', 'figures/a.png', 'sections/.#_a.qmd', 'sections/_a.qmd~', 'data/big.csv']) {
       expect(isWatched(no), no).toBe(false)
     }
+  })
+})
+
+describe('the API key', () => {
+  const KEY = 'sk-ant-test-' + 'k'.repeat(40) + 'wxyz'
+  /** A cipher that only disguises: enough to tell that the key on disk is not the key. */
+  const cipher: Cipher = {
+    available: () => true,
+    encrypt: (text) => Buffer.from([...text].reverse().join(''), 'utf8'),
+    decrypt: (data) => [...data.toString('utf8')].reverse().join(''),
+  }
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-key-'))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('is kept encrypted, readable only by its owner, and reported by its last four characters', () => {
+    const file = path.join(dir, 'sub', 'anthropic.key')
+    const store = new KeyStore(file, cipher)
+    expect(store.status()).toEqual({ present: false, hint: null })
+    expect(store.read()).toBeNull()
+    expect(store.set('  ' + KEY + '\n')).toEqual({ present: true, hint: 'wxyz' })
+    expect(readFileSync(file, 'utf8')).not.toContain('sk-ant')
+    expect(lstatSync(file).mode & 0o777).toBe(0o600)
+    // another launch of the app reads the same key
+    expect(new KeyStore(file, cipher).read()).toBe(KEY)
+    expect(store.clear()).toEqual({ present: false, hint: null })
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('refuses what is not a key, and refuses to keep a key it cannot encrypt', () => {
+    const file = path.join(dir, 'anthropic.key')
+    const store = new KeyStore(file, cipher)
+    for (const bad of ['', 'my password', 'sk-ant-short', 'sk-proj-' + 'a'.repeat(40), KEY + ' and more']) {
+      expect(() => store.set(bad)).toThrow(/does not look like an Anthropic API key/)
+    }
+    expect(looksLikeKey(KEY)).toBe(true)
+    expect(() => new KeyStore(file, { ...cipher, available: () => false }).set(KEY)).toThrow(/no way to keep the key encrypted/)
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('treats a file it cannot decrypt as no key', () => {
+    const file = path.join(dir, 'anthropic.key')
+    writeFileSync(file, 'garbage')
+    const broken: Cipher = { ...cipher, decrypt: () => { throw new Error('wrong keychain') } }
+    expect(new KeyStore(file, broken).status()).toEqual({ present: false, hint: null })
+  })
+
+  it('with no file, lives only as long as the app runs', () => {
+    const store = new KeyStore(null, cipher)
+    expect(store.set(KEY).hint).toBe('wxyz')
+    expect(store.read()).toBe(KEY)
+    expect(new KeyStore(null, cipher).read()).toBeNull()
+    expect(store.clear().present).toBe(false)
+  })
+})
+
+describe('what Claude is started with, and what it asks', () => {
+  it('gets the author’s environment with the key as its only credential', () => {
+    const env = claudeEnv(
+      { PATH: '/usr/bin', HOME: '/Users/me', CLAUDE_CODE_OAUTH_TOKEN: 'a login', ANTHROPIC_AUTH_TOKEN: 'a bearer', CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_API_KEY: 'an older key', CLAUDECODE: '1' },
+      'sk-ant-the-key',
+    )
+    expect(env.ANTHROPIC_API_KEY).toBe('sk-ant-the-key')
+    expect(env.PATH).toBe('/usr/bin')
+    expect(Object.keys(env).filter((name) => /OAUTH|AUTH_TOKEN|USE_BEDROCK|^CLAUDECODE$/.test(name))).toEqual([])
+  })
+
+  it('works out what an edit would leave a file as', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-edit-'))
+    mkdirSync(path.join(dir, 'sections'))
+    const file = path.join(dir, 'sections', '_results.qmd')
+    writeFileSync(file, 'One library.\nEvery library.\n')
+    expect(await editPreview(dir, 'Edit', { file_path: file, old_string: 'Every library', new_string: 'All six' })).toEqual({
+      path: 'sections/_results.qmd', before: 'One library.\nEvery library.\n', after: 'One library.\nAll six.\n', created: false,
+    })
+    // every occurrence, when asked; a replacement with a $ in it is taken as written
+    expect((await editPreview(dir, 'Edit', { file_path: file, old_string: 'library', new_string: '$1 set', replace_all: true }))?.after).toBe('One $1 set.\nEvery $1 set.\n')
+    // a relative path is the paper's; a new file is all additions; a file elsewhere keeps its full path
+    expect(await editPreview(dir, 'Write', { file_path: 'sections/_new.qmd', content: 'New.\n' })).toEqual({ path: 'sections/_new.qmd', before: '', after: 'New.\n', created: true })
+    const outside = path.join(os.tmpdir(), 'elsewhere-' + path.basename(dir) + '.txt')
+    expect((await editPreview(dir, 'Write', { file_path: outside, content: 'x' }))?.path).toBe(outside)
+    // nothing to show: text that is not there, another tool, no path
+    expect(await editPreview(dir, 'Edit', { file_path: file, old_string: 'not there', new_string: 'x' })).toBeNull()
+    expect(await editPreview(dir, 'Bash', { command: 'ls' })).toBeNull()
+    expect(await editPreview(dir, 'Edit', {})).toBeNull()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reads the questions of an AskUserQuestion call, dropping what is malformed', () => {
+    expect(
+      questionsOf({
+        questions: [
+          { question: 'Which style?', header: 'Style', multiSelect: true, options: [{ label: 'RSC', description: 'Royal Society' }, { label: 'ACS' }, 'junk'] },
+          { header: 'no question' },
+          'junk',
+        ],
+      }),
+    ).toEqual([{ question: 'Which style?', header: 'Style', multiSelect: true, options: [{ label: 'RSC', description: 'Royal Society' }, { label: 'ACS', description: '' }] }])
+    expect(questionsOf({})).toEqual([])
+  })
+
+  it('takes the words out of a message, and shortens what a tool gave back', () => {
+    expect(textOf('plain')).toBe('plain')
+    expect(textOf([{ type: 'text', text: 'one' }, { type: 'tool_use', id: 't' }, { type: 'text', text: 'two' }])).toBe('one\ntwo')
+    expect(textOf(undefined)).toBe('')
+    expect(resultText([{ type: 'text', text: 'done' }])).toBe('done')
+    expect(resultText({ odd: true })).toBe('{"odd":true}')
+    expect(resultText('x'.repeat(10_000)).length).toBeLessThan(6100)
   })
 })

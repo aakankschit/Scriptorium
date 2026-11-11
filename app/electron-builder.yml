@@ -6,6 +6,10 @@ directories:
 files:
   - out/**
   - package.json
+# Claude Code's own executable (it comes with the Agent SDK, one package per platform) is started
+# as a process, which a file inside the app's archive cannot be: it is kept beside the archive.
+asarUnpack:
+  - node_modules/@anthropic-ai/claude-agent-sdk-*/**
 mac:
   icon: resources/icon.icns
   category: public.app-category.productivity

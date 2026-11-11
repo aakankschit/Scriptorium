@@ -64,3 +64,10 @@ export const ChevronIcon = ({ open }: { open: boolean }) => (
     <path d="M6 3.5l4.5 4.5L6 12.5" />
   </Icon>
 )
+
+export const GearIcon = () => (
+  <Icon>
+    <circle cx="8" cy="8" r="2.1" />
+    <path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2" />
+  </Icon>
+)

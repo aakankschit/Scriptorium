@@ -1,8 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
 import { headings, headingTitle } from '../src/renderer/src/lib/outline'
 import { describeDiff, describeReply, needsSignIn, parseEmails, plain, summarize, when } from '../src/renderer/src/lib/replyStatus'
+import { byWhom, openThreads, placeThreads, quotedWords, said } from '../src/renderer/src/lib/replyThreads'
 import { SyncQueue } from '../src/renderer/src/lib/syncQueue'
-import type { GoogleStatus, ReplyRound, ReviewComment } from '../src/shared/types'
+import { diffCount, diffLines, diffWords } from '../src/renderer/src/lib/diff'
+import { blocks } from '../src/renderer/src/lib/markdownBlocks'
+import {
+  addUser,
+  answered,
+  applyEvent,
+  contextLabel,
+  EMPTY_CHAT,
+  money,
+  toolName,
+  toolSummary,
+  withContext,
+  withPast,
+  type ChatState,
+} from '../src/renderer/src/lib/transcript'
+import type { ChatEvent } from '../src/shared/types'
+import type { GoogleStatus, ReplyRound, ReplyRow, ReplyThread, ReviewComment } from '../src/shared/types'
 import { commentsIn, isLedgerFile, removedFrom } from '../src/renderer/src/lib/comments'
 import { fuzzyScore } from '../src/renderer/src/lib/fuzzy'
 import { layoutCards } from '../src/renderer/src/lib/marginLayout'
@@ -226,7 +243,7 @@ describe('SyncQueue', () => {
 describe('how a reply is described', () => {
   const round = (fields: Partial<ReplyRound> = {}): ReplyRound => ({
     prefix: 'DM2', reviewer: 'David L. Mobley', initials: 'DM', doc: { id: 'f1', url: 'https://docs.google.com/document/d/f1/edit' },
-    diff: null, base: '71659af615', published: '2026-11-09T14:05:00', stale: false, shared: [], total: 66, unanswered: [], open: [], ...fields,
+    diff: null, base: '71659af615', published: '2026-11-09T14:05:00', stale: false, shared: [], rows: [], total: 66, unanswered: [], open: [], ...fields,
   })
   const google: GoogleStatus = { installed: true, client: true, signed_in: true, account: 'me@example.org' }
   const now = new Date('2026-11-09T18:00:00')
@@ -312,5 +329,229 @@ describe('how a reply is described', () => {
     expect(parseEmails('<a@example.org> A@example.org d@example.org', ['a@example.org'])).toEqual({ emails: ['d@example.org'], rest: [] })
     expect(parseEmails('nobody a@b wj@example.org')).toEqual({ emails: ['wj@example.org'], rest: ['nobody', 'a@b'] })
     expect(parseEmails('   ')).toEqual({ emails: [], rest: [] })
+  })
+})
+
+describe('the comments made in a reply’s Google Doc', () => {
+  const row = (id: string, also: string[] = []): ReplyRow => ({ id, also, page: '3', section: 'Results', now: '-' })
+  const thread = (id: string, fields: Partial<ReplyThread> = {}): ReplyThread => ({
+    id, author: 'David L. Mobley', mine: false, content: 'Why?', created: '2026-11-09T14:05:00Z', resolved: false, quoted: null, about: null, replies: [], ...fields,
+  })
+  const rows = [row('DM2.01'), row('DM2.02', ['DM2.07']), row('DM2.03')]
+
+  it('puts each under its row, open ones first, and keeps apart those about no row', () => {
+    const placed = placeThreads(
+      [
+        thread('a', { about: 'DM2.02', resolved: true }),
+        thread('b', { about: 'DM2.02' }),
+        thread('c'),
+        thread('d', { about: 'DM2.09' }), // a row the table no longer has
+        thread('e', { about: 'DM2.03' }),
+        thread('f', { about: 'DM2.02' }),
+      ],
+      rows,
+    )
+    expect(Object.fromEntries(Object.entries(placed.byRow).map(([id, list]) => [id, list.map((t) => t.id)]))).toEqual({
+      'DM2.02': ['b', 'f', 'a'],
+      'DM2.03': ['e'],
+    })
+    expect(placed.loose.map((t) => t.id)).toEqual(['c', 'd'])
+  })
+
+  it('counts those still open, by row in the table’s order', () => {
+    const threads = [thread('a', { about: 'DM2.03' }), thread('b', { about: 'DM2.01' }), thread('c', { about: 'DM2.01', resolved: true }), thread('d'), thread('e', { resolved: true })]
+    expect(openThreads(threads, rows)).toEqual({ count: 3, rows: ['DM2.01', 'DM2.03'], loose: 1 })
+    expect(openThreads([thread('c', { resolved: true })], rows)).toEqual({ count: 0, rows: [], loose: 0 })
+  })
+
+  it('leaves out of a comment’s words the row ID the app put before them', () => {
+    expect(said(thread('a', { about: 'DM2.02', content: 'DM2.02: Shall I cite it here?' }))).toBe('Shall I cite it here?')
+    // a reader's own words stay as they are, and so does a comment that only mentions an ID
+    expect(said(thread('a', { about: 'DM2.02', content: 'See DM2.02: it says the same.' }))).toBe('See DM2.02: it says the same.')
+    expect(said(thread('a', { about: null, content: 'DM2.02: not placed' }))).toBe('DM2.02: not placed')
+  })
+
+  it('shows the words a comment was made on, unless they are only the row’s ID', () => {
+    expect(quotedWords(thread('a', { about: 'DM2.02', quoted: 'DM2.02' }))).toBeNull()
+    expect(quotedWords(thread('a', { about: 'DM2.02', quoted: ' we softened the claim ' }))).toBe('we softened the claim')
+    expect(quotedWords(thread('a'))).toBeNull()
+  })
+
+  it('names who wrote something', () => {
+    expect([byWhom({ author: 'Lead Author', mine: true }), byWhom({ author: 'David L. Mobley', mine: false }), byWhom({ author: '', mine: false })]).toEqual(['You', 'David L. Mobley', 'Someone'])
+  })
+})
+
+describe('the chat with Claude, built from its events', () => {
+  const run = (events: ChatEvent[], from: ChatState = EMPTY_CHAT): ChatState => events.reduce(applyEvent, from)
+  const kinds = (state: ChatState): string[] => state.items.map((item) => item.kind)
+  const toolAsk = (toolId: string, tool = 'Edit') => ({ kind: 'tool' as const, tool, toolId, title: null, input: {}, canAlways: true, edits: [] })
+
+  it('shows words as they stream in, then the finished message in their place', () => {
+    let state = run([{ type: 'delta', text: 'Recovery ' }, { type: 'delta', text: 'rose' }])
+    expect(state.items).toEqual([{ kind: 'assistant', id: 'i1', text: 'Recovery rose', streaming: true }])
+    state = run([{ type: 'assistant', id: 'u1', blocks: [{ kind: 'text', text: 'Recovery rose.' }] }], state)
+    expect(state.items).toEqual([{ kind: 'assistant', id: 'i1', text: 'Recovery rose.', streaming: false }])
+    // a message that did not stream is shown whole
+    state = run([{ type: 'assistant', id: 'u2', blocks: [{ kind: 'text', text: 'Second.' }] }], state)
+    expect(state.items.map((item) => (item.kind === 'assistant' ? item.text : ''))).toEqual(['Recovery rose.', 'Second.'])
+  })
+
+  it('follows a tool call from its start to what it gave back', () => {
+    let state = run([
+      { type: 'delta', text: 'Looking' },
+      { type: 'assistant', id: 'u1', blocks: [{ kind: 'tool', id: 't1', name: 'Read', input: { file_path: '/p/sections/_intro.qmd' } }] },
+      { type: 'assistant', id: 'u1', blocks: [{ kind: 'tool', id: 't2', name: 'Bash', input: { command: 'git status' } }] },
+    ])
+    // the words before the call are finished; two calls can run side by side
+    expect(state.items.map((item) => (item.kind === 'assistant' ? item.streaming : item.kind === 'tool' ? item.state : null))).toEqual([false, 'running', 'running'])
+    state = run([{ type: 'tool-result', toolId: 't1', ok: true, text: 'the file' }, { type: 'tool-result', toolId: 't2', ok: false, text: 'not a repository' }], state)
+    expect(state.items.slice(1)).toMatchObject([{ state: 'done', result: 'the file' }, { state: 'failed', result: 'not a repository' }])
+    // the same call told twice is one line
+    expect(run([{ type: 'assistant', id: 'u1', blocks: [{ kind: 'tool', id: 't1', name: 'Read', input: {} }] }], state).items).toHaveLength(3)
+  })
+
+  it('keeps what Claude asked, how it was answered, and puts the call it is about before it', () => {
+    let state = run([{ type: 'ask', id: '1', ask: toolAsk('t9') }])
+    expect(state.items).toMatchObject([{ kind: 'ask', id: 'ask1', state: 'waiting' }])
+    // the call arrives after the say it is waiting on: it reads first
+    state = run([{ type: 'assistant', id: 'u1', blocks: [{ kind: 'tool', id: 't9', name: 'Edit', input: {} }] }], state)
+    expect(kinds(state)).toEqual(['tool', 'ask'])
+    expect(answered(state, 'ask1', 'allowed', 'Accepted').items[1]).toMatchObject({ state: 'allowed', said: 'Accepted' })
+    expect(answered(state, 'ask1', 'denied', 'Rejected: no').items[1]).toMatchObject({ state: 'denied', said: 'Rejected: no' })
+    // withdrawn by the session, or left waiting when the turn or the chat ends
+    expect(run([{ type: 'ask-closed', id: '1' }], state).items[1]).toMatchObject({ state: 'withdrawn' })
+    expect(run([{ type: 'result', ok: true, costUsd: 0.1, seconds: 2 }], state).items[1]).toMatchObject({ state: 'withdrawn' })
+    expect(run([{ type: 'phase', phase: 'off' }], state).items).toMatchObject([{ state: 'done' }, { state: 'withdrawn' }])
+    // an answer already given is not undone by the turn ending
+    expect(run([{ type: 'result', ok: true, costUsd: 0.1, seconds: 2 }], answered(state, 'ask1', 'allowed', 'Accepted')).items[1]).toMatchObject({ state: 'allowed' })
+  })
+
+  it('counts the cost as the running total, and what the last turn added', () => {
+    let state = run([{ type: 'result', ok: true, costUsd: 0.25, seconds: 3 }])
+    expect([state.costUsd, state.turnUsd]).toEqual([0.25, 0.25])
+    state = run([{ type: 'result', ok: true, costUsd: 0.4, seconds: 3 }], state)
+    expect(state.costUsd).toBe(0.4)
+    expect(state.turnUsd).toBeCloseTo(0.15)
+    expect([money(0), money(0.004), money(0.4), money(12.345)]).toEqual(['$0.00', '<$0.01', '$0.40', '$12.35'])
+  })
+
+  it('says why a turn or the chat ended badly, and that a stop was a stop', () => {
+    expect(run([{ type: 'result', ok: false, costUsd: 0, seconds: 1, error: 'overloaded' }]).items).toMatchObject([{ kind: 'note', tone: 'error', text: 'overloaded' }])
+    expect(run([{ type: 'result', ok: true, costUsd: 0, seconds: 1, stopped: true }]).items).toMatchObject([{ kind: 'note', tone: 'info', text: 'Stopped.' }])
+    const ended = run([{ type: 'delta', text: 'half a sen' }, { type: 'phase', phase: 'off', error: 'the process stopped' }])
+    expect(ended.phase).toBe('off')
+    expect(ended.items).toMatchObject([{ kind: 'assistant', streaming: false }, { kind: 'note', tone: 'error', text: 'the process stopped' }])
+    // the same failure again is said once, under what was last said
+    const again = run([{ type: 'phase', phase: 'off', error: 'the process stopped' }], addUser(ended, 'hello?', null, false))
+    expect(kinds(again)).toEqual(['assistant', 'user', 'note'])
+  })
+
+  it('shows a message that waits its turn as waiting until its turn begins', () => {
+    let state = addUser(addUser(EMPTY_CHAT, 'first', '_intro.qmd:4', false), 'second', null, true)
+    expect(state.items).toMatchObject([{ text: 'first', context: '_intro.qmd:4', waiting: false }, { text: 'second', waiting: true }])
+    state = run([{ type: 'phase', phase: 'idle' }, { type: 'phase', phase: 'running' }], state)
+    expect(state.items[1]).toMatchObject({ waiting: false })
+  })
+
+  it('takes what the session says about itself', () => {
+    const state = run([
+      { type: 'init', sessionId: 's1', model: 'claude-opus-5-5', skills: ['scriptorium:review-walk'], plugins: ['scriptorium'] },
+    ])
+    expect([state.sessionId, state.model, state.skills, state.plugins]).toEqual(['s1', 'claude-opus-5-5', ['scriptorium:review-walk'], ['scriptorium']])
+  })
+
+  it('puts an earlier chat above the one that goes on', () => {
+    const state = withPast(EMPTY_CHAT, [{ role: 'user', text: 'before' }, { role: 'assistant', text: 'answer' }])
+    expect(state.items).toMatchObject([{ kind: 'user', text: 'before' }, { kind: 'assistant', text: 'answer', streaming: false }, { kind: 'note', text: 'The chat goes on from here.' }])
+    expect(withPast(EMPTY_CHAT, []).items).toEqual([])
+  })
+
+  it('sends what is open along with a message, in a block of its own', () => {
+    const context = { file: 'sections/_methods.qmd', line: 150, selection: 'We set $m_c=1$', comment: 'DM2.42' }
+    expect(contextLabel(context)).toBe('_methods.qmd:150 · selection · DM2.42')
+    expect(withContext('Why 1?', context)).toBe(
+      'Why 1?\n\n<scriptorium-context>\nfile: sections/_methods.qmd\nline: 150\nselection: "We set $m_c=1$"\ncomment: DM2.42\n</scriptorium-context>',
+    )
+    const none = { file: null, line: null, selection: null, comment: null }
+    expect(contextLabel(none)).toBeNull()
+    expect(withContext('Hello', none)).toBe('Hello')
+    expect(withContext('Hello', null)).toBe('Hello')
+    expect(withContext('x', { ...none, selection: 'a'.repeat(3000) }).length).toBeLessThan(2200)
+  })
+
+  it('names a tool call by what it is about', () => {
+    expect(toolSummary('Bash', { command: 'git status\nsecond line' })).toBe('git status')
+    expect(toolSummary('Edit', { file_path: '/p/sections/_intro.qmd' })).toBe('_intro.qmd')
+    expect(toolSummary('Grep', { pattern: 'recovery' })).toBe('recovery')
+    expect(toolSummary('Skill', { skill: 'scriptorium:review-walk' })).toBe('scriptorium:review-walk')
+    expect(toolSummary('mcp__app__open_location', { file: 'sections/_results.qmd', line: 4 })).toBe('_results.qmd:4')
+    expect(toolSummary('Unknown', { anything: 1 })).toBe('')
+    expect(toolName('mcp__app__open_location')).toBe('Showed')
+    expect(toolName('mcp__zotero__search')).toBe('zotero: search')
+    expect(toolName('Read')).toBe('Read')
+  })
+})
+
+describe('what an edit changes', () => {
+  const text = (lines: { kind: string; text: string }[]): string[] => lines.map((l) => (l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' ') + l.text)
+
+  it('shows a rewritten sentence as one line out and one in, with the changed words marked', () => {
+    const before = 'One.\nTwo.\nThe advantage held on every library in the panel.\nFour.\nFive.\nSix.'
+    const [hunk] = diffLines(before, before.replace('every library', 'all six libraries'))
+    expect(text(hunk.lines)).toEqual([
+      ' One.', ' Two.', '-The advantage held on every library in the panel.', '+The advantage held on all six libraries in the panel.', ' Four.', ' Five.',
+    ])
+    expect(hunk.lines.map((l) => l.no)).toEqual([1, 2, 3, 3, 4, 5])
+    expect(hunk.lines[2].pieces?.filter((p) => p.changed).map((p) => p.text)).toEqual(['every', 'library'])
+    expect(hunk.lines[3].pieces?.filter((p) => p.changed).map((p) => p.text)).toEqual(['all', 'six', 'libraries'])
+    expect(diffCount([hunk])).toEqual({ added: 1, removed: 1 })
+  })
+
+  it('keeps changes that are far apart in hunks of their own', () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `Sentence ${i + 1}.`)
+    const after = [...lines]
+    after[2] = 'Changed three.'
+    after.splice(20, 1) // the 21st goes
+    after.push('A new last sentence.')
+    const hunks = diffLines(lines.join('\n'), after.join('\n'))
+    expect(hunks).toHaveLength(3)
+    expect(text(hunks[0].lines)).toEqual([' Sentence 1.', ' Sentence 2.', '-Sentence 3.', '+Changed three.', ' Sentence 4.', ' Sentence 5.'])
+    expect(text(hunks[1].lines)).toEqual([' Sentence 19.', ' Sentence 20.', '-Sentence 21.', ' Sentence 22.', ' Sentence 23.'])
+    expect(text(hunks[2].lines)).toEqual([' Sentence 29.', ' Sentence 30.', '+A new last sentence.'])
+    expect(diffCount(hunks)).toEqual({ added: 2, removed: 2 })
+  })
+
+  it('copes with a new file, an emptied one, and no change at all', () => {
+    expect(text(diffLines('', 'A.\nB.')[0].lines)).toEqual(['-', '+A.', '+B.'])
+    expect(diffCount(diffLines('A.\nB.', 'A.'))).toEqual({ added: 0, removed: 1 })
+    expect(diffLines('Same.\nText.', 'Same.\nText.')).toEqual([])
+  })
+
+  it('marks only the words that differ', () => {
+    const [was, is] = diffWords('We set m to 1 until the warmup ends.', 'We set m to 2 until warmup ends.')
+    expect(was.filter((p) => p.changed).map((p) => p.text)).toEqual(['1', 'the'])
+    expect(is.filter((p) => p.changed).map((p) => p.text)).toEqual(['2'])
+    expect(was.map((p) => p.text).join('')).toBe('We set m to 1 until the warmup ends.')
+  })
+})
+
+describe('Markdown in a reply', () => {
+  it('splits a reply into its blocks', () => {
+    const reply = ['# Heading', '', 'A paragraph', 'on two lines.', '', '- one', '- two', '  wrapped', '', '1. first', '2. second', '', '```python', 'x = 1', '', '# not a heading', '```', '', '> quoted', '', '| a | b |', '|---|---|', '| 1 | 2 |', '', '---'].join('\n')
+    expect(blocks(reply)).toEqual([
+      { kind: 'heading', level: 1, text: 'Heading' },
+      { kind: 'para', text: 'A paragraph\non two lines.' },
+      { kind: 'list', ordered: false, items: ['one', 'two wrapped'] },
+      { kind: 'list', ordered: true, items: ['first', 'second'] },
+      { kind: 'code', lang: 'python', text: 'x = 1\n\n# not a heading' },
+      { kind: 'quote', text: 'quoted' },
+      { kind: 'table', head: ['a', 'b'], rows: [['1', '2']] },
+      { kind: 'rule' },
+    ])
+  })
+
+  it('shows code that is still streaming in as code', () => {
+    expect(blocks('Here:\n\n```\nhalf a bl')).toEqual([{ kind: 'para', text: 'Here:' }, { kind: 'code', lang: '', text: 'half a bl' }])
   })
 })

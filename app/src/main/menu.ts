@@ -62,6 +62,13 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
       ],
     },
     {
+      label: 'Assistant',
+      submenu: [
+        { label: 'Show Assistant', accelerator: 'Alt+Cmd+K', click: send('show-chat') },
+        { label: 'New Chat', click: send('new-chat') },
+      ],
+    },
+    {
       label: 'Review',
       submenu: [
         { label: 'Show Reply', accelerator: 'Alt+Cmd+G', click: send('show-reply') },

@@ -1,23 +1,31 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { SHARE_ROLES, type ReplyAccess, type ReplyRound, type ShareRole } from '@shared/types'
-import { describeDiff, describeReply, needsSignIn, parseEmails, plain, ROLE_NAMES } from '../lib/replyStatus'
+import { COMMENT_STATUSES, SHARE_ROLES, type ReplyAccess, type ReplyRound, type ReplyRow, type ReplyThread, type ShareRole } from '@shared/types'
+import { describeDiff, describeReply, needsSignIn, parseEmails, plain, ROLE_NAMES, when } from '../lib/replyStatus'
+import { byWhom, openThreads, placeThreads, quotedWords, said } from '../lib/replyThreads'
 import {
+  answerThread,
   buildDiff,
   copyLink,
   createDoc,
+  ensureThreads,
   ensureView,
   fetchAccess,
+  loadThreads,
   openDoc,
+  postComment,
+  refreshReply,
   refreshView,
   setReplyAuto,
   setReplyRound,
   setReplyShow,
   shareDoc,
+  showRow,
   signIn,
   updateNow,
 } from '../reply'
-import { revealComment } from '../reviews'
+import { revealComment, updateComment } from '../reviews'
 import { set, useStore } from '../store'
+import { Response } from './CommentMargin'
 import { CloseIcon, RefreshIcon } from './icons'
 import { Segmented, Viewer } from './PreviewPane'
 
@@ -34,18 +42,60 @@ const DOC_CSS = `
 
 const ROLE_CHOICES: Record<ShareRole, string> = { commenter: 'Can comment', reader: 'Can view', writer: 'Can edit' }
 
-function IdLinks({ ids }: { ids: string[] }) {
+function IdLinks({ ids, go = (id) => void revealComment(id) }: { ids: string[]; go?: (id: string) => void }) {
   return (
     <>
       {ids.map((id, i) => (
         <span key={id}>
           {i > 0 && ', '}
-          <button className="link" title={`Go to ${id}`} onClick={() => void revealComment(id)}>
+          <button className="link" title={`Go to ${id}`} onClick={() => go(id)}>
             {id}
           </button>
         </span>
       ))}
     </>
+  )
+}
+
+/** How many comments in the Doc still wait for an answer, and on which rows. */
+function ThreadsLine({ round }: { round: ReplyRound }) {
+  const threads = useStore((s) => s.replyThreads[round.prefix])
+  if (!threads) return null
+  if (threads.error) {
+    return (
+      <div className="reply-line reply-threads warn">
+        <span>The comments in the Doc could not be read from Google.</span>
+        <button className="chip-button" onClick={() => void loadThreads(round.prefix)}>
+          Try again
+        </button>
+      </div>
+    )
+  }
+  if (threads.loading && !threads.list.length) return <div className="reply-line reply-threads">Reading the comments in the Doc…</div>
+  const open = openThreads(threads.list, round.rows)
+  if (!open.count) {
+    return <div className="reply-line reply-threads">{threads.list.length ? 'Every comment in the Doc is resolved.' : 'Nobody has commented in the Doc.'}</div>
+  }
+  return (
+    <div className="reply-line reply-threads open">
+      <span>
+        {open.count === 1 ? '1 open comment in the Doc: ' : `${open.count} open comments in the Doc: `}
+        {open.rows.length > 0 && (
+          <>
+            on <IdLinks ids={open.rows} go={showRow} />
+          </>
+        )}
+        {open.loose > 0 && (
+          <>
+            {open.rows.length > 0 && ', and '}
+            <button className="link" onClick={() => showRow('')}>
+              on the reply as a whole
+            </button>
+          </>
+        )}
+        .
+      </span>
+    </div>
   )
 }
 
@@ -137,6 +187,7 @@ function Facts({ round }: { round: ReplyRound }) {
             : 'Shared with ' + round.shared.map((p) => `${p.email ?? p.who} (${ROLE_NAMES[p.role ?? ''] ?? p.role})`).join(', ') + '.'}
         </div>
       )}
+      {round.doc && <ThreadsLine round={round} />}
     </div>
   )
 }
@@ -296,6 +347,213 @@ function DocView({ round }: { round: ReplyRound }) {
         </div>
       )}
     </>
+  )
+}
+
+/** A box to write to the Doc's readers in, with the button that posts it. Returns to being empty once posted. */
+function useSaying(send: (text: string) => Promise<string | null>): {
+  draft: string
+  setDraft: (text: string) => void
+  busy: boolean
+  error: string | null
+  say: () => Promise<boolean>
+} {
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const say = async (): Promise<boolean> => {
+    if (busy) return false
+    setBusy(true)
+    setError(null)
+    const problem = await send(draft)
+    setBusy(false)
+    if (problem) setError(problem)
+    else setDraft('')
+    return !problem
+  }
+  return { draft, setDraft, busy, error, say }
+}
+
+/** One comment someone made in the Doc, with its replies, and the way to answer it there. */
+function Thread({ prefix, thread }: { prefix: string; thread: ReplyThread }) {
+  const [action, setAction] = useState<'resolve' | 'reopen' | null>(null)
+  const pending = useRef<'resolve' | 'reopen' | null>(null)
+  const { draft, setDraft, busy, error, say } = useSaying((text) => answerThread(prefix, thread.id, text, pending.current))
+  const send = (what: 'resolve' | 'reopen' | null): void => {
+    pending.current = what
+    setAction(what)
+    void say().then(() => setAction(null))
+  }
+  const words = quotedWords(thread)
+  const whose = thread.mine ? 'your comment' : `${thread.author || 'someone'}’s comment`
+  return (
+    <div className={'thread' + (thread.resolved ? ' resolved' : '')} data-thread={thread.id}>
+      <div className="thread-head">
+        <span className="thread-who">{byWhom(thread)}</span>
+        <span className="thread-when">{when(thread.created)}</span>
+        <span className="card-kind">{thread.resolved ? 'resolved' : 'in the Doc'}</span>
+      </div>
+      {words && <blockquote className="card-quote">{words}</blockquote>}
+      <p className="thread-text">{said(thread)}</p>
+      {thread.replies.map((reply, i) =>
+        reply.content ? (
+          <p key={reply.id ?? i} className="thread-reply">
+            <span className="thread-who">{byWhom(reply)}</span>
+            {reply.action ? ` (${reply.action === 'resolve' ? 'resolving it' : 'opening it again'})` : ''}: {reply.content}
+          </p>
+        ) : (
+          <p key={reply.id ?? i} className="thread-reply thread-act">
+            {byWhom(reply)} {reply.action === 'resolve' ? 'resolved it' : 'opened it again'}.
+          </p>
+        ),
+      )}
+      {error && (
+        <p className="dialog-error" role="alert">
+          {error}
+        </p>
+      )}
+      {thread.resolved ? (
+        <div className="thread-buttons">
+          <button className="chip-button" disabled={busy} onClick={() => send('reopen')}>
+            {busy ? 'Opening it again…' : 'Reopen'}
+          </button>
+        </div>
+      ) : (
+        <>
+          <textarea
+            className="card-response thread-box"
+            placeholder="Reply in the Doc…"
+            aria-label={`Reply to ${whose}`}
+            rows={draft.length > 70 ? 3 : 1}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && draft.trim()) send(null)
+            }}
+          />
+          <div className="thread-buttons">
+            <button className="chip-button primary" disabled={busy || !draft.trim()} title="Post the reply to the Google Doc" onClick={() => send(null)}>
+              {busy && !action ? 'Posting…' : 'Reply'}
+            </button>
+            <button className="chip-button" disabled={busy} title="Close the comment in the Google Doc" onClick={() => send('resolve')}>
+              {busy && action ? 'Resolving…' : draft.trim() ? 'Reply and resolve' : 'Resolve'}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** The way to add a comment of your own to the Doc: about one row, or about the whole reply. */
+function NewComment({ prefix, on }: { prefix: string; on: string | null }) {
+  const [open, setOpen] = useState(false)
+  const { draft, setDraft, busy, error, say } = useSaying((text) => postComment(prefix, text, on))
+  const what = on ? `Comment on ${on} in the Doc` : 'Comment on the whole reply in the Doc'
+  if (!open) {
+    return (
+      <button className="link thread-add" onClick={() => setOpen(true)}>
+        {on ? 'Comment in the Doc' : 'Comment on the whole reply'}
+      </button>
+    )
+  }
+  const post = (): void => void say().then((done) => done && setOpen(false))
+  return (
+    <div className="thread thread-new">
+      <textarea
+        className="card-response thread-box"
+        autoFocus
+        placeholder={on ? `A comment about ${on}, for the Doc’s readers…` : 'A comment about the whole reply, for the Doc’s readers…'}
+        aria-label={what}
+        rows={2}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && draft.trim()) post()
+          if (e.key === 'Escape') setOpen(false)
+        }}
+      />
+      <p className="thread-hint">
+        Everyone the Doc is shared with can read it. Google lists it with the Doc’s comments{on ? `, starting “${on}:”,` : ''} rather than beside the
+        text.
+      </p>
+      {error && (
+        <p className="dialog-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="thread-buttons">
+        <button className="chip-button primary" disabled={busy || !draft.trim()} onClick={post}>
+          {busy ? 'Posting…' : 'Post to the Doc'}
+        </button>
+        <button className="chip-button" disabled={busy} onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** One row of the reply: the reviewer's comment, the response to write, and what has been said about it in the Doc. */
+function Row({ round, row, threads }: { round: ReplyRound; row: ReplyRow; threads: ReplyThread[] }) {
+  const comment = useStore((s) => s.comments.find((c) => c.id === row.id))
+  if (!comment) return null
+  const where = [row.page !== '-' ? `p. ${row.page}` : '', row.section].filter(Boolean).join(' · ')
+  return (
+    <article className="reply-row" data-row={row.id} aria-label={`Reply to ${row.id}`}>
+      <header className="reply-row-head">
+        <button className="card-id" title="Show this comment beside the text" onClick={() => void revealComment(row.id)}>
+          {row.id}
+        </button>
+        {row.also.length > 0 && <span className="reply-also">also {row.also.join(', ')}</span>}
+        <span className="reply-where" title={where}>
+          {where}
+        </span>
+        <span className="spacer" />
+        <select aria-label={'Status of ' + row.id} value={comment.status} onChange={(e) => void updateComment(row.id, { status: e.target.value })}>
+          {COMMENT_STATUSES.map((status) => (
+            <option key={status} value={status}>
+              {status}
+            </option>
+          ))}
+        </select>
+      </header>
+      {comment.quote && <blockquote className="card-quote">{comment.quote}</blockquote>}
+      <p className="reply-comment">{comment.comment?.trim() || '(highlight only)'}</p>
+      <Response comment={comment} perLine={64} />
+      {threads.map((thread) => (
+        <Thread key={thread.id} prefix={round.prefix} thread={thread} />
+      ))}
+      {round.doc && <NewComment prefix={round.prefix} on={row.id} />}
+    </article>
+  )
+}
+
+/** The reply, to write: every row's response, and the comments made in the Doc under the rows they are about. */
+function EditView({ round }: { round: ReplyRound }) {
+  const threads = useStore((s) => s.replyThreads[round.prefix])
+  const auto = useStore((s) => s.settings?.replyAuto ?? true)
+  const placed = useMemo(() => placeThreads(threads?.list ?? [], round.rows), [threads, round.rows])
+  return (
+    <div className="reply-edit">
+      {!round.doc && <Start round={round} />}
+      <p className="reply-note">
+        {round.doc
+          ? `Write the responses here. The Google Doc is rebuilt from them ${auto ? 'a few seconds after each change' : 'when you update it'}, so an edit made in Google Docs itself would be lost.`
+          : 'The responses can be written before there is a Doc: making it puts them in.'}
+      </p>
+      {round.doc && (
+        <section className="reply-row reply-whole" data-row="" aria-label="Comments on the whole reply">
+          {placed.loose.map((thread) => (
+            <Thread key={thread.id} prefix={round.prefix} thread={thread} />
+          ))}
+          <NewComment prefix={round.prefix} on={null} />
+        </section>
+      )}
+      {round.rows.map((row) => (
+        <Row key={row.id} round={round} row={row} threads={placed.byRow[row.id] ?? []} />
+      ))}
+    </div>
   )
 }
 
@@ -494,7 +752,17 @@ export function ReplyPane() {
   const shareOpen = useStore((s) => s.shareOpen)
   const show = useStore((s) => s.replyShow)
   const round = rounds.find((r) => r.prefix === current) ?? rounds[0]
-  const loading = useStore((s) => (round ? !!s.replyViews[round.prefix]?.loading : false))
+  const loading = useStore((s) => (round ? !!s.replyViews[round.prefix]?.loading || !!s.replyThreads[round.prefix]?.loading : false))
+  const prefix = round?.prefix
+  const docId = round?.doc?.id
+  // the comments in the Doc are read when the round comes on show, and again when the window is come back to
+  useEffect(() => {
+    if (!prefix || !docId) return
+    ensureThreads(prefix)
+    const back = (): void => ensureThreads(prefix, true)
+    window.addEventListener('focus', back)
+    return () => window.removeEventListener('focus', back)
+  }, [prefix, docId])
   if (!round) {
     return (
       <section className="dock-page" aria-label="Reply">
@@ -519,7 +787,8 @@ export function ReplyPane() {
           label="Show"
           value={show}
           options={[
-            { value: 'table', label: 'Table' },
+            { value: 'edit', label: 'Write' },
+            { value: 'doc', label: 'Doc' },
             { value: 'diff', label: 'Diff' },
           ]}
           onChange={setReplyShow}
@@ -535,7 +804,7 @@ export function ReplyPane() {
             <button className="chip-button primary" onClick={() => set({ shareOpen: true })}>
               Share…
             </button>
-            <button className="icon-button" title="Fetch the Doc from Google again" disabled={loading} onClick={() => void refreshView(round.prefix)}>
+            <button className="icon-button" title="Read the Doc and its comments from Google again" disabled={loading} onClick={() => refreshReply(round.prefix)}>
               <RefreshIcon />
             </button>
           </div>
@@ -544,7 +813,15 @@ export function ReplyPane() {
       <Facts round={round} />
       <Trouble round={round} />
       <div className="dock-body">
-        {show === 'diff' ? <DiffView round={round} /> : round.doc ? <DocView round={round} /> : <Start round={round} />}
+        {show === 'diff' ? (
+          <DiffView round={round} />
+        ) : show === 'edit' ? (
+          <EditView round={round} />
+        ) : round.doc ? (
+          <DocView round={round} />
+        ) : (
+          <Start round={round} />
+        )}
       </div>
       {shareOpen && round.doc && <ShareDialog round={round} />}
     </section>

@@ -1,6 +1,8 @@
 import { create } from 'zustand'
+import { EMPTY_CHAT, type ChatState } from './lib/transcript'
 import type {
   BackendStatus,
+  ChatStatus,
   CommentPlace,
   GoogleStatus,
   Layout,
@@ -9,6 +11,7 @@ import type {
   RenderState,
   ReplyPerson,
   ReplyRound,
+  ReplyThread,
   ReviewComment,
   ReviewRound,
   Settings,
@@ -66,13 +69,28 @@ export interface AppState {
   replySync: Record<string, ReplySync>
   /** Each round's Doc as last fetched from Google, saved as a page. */
   replyViews: Record<string, ReplyView>
-  /** What the Reply pane shows of the round: the table in its Doc, or its diff PDF. */
-  replyShow: 'table' | 'diff'
+  /** The comments people have made in each round's Doc, as last read from Google. */
+  replyThreads: Record<string, ReplyThreads>
+  /** What the Reply pane shows of the round: the responses, to write; its Doc as Google has it; or its diff PDF. */
+  replyShow: ReplyShow
   /** Rounds whose diff is being built, with when the build began. */
   replyDiffing: Record<string, number>
   /** Why each round's last diff build failed. */
   replyDiffErrors: Record<string, string>
   shareOpen: boolean
+  /** Who can be talked to, who is chosen, and how each is signed in; null until the main process has said. */
+  assist: ChatStatus | null
+  /** The chat with the assistant about this paper. */
+  chat: ChatState
+  /** Messages typed while Claude was at work, sent one by one as its turns end. */
+  chatQueue: string[]
+  /** What is in the message box. */
+  chatDraft: string
+  /** The review comment the next message is about, when a card's button asked for that. */
+  chatComment: string | null
+  chatSettingsOpen: boolean
+  /** An edit Claude has asked to make, shown in the editor in place of the file: which ask, which file. */
+  proposal: { askId: string; path: string } | null
   quickOpen: boolean
   layout: Layout
   notice: string | null
@@ -84,6 +102,16 @@ export interface ReplySync {
   phase: 'waiting' | 'updating' | 'failed'
   error?: string
   kind?: TroubleKind | null
+}
+
+export type ReplyShow = 'edit' | 'doc' | 'diff'
+
+export interface ReplyThreads {
+  list: ReplyThread[]
+  loading: boolean
+  error?: string
+  /** When they were last read from Google. */
+  at: number
 }
 
 export interface ReplyView {
@@ -144,10 +172,18 @@ export const useStore = create<AppState>(() => ({
   replyRound: null,
   replySync: {},
   replyViews: {},
-  replyShow: 'table',
+  replyThreads: {},
+  replyShow: 'edit',
   replyDiffing: {},
   replyDiffErrors: {},
   shareOpen: false,
+  assist: null,
+  chat: EMPTY_CHAT,
+  chatQueue: [],
+  chatDraft: '',
+  chatComment: null,
+  chatSettingsOpen: false,
+  proposal: null,
   quickOpen: false,
   layout: DEFAULT_LAYOUT,
   notice: null,
@@ -180,6 +216,6 @@ export function passesFilter(comment: ReviewComment, filter: CommentFilter): boo
 }
 
 /** What the right pane shows. A paper with no rounds of comments has nothing to reply to. */
-export function dockTab(state: Pick<AppState, 'layout' | 'rounds'>): 'paper' | 'reply' {
-  return state.rounds.length > 0 ? state.layout.dockTab : 'paper'
+export function dockTab(state: Pick<AppState, 'layout' | 'rounds'>): 'paper' | 'reply' | 'chat' {
+  return state.layout.dockTab === 'reply' && state.rounds.length === 0 ? 'paper' : state.layout.dockTab
 }

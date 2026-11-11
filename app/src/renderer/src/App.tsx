@@ -90,7 +90,7 @@ function TitleBar() {
       {info && (
         <button
           className={'icon-button' + (layout.dockOpen ? ' on' : '')}
-          title={hasRounds ? 'Show or hide the preview and the reply (⌥⌘P)' : 'Show or hide the preview (⌥⌘P)'}
+          title={hasRounds ? 'Show or hide the preview, the reply and the assistant (⌥⌘P)' : 'Show or hide the preview and the assistant (⌥⌘P)'}
           aria-pressed={layout.dockOpen}
           onClick={() => setLayout({ dockOpen: !layout.dockOpen })}
         >

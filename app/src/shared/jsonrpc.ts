@@ -1,11 +1,13 @@
-/** A JSON-RPC 2.0 client over lines of text. It knows nothing about processes:
- * give it a way to write a line, and feed it what comes back. */
+/** JSON-RPC 2.0 over lines of text. It knows nothing about processes: give it a
+ * way to write a line, and feed it what comes back. It asks, and (given a way to
+ * answer) it can be asked: some of the programs spoken to this way put questions
+ * of their own, such as whether a command may run. */
 
 export class RpcFailure extends Error {
   constructor(
     message: string,
     readonly code: number,
-    readonly data?: string,
+    readonly data?: unknown,
   ) {
     super(message)
     this.name = 'RpcFailure'
@@ -25,7 +27,18 @@ export class JsonRpcClient {
   constructor(
     private readonly write: (line: string) => void,
     private readonly onNotification: (method: string, params: unknown) => void = () => {},
+    /** Answers what the other side asks. Without it, every such request is refused. */
+    private readonly onRequest?: (method: string, params: unknown) => Promise<unknown> | unknown,
   ) {}
+
+  /** Tell the other side something that needs no answer. */
+  notify(method: string, params?: Record<string, unknown>): void {
+    try {
+      this.write(JSON.stringify({ jsonrpc: '2.0', method, ...(params ? { params } : {}) }) + '\n')
+    } catch {
+      // the other side has gone: whoever is waiting on it hears so from failAll
+    }
+  }
 
   request<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     const id = this.nextId++
@@ -63,15 +76,16 @@ export class JsonRpcClient {
   }
 
   private handle(line: string): void {
-    let msg: { id?: number | null; method?: string; params?: unknown; result?: unknown; error?: { code: number; message: string; data?: string } }
+    let msg: { id?: number | string | null; method?: string; params?: unknown; result?: unknown; error?: { code: number; message: string; data?: unknown } }
     try {
       msg = JSON.parse(line)
     } catch {
       return // not ours: a stray line on the stream
     }
     if (typeof msg !== 'object' || msg === null) return
-    if (typeof msg.method === 'string' && msg.id === undefined) {
-      this.onNotification(msg.method, msg.params)
+    if (typeof msg.method === 'string') {
+      if (msg.id === undefined || msg.id === null) this.onNotification(msg.method, msg.params)
+      else void this.answer(msg.id, msg.method, msg.params)
       return
     }
     if (typeof msg.id !== 'number') return
@@ -80,5 +94,20 @@ export class JsonRpcClient {
     this.pending.delete(msg.id)
     if (msg.error) p.reject(new RpcFailure(msg.error.message, msg.error.code, msg.error.data))
     else p.resolve(msg.result)
+  }
+
+  private async answer(id: number | string, method: string, params: unknown): Promise<void> {
+    let reply: Record<string, unknown>
+    try {
+      if (!this.onRequest) throw new RpcFailure(`Method not found: ${method}`, -32601)
+      reply = { result: (await this.onRequest(method, params)) ?? null }
+    } catch (e) {
+      reply = { error: { code: e instanceof RpcFailure ? e.code : -32603, message: e instanceof Error ? e.message : String(e) } }
+    }
+    try {
+      this.write(JSON.stringify({ jsonrpc: '2.0', id, ...reply }) + '\n')
+    } catch {
+      // gone before it heard
+    }
   }
 }

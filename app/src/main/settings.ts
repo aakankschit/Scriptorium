@@ -2,7 +2,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Settings } from '@shared/types'
+import { ASSISTANT_IDS, type AssistantId, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
   backendCommand: 'scriptorium',
@@ -19,9 +19,21 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   papers: {},
   replyAuto: true,
+  assistant: 'claude',
+  choices: {
+    claude: { model: null, effort: null },
+    chatgpt: { model: null, effort: null },
+    gemini: { model: null, effort: null },
+    local: { model: null, effort: null },
+  },
+  claudeAuth: null,
+  chats: {},
 }
 
 const MAX_RECENT = 10
+
+/** Whether a saved right-pane tab is one there still is (the chat's tab had another name once). */
+const tabNow = (tab: unknown): boolean => tab === undefined || tab === 'paper' || tab === 'reply' || tab === 'chat'
 
 export class SettingsStore {
   private data: Settings
@@ -51,8 +63,11 @@ export class SettingsStore {
       return {
         ...DEFAULT_SETTINGS,
         ...saved,
-        layout: { ...DEFAULT_SETTINGS.layout, ...saved.layout },
+        layout: { ...DEFAULT_SETTINGS.layout, ...saved.layout, ...(tabNow(saved.layout?.dockTab) ? {} : { dockTab: 'chat' as const }) },
         papers: { ...saved.papers },
+        assistant: ASSISTANT_IDS.includes(saved.assistant as AssistantId) ? (saved.assistant as AssistantId) : DEFAULT_SETTINGS.assistant,
+        choices: { ...structuredClone(DEFAULT_SETTINGS.choices), ...saved.choices },
+        chats: { ...saved.chats },
         recent: Array.isArray(saved.recent) ? saved.recent : [],
       }
     } catch {

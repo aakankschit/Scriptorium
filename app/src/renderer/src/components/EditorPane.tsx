@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { frontMatterEnd, sourceChunks } from '@shared/textmatch'
 import { closeFile, keepMine, openFile, reloadFromDisk } from '../actions'
+import { answerAsk, hideProposal } from '../chat'
 import { editor } from '../editor/controller'
+import { currentAssistant } from '../lib/assistants'
 import { selectAtLine } from '../reviews'
 import { dockTab, documentOf, get, set, useStore } from '../store'
 import { preview } from './PreviewPane'
@@ -57,6 +59,23 @@ function Conflict({ path }: { path: string }) {
   )
 }
 
+/** Over the editor while it shows an edit the assistant has asked to make: what this is, and the author's say. */
+function Proposal({ askId, path }: { askId: string; path: string }) {
+  const who = useStore((s) => currentAssistant(s.assist)?.name ?? 'Claude')
+  return (
+    <div className="banner proposal" role="status">
+      <span title="Added text is marked green; removed text is shown in red where it stood.">
+        {who}’s edit to {baseName(path)}, <b>not made yet</b>
+      </span>
+      <button onClick={() => answerAsk(askId, { allow: 'once' }, 'Accepted')}>Accept</button>
+      <button onClick={() => answerAsk(askId, { deny: '' }, 'Rejected')}>Reject</button>
+      <button title="Go back to the file as it is. The edit still waits in the chat." onClick={hideProposal}>
+        Back to the file
+      </button>
+    </div>
+  )
+}
+
 /** Tell the preview which sentence the cursor is on, once it has rested there. */
 function syncPreview(): void {
   const { syncScroll, previewFormat, previewDoc, info, layout } = get()
@@ -73,6 +92,7 @@ export function EditorPane() {
   const host = useRef<HTMLDivElement>(null)
   const active = useStore((s) => s.active)
   const conflict = useStore((s) => (s.active ? !!s.conflicts[s.active] : false))
+  const proposal = useStore((s) => s.proposal)
 
   useEffect(() => {
     if (!host.current) return
@@ -99,6 +119,7 @@ export function EditorPane() {
     <div className="editor-pane">
       <Tabs />
       {active && conflict && <Conflict path={active} />}
+      {proposal && proposal.path === active && <Proposal askId={proposal.askId} path={proposal.path} />}
       <div className="editor-host" ref={host} style={{ display: active ? undefined : 'none' }} />
       {!active && <div className="empty">Choose a file in the sidebar, or press ⌘P.</div>}
     </div>
