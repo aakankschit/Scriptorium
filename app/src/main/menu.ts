@@ -24,12 +24,15 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
     {
       label: 'File',
       submenu: [
+        { label: 'New Paper…', accelerator: 'CmdOrCtrl+N', click: send('new-paper') },
         { label: 'Open Paper…', accelerator: 'CmdOrCtrl+O', click: send('open-paper') },
         { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: options.newWindow },
         { label: 'Go to File…', accelerator: 'CmdOrCtrl+P', click: send('quick-open') },
         { type: 'separator' },
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send('save') },
         { label: 'Save All', accelerator: 'CmdOrCtrl+Alt+S', click: send('save-all') },
+        { type: 'separator' },
+        { label: 'Export Submission…', accelerator: 'CmdOrCtrl+Shift+E', click: send('export-submission') },
         { type: 'separator' },
         { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: send('close-tab') },
         { label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W', role: 'close' },
@@ -59,12 +62,17 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
       submenu: [
         { label: 'Render Preview', accelerator: 'CmdOrCtrl+R', click: send('render-html') },
         { label: 'Render PDF', accelerator: 'CmdOrCtrl+Shift+R', click: send('render-pdf') },
+        { type: 'separator' },
+        { label: 'Run Figure Cell', accelerator: 'CmdOrCtrl+Shift+Return', click: send('run-cell') },
+        { type: 'separator' },
+        { label: 'Python Environment…', click: send('show-python') },
+        { label: 'Check the Paper’s Setup…', click: send('show-checks') },
       ],
     },
     {
       label: 'Assistant',
       submenu: [
-        { label: 'Show Assistant', accelerator: 'Alt+Cmd+K', click: send('show-chat') },
+        { label: 'Show or Hide Assistant', accelerator: 'Alt+Cmd+K', click: send('toggle-chat') },
         { label: 'New Chat', click: send('new-chat') },
       ],
     },

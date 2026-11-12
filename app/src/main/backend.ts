@@ -6,6 +6,18 @@ import { JsonRpcClient, RpcFailure } from '@shared/jsonrpc'
 import type { BackendStatus } from '@shared/types'
 import { splitCommand, which } from './env'
 
+/** How the backend is installed: from this project's repository (PyPI's `scriptorium` is another project). */
+const INSTALL = 'uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
+
+/** What to say when the backend's program is not on this Mac, with the way past it. */
+export function missingBackend(program: string | undefined): string {
+  return (
+    `Cannot find "${program ?? ''}", the command the app runs behind the window. ` +
+    `Install it in Terminal (${INSTALL}), then try again. ` +
+    'If it is installed under another name or path, set "backendCommand" in the app’s settings.json.'
+  )
+}
+
 export class Backend extends EventEmitter<{ status: [BackendStatus]; stderr: [string] }> {
   status: BackendStatus = { state: 'starting' }
   private child: ChildProcessWithoutNullStreams | null = null
@@ -31,7 +43,7 @@ export class Backend extends EventEmitter<{ status: [BackendStatus]; stderr: [st
     if (!resolved) {
       this.setStatus({
         state: 'down',
-        error: `Cannot find "${program ?? ''}". Install scriptorium (uv tool install scriptorium) or set the backend command in Settings.`,
+        error: missingBackend(program),
       })
       return
     }
@@ -68,8 +80,10 @@ export class Backend extends EventEmitter<{ status: [BackendStatus]; stderr: [st
     })
   }
 
-  /** Call a backend method. A backend that is down is started again first. */
+  /** Call a backend method. A backend that is down is started again first; one that was
+   * stopped (its window closed, or another paper opened in it) is not, and the call fails. */
   call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (this.stopping) return Promise.reject(new RpcFailure('The backend was stopped.', -32099))
     if (!this.child) this.start()
     if (!this.rpc) return Promise.reject(new RpcFailure(this.status.error ?? 'The backend is not running.', -32099))
     return this.rpc.request<T>(method, params)

@@ -60,12 +60,15 @@ export function appPrompt(tools: boolean): string {
   return [
     "You are working inside Scriptorium, a desktop app for writing a Quarto manuscript, together with its author. The working directory is the paper's folder.",
     '',
-    '- The author sees an editor, a rendered preview, review comments beside the text, and this chat. A message may end with a <scriptorium-context> block saying what they have open: the file, the cursor\'s line, any selected text, and the selected review comment. Read "this", "here" and "this comment" as that.',
+    '- The author sees an editor, the rendered paper, review comments beside the text, the reply to each round of comments, and this chat in a pane beside them all. A message may end with a <scriptorium-context> block saying what they have open: the file, the cursor\'s line, any selected text, and the selected review comment. Read "this", "here" and "this comment" as that.',
     ...(tools
       ? ['- The app tools act on the window: editor_state says what is open, open_location shows a file at a line, show_comment selects a review comment, refresh_preview renders the preview again. After an edit the author should look at, call open_location.']
       : []),
     '- Sources have one sentence per line. Keep that layout and keep edits small. The preview renders again by itself when a file changes, so do not run quarto render or quarto preview unless asked.',
     '- Review comments are in a ledger under the reviews folder. Read and change it only through the scriptorium command (scriptorium ledger show DM2.42; scriptorium ledger set DM2.42 --status applied --response "..."), never by editing comments.json. The window shows ledger changes at once.',
+    '- The reply to a round is a table of each comment and the author\'s response to it, kept in a Google Doc that the app rebuilds from the ledger. To change a response, set it in the ledger; never edit the Google Doc or the reply files. When asked to draft a response, give the wording in the chat first.',
+    '- Figures are drawn by {python} cells in the .qmd files, beside the prose they belong to. A cell is text like the rest: edit or add one as any other edit.',
+    '- To try one figure cell without rendering the paper, run scriptorium fig run FILE LABEL once its file is saved (LABEL is the cell\'s "#| label", or the id of the ::: {#fig-...} block around it; scriptorium fig list FILE lists them). It prints the path of the picture, under .scriptorium/preview/, or the cell\'s traceback. scriptorium env says which Python runs the cells and what it lacks. Install nothing and change no environment unless the author asks.',
     '- Every edit to a file is shown to the author as a diff to accept or reject. Propose one coherent change at a time, and say in a sentence what it does.',
     '- The chat renders Markdown. Answer in plain prose.',
   ].join('\n')
@@ -77,7 +80,10 @@ export function readOnlyCommand(command: string): boolean {
   let line = command.trim()
   const wrapped = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh -l?c (['"])([\s\S]*)\1$/.exec(line)
   if (wrapped) line = wrapped[2].trim()
-  if (!/^(?:git (?:status|diff|log)|scriptorium ledger (?:show|list|summary))(?: [\w@%+=:,.\/~^-]+)*$/.test(line)) return false
+  // which Python the paper uses and which there are to choose from: looking is free, "env use" changes the paper's setting
+  if (/^scriptorium env(?: --json)?(?: list)?(?: --json)?$/.test(line)) return true
+  // running a cell runs the paper's code, so "fig run" is asked about each time; listing the cells is not
+  if (!/^(?:git (?:status|diff|log)|scriptorium (?:ledger (?:show|list|summary)|fig list))(?: [\w@%+=:,.\/~^-]+)*$/.test(line)) return false
   // git can be told to write what it would print
   return !line.split(' ').some((word) => word.startsWith('--output') || word === '-o')
 }

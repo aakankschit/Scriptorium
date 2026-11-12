@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { gitStatus, inPreview, launch, makePaper, menu, quit, rendered, shot, type Running } from './helpers'
@@ -172,6 +173,29 @@ test('with no paper, the window offers to open one', async () => {
   await expect(running.page.getByRole('button', { name: 'Open Paper…' })).toBeVisible()
   await shot(running, '00-welcome')
   await quit(running)
+})
+
+// A Mac that has the app but not yet the `scriptorium` command it runs: what a new user sees first.
+test('without the backend installed, the window says what to install, for a paper and for a new one', async () => {
+  const data = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-data-'))
+  writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ backendCommand: 'scriptorium-that-is-not-installed' }))
+  const running = await launch(makePaper(), data)
+  try {
+    const page = running.page
+    const install = 'uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
+    // the paper does not open, and the opening screen says why and what to do
+    const said = page.locator('.welcome-error')
+    await expect(said).toContainText('Cannot find "scriptorium-that-is-not-installed"', { timeout: 30_000 })
+    await expect(said).toContainText(install)
+    await expect(said).toHaveText(/^Cannot find/) // in its own words: no error class before them
+    await expect(page.getByRole('button', { name: 'Open Paper…' })).toBeVisible()
+    await shot(running, '01-no-backend')
+    // New Paper asks the same command what it can make, and says the same
+    await page.getByRole('button', { name: 'New Paper…' }).click()
+    await expect(page.getByRole('dialog', { name: 'New paper' }).locator('.dialog-error')).toContainText(install, { timeout: 30_000 })
+  } finally {
+    await quit(running)
+  }
 })
 
 test('a folder that is not a paper opens with nothing to show, without failing', async () => {

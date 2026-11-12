@@ -4,8 +4,8 @@ import { spawn } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import type { RenderJob } from '@shared/types'
-import { which } from './env'
+import { PREPRINT, type PythonEnv, type RenderJob } from '@shared/types'
+import { mergePath, which } from './env'
 import type { Runner, RunResult } from './renderQueue'
 
 // eslint-disable-next-line no-control-regex
@@ -68,10 +68,53 @@ async function readMeta(file: string): Promise<Meta> {
 export interface QuartoOptions {
   shadow: string
   env: NodeJS.ProcessEnv
-  /** The paper's Python for Quarto's Jupyter kernel, when it names one. */
-  python: string | null
+  /** The paper's Python as it is now: asked at each render, since the author can change it in the window. */
+  python: () => Pick<PythonEnv, 'python' | 'activate'> | null
   /** Called before each render, to bring the shadow up to date. */
   prepare: () => Promise<void>
+  /** For a PDF set as a journal (`job.style`): makes the shadow ready for that format and says what to
+   * run. Null when this document is rendered as the paper's ordinary PDF even so (some journals' SI). */
+  style?: (job: RenderJob) => Promise<StyleRun | null>
+  /** The folder a PDF is kept in after its render, one for each format (`job.style`), the paper's own
+   * included: every format writes the same file in the shadow, and each one's last PDF must outlive the
+   * next one's render. Without it, a PDF in the paper's own format is shown where Quarto wrote it. */
+  kept?: (job: RenderJob) => string
+}
+
+export interface StyleRun {
+  /** What follows `quarto render <doc>`. */
+  args: string[]
+  /** Where Quarto writes the PDF, and where it is kept afterwards: every format writes one file name,
+   * and each format's last PDF must outlive the next format's render. */
+  output: string
+  keep: string
+  notes: string[]
+}
+
+/**
+ * The environment Quarto renders in: the paper's Python named outright, with its
+ * environment in use as if activated. Left to itself Quarto takes the first python3
+ * on PATH and never looks in the paper's folder (scriptorium/pyenv.py says more);
+ * the backend runs single cells with this same interpreter, and it is the one the
+ * status bar names.
+ */
+export function renderEnv(base: NodeJS.ProcessEnv, python: Pick<PythonEnv, 'python' | 'activate'> | null): NodeJS.ProcessEnv {
+  const env = { ...base }
+  if (!python?.python) return env
+  // An environment active where the app was started (a terminal with a venv on) is not the paper's,
+  // and Quarto would prefer its kernel: only the paper's own activation below names one.
+  delete env.VIRTUAL_ENV
+  delete env.CONDA_PREFIX
+  delete env.CONDA_DEFAULT_ENV
+  env.QUARTO_PYTHON = python.python
+  // A cell that imports the paper's own module (code/figlib.py) would have Python leave a
+  // __pycache__ folder beside it, and in the shadow that folder is a link to the paper's.
+  env.PYTHONDONTWRITEBYTECODE = '1'
+  if (python.activate) {
+    Object.assign(env, python.activate.vars)
+    env.PATH = mergePath(python.activate.path, env.PATH)
+  }
+  return env
 }
 
 /** A runner for the render queue: `quarto render` in the shadow, its output streamed to the log. */
@@ -85,11 +128,19 @@ export function quartoRunner(options: QuartoOptions): Runner {
     await options.prepare()
     const docText = await fs.readFile(path.join(options.shadow, job.doc), 'utf8').catch(() => '')
     const project = await readMeta(path.join(options.shadow, '_quarto.yml'))
-    const args = quartoArgs(job, pdfNumbersSections(frontMatter(docText), project))
-    const env = { ...options.env }
-    if (options.python) env.QUARTO_PYTHON = options.python
+    let args = quartoArgs(job, pdfNumbersSections(frontMatter(docText), project))
+    let output = outputPath(options.shadow, job, project)
+    const styled = job.format === 'pdf' && job.style && job.style !== PREPRINT && options.style ? await options.style(job) : null
+    if (styled) {
+      args = ['render', job.doc, ...styled.args]
+      output = styled.output
+    }
+    const python = options.python()
+    const env = renderEnv(options.env, python)
     onLog(`$ quarto ${args.join(' ')}\n`)
-    const output = outputPath(options.shadow, job, project)
+    if (job.format === 'pdf') onLog(styled ? `  set as ${job.style}\n` : job.style && job.style !== PREPRINT ? `  ${job.doc} is set in the paper’s own format for ${job.style}\n` : '  set in the paper’s own format\n')
+    for (const note of styled?.notes ?? []) onLog(`  note: ${note}\n`)
+    if (python?.python) onLog(`  with ${python.python}\n`)
     const code = await new Promise<number | null>((resolve) => {
       const child = spawn(quarto, args, { cwd: options.shadow, env, signal })
       child.stdout.setEncoding('utf8')
@@ -106,6 +157,12 @@ export function quartoRunner(options: QuartoOptions): Runner {
     if (code === 0 && !existsSync(output)) {
       onLog(`\nQuarto finished, but ${path.basename(output)} was not written.\n`)
       return { code: 1 }
+    }
+    const keep = styled ? styled.keep : job.format === 'pdf' && options.kept ? path.join(options.kept(job), path.basename(output)) : null
+    if (code === 0 && keep) {
+      await fs.mkdir(path.dirname(keep), { recursive: true })
+      await fs.copyFile(output, keep)
+      return { code, output: keep }
     }
     return { code, output }
   }

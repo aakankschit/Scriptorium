@@ -2,18 +2,20 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { ASSISTANT_IDS, type AssistantId, type Settings } from '@shared/types'
+import { ASSISTANT_IDS, type AssistantId, type Layout, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
   backendCommand: 'scriptorium',
   recent: [],
   layout: {
-    sidebarWidth: 240,
-    dockWidth: 520,
-    marginWidth: 290,
+    sidebarWidth: 220,
+    dockWidth: 440,
+    marginWidth: 260,
+    chatWidth: 340,
     sidebarOpen: true,
     dockOpen: true,
     marginOpen: true,
+    chatOpen: true,
     logOpen: false,
     dockTab: 'paper',
   },
@@ -32,8 +34,18 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const MAX_RECENT = 10
 
-/** Whether a saved right-pane tab is one there still is (the chat's tab had another name once). */
-const tabNow = (tab: unknown): boolean => tab === undefined || tab === 'paper' || tab === 'reply' || tab === 'chat'
+/** A layout as an earlier version saved it, brought to this one. The chat was once a tab of the
+ * right pane (named "claude", then "chat"); it is now a pane of its own, and whoever had it
+ * showing has it showing still. */
+export function layoutNow(saved: (Partial<Omit<Layout, 'dockTab'>> & { dockTab?: unknown }) | undefined): Layout {
+  const { dockTab, ...rest } = saved ?? {}
+  return {
+    ...DEFAULT_SETTINGS.layout,
+    ...rest,
+    ...(dockTab === 'paper' || dockTab === 'reply' ? { dockTab } : {}),
+    ...(dockTab === 'chat' || dockTab === 'claude' ? { chatOpen: true } : {}),
+  }
+}
 
 export class SettingsStore {
   private data: Settings
@@ -46,8 +58,10 @@ export class SettingsStore {
     return this.data
   }
 
+  /** Change some settings. `papers` is changed paper by paper: each window sends what it remembers of its own
+   * paper, and another window's paper is left as that window last said. */
   update(change: Partial<Settings>): Settings {
-    this.data = { ...this.data, ...change, layout: { ...this.data.layout, ...change.layout } }
+    this.data = { ...this.data, ...change, layout: { ...this.data.layout, ...change.layout }, papers: { ...this.data.papers, ...change.papers } }
     this.write()
     return this.data
   }
@@ -63,7 +77,7 @@ export class SettingsStore {
       return {
         ...DEFAULT_SETTINGS,
         ...saved,
-        layout: { ...DEFAULT_SETTINGS.layout, ...saved.layout, ...(tabNow(saved.layout?.dockTab) ? {} : { dockTab: 'chat' as const }) },
+        layout: layoutNow(saved.layout),
         papers: { ...saved.papers },
         assistant: ASSISTANT_IDS.includes(saved.assistant as AssistantId) ? (saved.assistant as AssistantId) : DEFAULT_SETTINGS.assistant,
         choices: { ...structuredClone(DEFAULT_SETTINGS.choices), ...saved.choices },

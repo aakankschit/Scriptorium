@@ -1,12 +1,20 @@
 import { create } from 'zustand'
 import { EMPTY_CHAT, type ChatState } from './lib/transcript'
+import type { ExportState } from './formats'
+import type { JournalsState } from './journals'
+import type { NewPaperState } from './newPaper'
 import type {
   BackendStatus,
   ChatStatus,
   CommentPlace,
+  DoctorReport,
+  EnvList,
   GoogleStatus,
   Layout,
+  PaperFormat,
   PaperInfo,
+  PythonEnv,
+  RenderJob,
   RenderFormat,
   RenderState,
   ReplyPerson,
@@ -89,6 +97,36 @@ export interface AppState {
   /** The review comment the next message is about, when a card's button asked for that. */
   chatComment: string | null
   chatSettingsOpen: boolean
+  /** The paper's Python: as its files describe it at first, then as it answered when run. */
+  env: PythonEnv | null
+  /** The interpreter is being run, to see what it has. */
+  envChecking: boolean
+  /** Why the environment could not be checked or changed, when it could not. */
+  envError: string | null
+  /** The environments found on this computer; null until the dialog has asked. */
+  envList: EnvList | null
+  /** The setting being written (a row was chosen), until the backend has answered. */
+  envChoosing: string | null
+  /** The Python environment dialog is showing. */
+  envOpen: boolean
+  /** The formats the paper can be typeset in, as the backend lists them; empty until it has. */
+  formats: PaperFormat[]
+  /** The format the PDF is set in: an id from `formats`, the paper's own to begin with. */
+  pdfStyle: string
+  /** The Export Submission window, while it is open. */
+  exporting: ExportState | null
+  /** The Journals window, while it is open. */
+  journals: JournalsState | null
+  /** The New Paper window, while it is open. */
+  newPaper: NewPaperState | null
+  /** What a command run for the author has printed (the fix for the paper's Python); null when there is none to show. */
+  taskLog: string | null
+  taskRunning: boolean
+  /** What `scriptorium doctor` found; null until it has run. */
+  doctor: DoctorReport | null
+  doctorChecking: boolean
+  /** The list of doctor's findings is showing. */
+  checksOpen: boolean
   /** An edit Claude has asked to make, shown in the editor in place of the file: which ask, which file. */
   proposal: { askId: string; path: string } | null
   quickOpen: boolean
@@ -130,12 +168,14 @@ export interface CommentFilter {
 }
 
 export const DEFAULT_LAYOUT: Layout = {
-  sidebarWidth: 240,
-  dockWidth: 520,
-  marginWidth: 290,
+  sidebarWidth: 220,
+  dockWidth: 440,
+  marginWidth: 260,
+  chatWidth: 340,
   sidebarOpen: true,
   dockOpen: true,
   marginOpen: true,
+  chatOpen: true,
   logOpen: false,
   dockTab: 'paper',
 }
@@ -183,6 +223,22 @@ export const useStore = create<AppState>(() => ({
   chatDraft: '',
   chatComment: null,
   chatSettingsOpen: false,
+  env: null,
+  envChecking: false,
+  envError: null,
+  envList: null,
+  envChoosing: null,
+  envOpen: false,
+  formats: [],
+  pdfStyle: 'preprint',
+  exporting: null,
+  journals: null,
+  newPaper: null,
+  taskLog: null,
+  taskRunning: false,
+  doctor: null,
+  doctorChecking: false,
+  checksOpen: false,
   proposal: null,
   quickOpen: false,
   layout: DEFAULT_LAYOUT,
@@ -192,6 +248,12 @@ export const useStore = create<AppState>(() => ({
 
 export const get = useStore.getState
 export const set = useStore.setState
+
+/** What the pane is showing, as a render job: the document, the format, and for a PDF the journal format it is set in. */
+export function previewJob(state: Pick<AppState, 'previewDoc' | 'previewFormat' | 'pdfStyle'>, format: RenderFormat = state.previewFormat): RenderJob | null {
+  if (!state.previewDoc) return null
+  return format === 'pdf' ? { doc: state.previewDoc, format, style: state.pdfStyle } : { doc: state.previewDoc, format }
+}
 
 /** The document (manuscript or SI) that a file belongs to. */
 export function documentOf(info: PaperInfo | null, path: string | null) {
@@ -216,6 +278,6 @@ export function passesFilter(comment: ReviewComment, filter: CommentFilter): boo
 }
 
 /** What the right pane shows. A paper with no rounds of comments has nothing to reply to. */
-export function dockTab(state: Pick<AppState, 'layout' | 'rounds'>): 'paper' | 'reply' | 'chat' {
+export function dockTab(state: Pick<AppState, 'layout' | 'rounds'>): 'paper' | 'reply' {
   return state.layout.dockTab === 'reply' && state.rounds.length === 0 ? 'paper' : state.layout.dockTab
 }

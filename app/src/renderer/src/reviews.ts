@@ -7,6 +7,7 @@ import { editor } from './editor/controller'
 import { commentsIn } from './lib/comments'
 import { loadReply } from './reply'
 import { get, passesFilter, placeOf, set, type CommentFilter } from './store'
+import { unwrapped } from './lib/errors'
 
 const api = window.api
 let relocateTimer: ReturnType<typeof setTimeout> | undefined
@@ -15,7 +16,7 @@ let relocateRun = 0
 
 function message(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: |RpcFailure: )?/, '').replace(/^error: /, '')
+  return unwrapped(text).replace(/^error: /, '')
 }
 
 // ---------------------------------------------------------------------------

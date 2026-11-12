@@ -33,6 +33,13 @@ export const DockIcon = () => (
   </Icon>
 )
 
+/** The assistant: a four-pointed spark. */
+export const AssistantIcon = () => (
+  <Icon>
+    <path d="M8 2.2c.5 3.1 1.9 4.6 5.3 5.3-3.4.7-4.8 2.2-5.3 5.3-.5-3.1-1.9-4.6-5.3-5.3 3.4-.7 4.8-2.2 5.3-5.3z" />
+  </Icon>
+)
+
 export const CommentIcon = () => (
   <Icon>
     <path d="M2.7 4.2a1.5 1.5 0 0 1 1.5-1.5h7.6a1.5 1.5 0 0 1 1.5 1.5v5.1a1.5 1.5 0 0 1-1.5 1.5H7.4l-3 2.4v-2.4h-.2a1.5 1.5 0 0 1-1.5-1.5z" />

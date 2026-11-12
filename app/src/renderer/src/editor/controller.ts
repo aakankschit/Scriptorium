@@ -4,6 +4,7 @@
 import { EditorSelection, EditorState, type StateEffect, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { bufferExtensions, flashLine, proposalExtensions, setCommentMarks, type CommentMark } from './extensions'
+import { refreshFigures, type FigureSource } from './figures'
 
 export interface CursorInfo {
   path: string
@@ -31,6 +32,19 @@ export class EditorController {
   /** The file whose proposed edit the view shows in place of its buffer, if any. */
   private proposal: string | null = null
   private proposalListeners = new Set<Listener<string | null>>()
+  /** Where each file's buffer reads its cell runs and figure pictures from. */
+  private figureSource: ((path: string) => FigureSource) | null = null
+
+  /** Name where buffers get what their figure cells show. It applies to files loaded from then on. */
+  setFigureSource(source: (path: string) => FigureSource): void {
+    this.figureSource = source
+  }
+
+  /** What a file's figure cells show has changed (a run ended, a picture came): draw them again.
+   * A buffer that is not showing is drawn again when it is next shown. */
+  refreshFigures(path: string): void {
+    if (this.view && path === this.current && !this.proposal) this.view.dispatch({ effects: refreshFigures.of(null) })
+  }
 
   get active(): string | null {
     return this.current
@@ -91,7 +105,7 @@ export class EditorController {
     if (this.view && back && this.current === path) {
       this.view.setState(back)
       const scroll = this.scrolls.get(path)
-      if (scroll) this.view.dispatch({ effects: scroll })
+      this.view.dispatch({ effects: scroll ? [scroll, refreshFigures.of(null)] : refreshFigures.of(null) })
     }
     this.proposalListeners.forEach((fn) => fn(null))
     this.emitCursor()
@@ -156,11 +170,15 @@ export class EditorController {
     if (this.buffers.has(path)) return
     const state = EditorState.create({
       doc: text,
-      extensions: bufferExtensions(path, {
-        onDocChange: () => this.changeListeners.forEach((fn) => fn(path)),
-        onSelection: () => this.emitCursor(),
-        onLayout: () => this.emitLayout(),
-      }),
+      extensions: bufferExtensions(
+        path,
+        {
+          onDocChange: () => this.changeListeners.forEach((fn) => fn(path)),
+          onSelection: () => this.emitCursor(),
+          onLayout: () => this.emitLayout(),
+        },
+        this.figureSource?.(path),
+      ),
     })
     this.buffers.set(path, state)
     this.saved.set(path, state.doc)
@@ -179,7 +197,8 @@ export class EditorController {
     if (this.view) {
       this.view.setState(next)
       const scroll = this.scrolls.get(path)
-      this.view.dispatch({ effects: scroll ?? EditorView.scrollIntoView(next.selection.main.head, { y: 'start' }) })
+      // what the figure cells show may have changed while the buffer was put away
+      this.view.dispatch({ effects: [scroll ?? EditorView.scrollIntoView(next.selection.main.head, { y: 'start' }), refreshFigures.of(null)] })
     }
     this.emitCursor()
     this.emitLayout()

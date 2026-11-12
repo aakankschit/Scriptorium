@@ -135,6 +135,16 @@ export function pickerLabel(status: ChatStatus | null): { who: string; model: st
   return { who: a.name, model: row?.title ?? a.model, effort: effort ? effortName(effort) : null }
 }
 
+/** What to send for "Draft with ...": the response to one comment, proposed first and recorded only on a yes.
+ * It is short enough to read as the author's own message; how the ledger is read and written is in what
+ * every assistant is told when a chat starts. */
+export function draftMessage(commentId: string): string {
+  return (
+    `Draft my response to review comment ${commentId}: what was done about it and where, in one to three sentences, in my voice. ` +
+    `Show me the wording first, and record it (scriptorium ledger set ${commentId} --response "...") only when I agree.`
+  )
+}
+
 /** What to send for "Fix with ...": Claude has the review-walk skill; the others are told the steps. */
 export function fixMessage(assistant: AssistantInfo['id'], commentId: string): string {
   if (assistant === 'claude') return `Use the scriptorium:review-walk skill for ${commentId}.`

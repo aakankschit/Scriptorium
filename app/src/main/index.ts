@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, shell, type WebContents } from 'electron'
 import { RpcFailure } from '@shared/jsonrpc'
 import {
   ASSISTANT_IDS,
@@ -15,6 +15,8 @@ import {
   type ChatStatus,
   type ClaudeAuth,
   type InitialState,
+  type NewPaperAnswers,
+  type NewPaperResult,
   type RenderJob,
   type Settings,
   type TroubleKind,
@@ -26,6 +28,7 @@ import { CODEX_MISSING, CodexSession, lookAtCodex } from './codex'
 import { resolveEnv, which } from './env'
 import { lookAtOllama } from './ollama'
 import { buildMenu } from './menu'
+import * as newPaper from './newPaper'
 import { PaperSession } from './paper'
 import { KeyStore } from './secrets'
 import { SettingsStore } from './settings'
@@ -64,9 +67,16 @@ const codexCommand = process.env.SCRIPTORIUM_CODEX || 'codex'
 const acpCommand = process.env.SCRIPTORIUM_ACP || 'agy acp'
 const acpModelsCommand = process.env.SCRIPTORIUM_ACP ? process.env.SCRIPTORIUM_ACP_MODELS : 'agy models'
 const ollamaUrl = (process.env.SCRIPTORIUM_OLLAMA || 'http://127.0.0.1:11434').replace(/\/$/, '')
+/** How wide a figure's picture is made for the editor, in pixels (it is shown at half that, for sharp screens). */
+const THUMB_WIDTH = 1200
+/** Each window's `scriptorium new` under way, to stop it by. */
+const creations = new Map<number, newPaper.Creation>()
 const initialPaper = new Map<number, string | null>()
 const dirty = new Map<number, number>()
 const closing = new Set<number>()
+/** Each window's latest `paper:open`: a paper whose opening another one overtook in the window is closed again. */
+const opening = new Map<number, number>()
+let openSeq = 0
 
 /** A paper's own folder in the cache: its name, and a few characters of a hash of its path. */
 function shadowFor(repo: string): string {
@@ -83,6 +93,32 @@ function isFolder(p: string): boolean {
   }
 }
 
+/** Bring a window to the front. A quiet run's (a test's) is only shown, and the keyboard stays where it was. */
+function bringForward(win: BrowserWindow): void {
+  if (quiet) return win.showInactive()
+  if (win.isMinimized()) win.restore()
+  win.focus()
+}
+
+/** The window that has the paper in `folder` open, if one has. */
+function windowWithPaper(folder: string): BrowserWindow | undefined {
+  let repo: string
+  try {
+    repo = realpathSync(folder) // as the backend names the paper
+  } catch {
+    return undefined
+  }
+  return BrowserWindow.getAllWindows().find((win) => sessions.get(win.webContents.id)?.repo === repo)
+}
+
+/** A window for a paper: the one that has it open already, brought to the front, else a new one. A paper
+ * open in two windows would have two sessions rendering in one shadow. */
+function windowFor(paper: string | null): void {
+  const open = paper ? windowWithPaper(paper) : undefined
+  if (open) bringForward(open)
+  else createWindow(paper)
+}
+
 /** The folder named on the command line, if any. */
 function paperFromArgs(argv: string[]): string | null {
   const args = argv.slice(app.isPackaged ? 1 : 2).filter((a) => !a.startsWith('-'))
@@ -96,8 +132,8 @@ function send(contents: WebContents, channel: string, ...payload: unknown[]): vo
 
 function createWindow(paper: string | null): BrowserWindow {
   const win = new BrowserWindow({
-    width: 1480,
-    height: 940,
+    width: 1600,
+    height: 980,
     minWidth: 880,
     minHeight: 560,
     show: false,
@@ -119,7 +155,20 @@ function createWindow(paper: string | null): BrowserWindow {
 
   win.once('ready-to-show', () => (quiet ? win.showInactive() : win.show()))
   win.on('close', (event) => {
-    if (closing.has(id) || !(dirty.get(id) ?? 0)) return
+    if (closing.has(id)) return
+    if (creations.has(id)) {
+      const choice = dialog.showMessageBoxSync(win, {
+        type: 'warning',
+        message: 'A paper is being made in this window.',
+        detail: 'Closing the window stops making it where it is. What has been written so far stays in its folder.',
+        buttons: ['Cancel', 'Stop and Close'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (choice !== 1) return event.preventDefault()
+      // it is stopped once the window has closed: the unsaved files below may still keep it open
+    }
+    if (!(dirty.get(id) ?? 0)) return
     event.preventDefault()
     const count = dirty.get(id) ?? 0
     const choice = dialog.showMessageBoxSync(win, {
@@ -138,8 +187,10 @@ function createWindow(paper: string | null): BrowserWindow {
   })
   win.on('closed', () => {
     endChat(id)
+    creations.get(id)?.stop()
     sessions.get(id)?.dispose()
     sessions.delete(id)
+    opening.delete(id)
     initialPaper.delete(id)
     dirty.delete(id)
     closing.delete(id)
@@ -377,6 +428,8 @@ async function chatFor(contents: WebContents, resume?: string): Promise<ChatSess
 }
 
 async function openPaper(contents: WebContents, folder: string): Promise<PaperSession> {
+  const token = ++openSeq
+  opening.set(contents.id, token)
   endChat(contents.id) // a chat is about one paper
   sessions.get(contents.id)?.dispose()
   sessions.delete(contents.id)
@@ -385,11 +438,25 @@ async function openPaper(contents: WebContents, folder: string): Promise<PaperSe
     changes: (changes) => send(contents, 'fs:changed', changes),
     renderState: (state) => send(contents, 'render:state', state),
     renderLog: (key, text, fresh) => send(contents, 'render:log', key, text, fresh),
+    taskLog: (text, fresh) => send(contents, 'task:log', text, fresh),
+    backendLog: (text) => send(contents, 'backend:log', text),
     backend: (status) => send(contents, 'backend:status', status),
   })
   if (contents.isDestroyed()) {
     session.dispose()
     throw new Error('The window was closed.')
+  }
+  // another paper was asked for in this window while this one was opening: that one is the window's
+  if (opening.get(contents.id) !== token) {
+    session.dispose()
+    throw new Error('Another paper was opened in this window.')
+  }
+  // a paper is open in one window at a time: two would render in one shadow
+  const other = BrowserWindow.getAllWindows().find((win) => win.webContents.id !== contents.id && sessions.get(win.webContents.id)?.repo === session.repo)
+  if (other) {
+    session.dispose()
+    bringForward(other)
+    throw new Error(`${session.info.name} is open in another window.`)
   }
   sessions.set(contents.id, session)
   settings.addRecent(session.repo)
@@ -435,6 +502,101 @@ function registerIpc(): void {
   ipcMain.handle('fs:read', (event, rel: string) => sessionOf(event.sender).read(rel))
   ipcMain.handle('fs:write', (event, rel: string, text: string) => sessionOf(event.sender).write(rel, text))
   ipcMain.handle('fs:image', (event, rel: string) => sessionOf(event.sender).image(rel))
+  // the picture a figure line places, small enough to sit under the line: a journal-size PNG is thousands of pixels wide
+  ipcMain.handle('fs:figure', async (event, written: string, file: string): Promise<{ path: string; url: string } | null> => {
+    const found = await sessionOf(event.sender).figureFile(String(written), String(file))
+    if (!found) return null
+    if (found.type === 'image/png' || found.type === 'image/jpeg') {
+      const picture = nativeImage.createFromPath(found.full)
+      if (!picture.isEmpty()) {
+        const small = picture.getSize().width > THUMB_WIDTH ? picture.resize({ width: THUMB_WIDTH, quality: 'good' }) : picture
+        return { path: found.path, url: small.toDataURL() }
+      }
+    }
+    return { path: found.path, url: await sessionOf(event.sender).image(found.path) }
+  })
+  ipcMain.handle('paper:refresh', async (event) => {
+    const session = sessionOf(event.sender)
+    await session.refreshInfo(true)
+    return session.info
+  })
+  // in a window opened not to disturb (a test's), the system's clipboard is the person's own: it is left alone
+  ipcMain.handle('clipboard:write', (_event, text: string) => {
+    if (quiet) (globalThis as { scriptoriumCopied?: string }).scriptoriumCopied = String(text)
+    else clipboard.writeText(String(text))
+  })
+  // a new paper: the backend is asked as a command each time, since no paper (and so no `serve`) is open for it
+  ipcMain.handle('new:offer', async () => {
+    // beside the paper worked on last, else in Documents
+    const last = settings.get().recent.find((p) => existsSync(path.dirname(p)))
+    return newPaper.offer(settings.get().backendCommand, await env, last ? path.dirname(last) : path.join(os.homedir(), 'Documents'))
+  })
+  ipcMain.handle('new:tree', async (_event, answers: NewPaperAnswers) => newPaper.tree(settings.get().backendCommand, await env, answers))
+  ipcMain.handle('new:check', (_event, parent: string, name: string) => newPaper.folderProblem(String(parent), String(name)))
+  ipcMain.handle('new:pick-parent', async (event, from: string) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Where to Put the Paper',
+      message: 'Choose the folder to make the paper’s folder in',
+      defaultPath: isFolder(from) ? from : undefined,
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('new:create', async (event, answers: NewPaperAnswers): Promise<NewPaperResult> => {
+    const id = event.sender.id
+    if (creations.has(id)) throw new Error('A paper is already being made in this window.')
+    const creation = newPaper.create(settings.get().backendCommand, await env, answers, (text) => send(event.sender, 'new:log', text))
+    creations.set(id, creation)
+    try {
+      return await creation.done
+    } finally {
+      creations.delete(id)
+    }
+  })
+  ipcMain.handle('new:stop', (event) => creations.get(event.sender.id)?.stop())
+  // a submission bundle: where to write it, what its manifest says, and showing it in Finder
+  ipcMain.handle('export:pick-folder', async (event, from: string) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Where to Write the Submission',
+      message: 'Choose a folder outside the paper’s own to write the submission in',
+      defaultPath: isFolder(from) ? from : isFolder(path.dirname(from)) ? path.dirname(from) : undefined,
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  // a journal to add: its definition file, or the folder of a Quarto format
+  ipcMain.handle('journal:pick', async (event, kind: 'file' | 'folder') => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options =
+      kind === 'file'
+        ? { title: 'Journal Definition', message: 'Choose a journal definition file (.toml)', properties: ['openFile' as const], filters: [{ name: 'Journal definition', extensions: ['toml'] }] }
+        : { title: 'Quarto Journal Format', message: 'Choose the folder that holds the Quarto format extension', properties: ['openDirectory' as const] }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('export:manifest', (_event, folder: string) => readFileSync(path.join(String(folder), 'MANIFEST.txt'), 'utf8'))
+  ipcMain.handle('shell:show', (_event, file: string) => {
+    // a test's window does not bring Finder to the front over whoever is at the computer
+    if (quiet) (globalThis as { scriptoriumShown?: string }).scriptoriumShown = String(file)
+    else shell.showItemInFolder(String(file))
+  })
+  ipcMain.handle('env:fix', (event, shown: string) => sessionOf(event.sender).runFix(String(shown)))
+  ipcMain.handle('env:pick', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Python Interpreter',
+      message: 'Choose a Python interpreter: the python or python3 inside an environment’s bin folder',
+      defaultPath: sessions.get(event.sender.id)?.repo,
+      // an environment's folder often starts with a dot (.venv), and its python is a link
+      properties: ['openFile' as const, 'showHiddenFiles' as const, 'noResolveAliases' as const, 'treatPackageAsDirectory' as const],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
   ipcMain.handle('render:request', (event, job: RenderJob) => sessionOf(event.sender).render(job))
   ipcMain.handle('render:log', (event, key: string) => sessionOf(event.sender).renderLog(key))
   ipcMain.handle('backend:call', (event, method: string, params: Record<string, unknown>) =>
@@ -543,7 +705,14 @@ function registerIpc(): void {
     else call?.reject(new Error(String(value)))
   })
   ipcMain.handle('settings:get', () => settings.get())
-  ipcMain.handle('settings:update', (_event, change: Partial<Settings>) => settings.update(change))
+  // A window speaks only for the paper it has open: the rest of the `papers` it sends is its copy from
+  // when it started, and another window may have changed them since.
+  ipcMain.handle('settings:update', (event, change: Partial<Settings>) => {
+    if (!change?.papers) return settings.update(change)
+    const { papers, ...rest } = change
+    const repo = sessions.get(event.sender.id)?.repo
+    return settings.update(repo && papers[repo] ? { ...rest, papers: { [repo]: papers[repo] } } : rest)
+  })
   ipcMain.on('window:dirty', (event, count: number) => {
     dirty.set(event.sender.id, count)
     BrowserWindow.fromWebContents(event.sender)?.setDocumentEdited(count > 0)
@@ -553,7 +722,7 @@ function registerIpc(): void {
     BrowserWindow.fromWebContents(event.sender)?.close()
   })
   ipcMain.on('window:new', (_event, folder: string | null) => {
-    createWindow(folder && isFolder(folder) ? folder : null)
+    windowFor(folder && isFolder(folder) ? folder : null)
   })
 }
 
@@ -561,7 +730,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_event, argv) => {
-    createWindow(paperFromArgs(argv))
+    windowFor(paperFromArgs(argv))
   })
   app.on('web-contents-created', (_event, contents) => {
     if (contents.getType() === 'webview') guardPreview(contents)
@@ -569,7 +738,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('open-file', (event, file) => {
     event.preventDefault()
     const folder = isFolder(file) ? file : path.dirname(file)
-    if (app.isReady()) createWindow(folder)
+    if (app.isReady()) windowFor(folder)
     else process.env.SCRIPTORIUM_PAPER = folder
   })
   app.on('window-all-closed', () => {

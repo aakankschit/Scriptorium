@@ -227,6 +227,24 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await shot(running, '29-reply-answered')
   })
 
+  test('the assistant stays beside the reply, and a row’s response can be drafted with it', async () => {
+    paper = makePaper({ reviews: true })
+    running = await launch(paper, undefined, { google: 'in', claude: { plan: 'Claude Max' } })
+    page = running.page
+    await expect(page.locator('.round-row')).toContainText('3 open', { timeout: 60_000 })
+    await page.locator('.dock-tabs button', { hasText: 'Reply' }).click()
+    // the reply and the assistant are side by side: neither covers the other
+    await expect(page.locator('.reply-edit')).toBeVisible()
+    await expect(page.locator('.assistant .chat-box textarea')).toBeVisible()
+    await row('WJ1.03').getByRole('button', { name: 'Draft with Claude' }).click()
+    await expect(page.locator('.said.user .said-text')).toContainText('Draft my response to review comment WJ1.03:')
+    await expect(page.locator('.said.user .said-text')).toContainText('only when I agree.')
+    // the comment goes along as what the message is about, and the reply is still there to read
+    await expect(page.locator('.chat-items .said.claude').last().locator('pre')).toContainText('comment: WJ1.03')
+    await expect(row('WJ1.03').getByLabel('Response to WJ1.03')).toBeVisible()
+    await shot(running, '30-reply-beside-assistant')
+  })
+
   test('with automatic updates off, the Doc waits to be told', async () => {
     await open()
     await makeDoc()

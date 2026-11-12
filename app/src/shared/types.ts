@@ -26,11 +26,236 @@ export interface PaperInfo {
   work_dir: string
   documents: PaperDocument[]
   others: string[]
+  /** The interpreter that runs the paper's code cells. */
   python: string | null
+  /** That interpreter described from its files, nothing run: `env.current` adds what it lacks. */
+  env: PythonEnv
   reviews_dir: string
   /** The scriptorium plugin for Claude Code, when the backend runs from a checkout that has it. */
   plugin_dir: string | null
   has_config: boolean
+}
+
+// ---------------------------------------------------------------------------
+// The paper's Python, its figure cells, and its checks
+// ---------------------------------------------------------------------------
+
+/** What an interpreter belongs to: a venv made by uv, any other venv, a conda environment, or nothing
+ * (the system's own Python, Homebrew's). */
+export type EnvKind = 'uv' | 'venv' | 'conda' | 'system'
+
+/** A package the paper needs of its Python. */
+export interface EnvNeed {
+  /** What is imported. */
+  module: string
+  /** What is installed to get it. */
+  package: string
+  /** What asks for it: Quarto's engine, the figure helpers, a section file. */
+  why: string
+  /** Whether the interpreter has it; absent until it has been run to see. */
+  have?: boolean
+}
+
+/** The way out of a problem with the environment: a command to run in the paper's folder, a sentence, or both. */
+export interface EnvFix {
+  /** As it is typed in Terminal. */
+  command: string | null
+  /** The same steps for the app to run, without a shell: each a program by its full path and its
+   * arguments. Null when a program it needs was not found. */
+  run: string[][] | null
+  /** `run` written out: what is shown before it is run, and what is run. */
+  run_command: string | null
+  note: string | null
+}
+
+/** The paper's Python, as the backend's `paper.open` (from its files alone) and `env.current` (run and asked) describe it. */
+export interface PythonEnv {
+  python: string | null
+  /** The `python` key of scriptorium.toml as written; null when the paper names none. */
+  setting: string | null
+  /** Named in the paper's settings, or found automatically. */
+  source: 'setting' | 'auto'
+  /** How the automatic choice was arrived at. */
+  why: string
+  kind: EnvKind | null
+  name: string
+  /** "Python 3.12 · .venv (uv)". */
+  label: string
+  prefix: string | null
+  version: string | null
+  exists: boolean
+  /** The environment is a folder of the paper. */
+  in_paper: boolean
+  /** It is the .venv of a uv project (a pyproject.toml beside it). */
+  project: boolean
+  /** What using the environment adds to a process: its bin folder first on PATH, and the variables that name it. */
+  activate: { path: string; vars: Record<string, string> } | null
+  /** The paper has Python cells. Without any it needs nothing of its Python. */
+  cells: boolean
+  needs: { render: EnvNeed[]; figures: EnvNeed[] }
+  /** The interpreter has been run and asked. */
+  checked: boolean
+  /** Nothing needed is missing; null until checked. */
+  ok: boolean | null
+  /** The packages it lacks: for Quarto to run the cells, and for the paper's own figure code. */
+  missing: { render: string[]; figures: string[] }
+  /** What is wrong, in a sentence. */
+  problem: string | null
+  /** The same in two or three words, for the status bar: "lacks 2 packages", "not made yet", "not found". */
+  trouble: string | null
+  fix: EnvFix | null
+  notes: string[]
+  /** Which of the programs a fix is written with are installed. */
+  tools: { uv: boolean; conda: string | null }
+}
+
+/** An environment that can be chosen. */
+export interface EnvRow {
+  python: string
+  kind: EnvKind
+  name: string
+  label: string
+  version: string | null
+  prefix: string | null
+  exists: boolean
+  in_paper: boolean
+  /** What choosing it writes as the paper's `python` setting. */
+  setting: string
+  /** It is the one in use. */
+  current: boolean
+}
+
+export interface EnvGroup {
+  id: 'paper' | 'conda' | 'other'
+  title: string
+  envs: EnvRow[]
+  /** Why conda itself could not be asked, when the list was put together from the disk. */
+  note?: string | null
+}
+
+/** The answer to `env.list`. */
+export interface EnvList {
+  current: string | null
+  setting: string | null
+  source: 'setting' | 'auto'
+  /** What a paper with no setting gets. */
+  auto: { python: string | null; why: string; label: string }
+  groups: EnvGroup[]
+  tools: { uv: boolean; conda: string | null }
+}
+
+/** The answer to `fig.run`: what the cell drew and how long it took, or how it failed. */
+export interface FigRun {
+  label: string
+  python: string | null
+  /** The pictures, as paths from the paper's folder. */
+  images: string[]
+  seconds?: number
+  /** It took longer than the paper's `max_cell_seconds`. */
+  slow?: boolean
+  limit_seconds?: number
+  warnings?: string[]
+  error?: string
+  exit?: number
+  /** The end of what a failed cell wrote: its traceback. */
+  tail?: string
+}
+
+/** One finding of `scriptorium doctor`. */
+export interface DoctorItem {
+  level: 'ok' | 'fix' | 'note'
+  text: string
+  /** What it is about: the paper as a whole, its figure cells, or the repository. */
+  group: 'paper' | 'figures' | 'repo'
+}
+
+export interface DoctorReport {
+  items: DoctorItem[]
+  /** The paper has Python cells; until it does, what is said about figure cells is for later. */
+  cells: boolean
+}
+
+// ---------------------------------------------------------------------------
+// A new paper
+// ---------------------------------------------------------------------------
+
+/** A kind of paper `scriptorium new` can make: the generic preprint, or one for a journal. */
+export interface NewPaperTemplate {
+  /** The `journal` answer that chooses it. */
+  id: string
+  name: string
+  full_name?: string
+  short_name?: string
+  publisher?: string
+  /** `personal` for a journal the author added (Journals…): the paper is made for its publisher,
+   * then made the journal's. */
+  origin?: string
+}
+
+/** What the New Paper window offers, as `scriptorium new --describe` says it, with the conda
+ * environments on this Mac and the folder to offer first. */
+export interface NewPaperOffer {
+  templates: NewPaperTemplate[]
+  defaults: Record<string, string | boolean | null>
+  /** What the template says each field is for. */
+  help: Record<string, string>
+  /** git's own idea of who the author is. */
+  identity: { author_name?: string; author_email?: string }
+  /** The answers the folder's layout depends on: the tree is asked for again only when one changes. */
+  layout_keys: string[]
+  tools: { uv: boolean; git: boolean; git_lfs: boolean }
+  conda: EnvRow[]
+  parent: string
+}
+
+/** The New Paper window's fields. */
+export interface NewPaperAnswers {
+  /** The template: a `journal` id. */
+  journal: string
+  title: string
+  /** The folder the paper's own folder is made in, and that folder's name. */
+  parent: string
+  folder: string
+  journal_name: string
+  author_name: string
+  author_email: string
+  author_orcid: string
+  affiliation: string
+  /** The senior or corresponding author, when that is someone else. */
+  pi_name: string
+  pi_email: string
+  include_si: boolean
+  use_lfs: boolean
+  /** A new uv environment in the paper's folder, a conda environment of this Mac, or decided later. */
+  python: 'uv' | 'conda' | 'later'
+  python_version: string
+  /** The conda environment, as the paper's `python` setting names it (`conda:NAME`). */
+  conda: string
+  /** Build the uv environment now (it downloads packages), or leave `uv sync` for later. */
+  build: boolean
+}
+
+/** What is in the new paper's folder once `scriptorium new` has stopped. */
+export interface NewPaperMade {
+  /** The folder is there with something in it. */
+  folder: boolean
+  /** The paper's files were written. */
+  paper: boolean
+  /** Its uv environment was built. */
+  environment: boolean
+  /** The first commit was made. */
+  commit: boolean
+}
+
+export interface NewPaperResult {
+  ok: boolean
+  code: number | null
+  /** The author stopped it. */
+  stopped: boolean
+  path: string
+  /** Why nothing was run, when nothing was. */
+  error: string | null
+  made: NewPaperMade
 }
 
 /** A round of a coauthor's comments, as `ledger.rounds` lists it. */
@@ -381,6 +606,138 @@ export type RenderStatus = 'idle' | 'queued' | 'rendering' | 'ok' | 'failed'
 export interface RenderJob {
   doc: string
   format: RenderFormat
+  /** For a PDF: the format to set it in, an id from `format.list` (a journal in one of its layouts).
+   * Absent, or `preprint`, is the paper's own PDF format. */
+  style?: string
+}
+
+/** The paper's own PDF format, as `format.list` names it. */
+export const PREPRINT = 'preprint'
+
+/** A way the paper can be typeset, as the backend's `format.list` gives it: the paper's own preprint
+ * PDF, or a journal in one of its layouts. */
+export interface PaperFormat {
+  id: string
+  /** The journal's short name, or "Preprint". */
+  label: string
+  /** The layout in a few words. */
+  detail: string
+  journal: string | null
+  journal_name?: string
+  short_name?: string | null
+  publisher?: string | null
+  layout: string | null
+  /** The journal the paper's settings name; `family`: a journal of the publisher they name. */
+  own: boolean
+  family: boolean
+  /** The layout a submission bundle is built in. */
+  sends?: boolean
+  /** Whether this Mac's LaTeX can set it; `missing` says what it lacks (file names, or a sentence). */
+  available: boolean
+  missing: string[]
+  /** Why a journal's definition cannot be used at all, in words: shown in place of `missing`. */
+  problem?: string | null
+}
+
+/** A journal the backend knows, as `journal.list` gives it. */
+export interface JournalRow {
+  key: string
+  name: string
+  short_name: string | null
+  publisher: string | null
+  /** How it is typeset: ACS's achemso class, RSC's layout, a Quarto format the author brought; null for a definition that cannot be used. */
+  kind: 'achemso' | 'rsc' | 'quarto' | null
+  /** The same in a few words. */
+  typeset: string | null
+  family: string | null
+  /** Comes with Scriptorium, is in the author's own folder of journals, or is a file of the paper's. */
+  origin: 'shipped' | 'personal' | 'paper'
+  source: string | null
+  /** The paper's journal. */
+  own: boolean
+  layouts: string[]
+  sends: string | null
+  available: boolean
+  missing: string[]
+  /** Why the definition cannot be used, in words. */
+  problem: string | null
+  removable: boolean
+  figure?: Record<string, unknown>
+}
+
+export interface JournalList {
+  journals: JournalRow[]
+  /** The author's own folder of journals. */
+  folder: string
+  paper: { journal: string | null; file: string | null; problem: string | null }
+}
+
+/** A journal of the American Chemical Society as the installed achemso class knows it. */
+export interface AcsJournal {
+  code: string
+  /** Its abbreviated title. */
+  name: string
+  types: string[]
+  /** Its key and origin, when it is a journal here already. */
+  key: string | null
+  origin?: string | null
+}
+
+export interface AcsList {
+  achemso: string | null
+  journals: AcsJournal[]
+  /** That there is no achemso class, when there is none. */
+  problem: string | null
+}
+
+/** One way of adding a journal, as `journal.add` takes it. */
+export type JournalSource = { acs: string } | { rsc: string } | { file: string } | { extension: string; to?: string; fetch?: boolean }
+
+export interface JournalAdded {
+  key: string
+  source: string
+  journal: JournalRow
+  notes: string[]
+}
+
+/** The answer to `journal.use`: what the paper's journal is now, and where its figure sizes and the journal's differ. */
+export interface JournalUse {
+  journal: string | null
+  was: string | null
+  changed: boolean
+  figure: {
+    /** The sizes the paper's figure cells draw at: its own, from scriptorium.toml. None: they draw at the figure helpers' defaults. */
+    paper?: Record<string, unknown>
+    /** The journal's own sizes. */
+    journal?: Record<string, unknown>
+    /** The sizes the paper keeps, where they are not the journal's. */
+    kept: Record<string, { paper: unknown; journal: unknown }>
+    /** The sizes that were rewritten to the journal's. */
+    written: Record<string, { from: unknown; to: unknown }>
+  }
+  notes: string[]
+}
+
+/** The answer to `format.prepare`: what to run in the folder to get each document in the format. */
+export interface PreparedFormat {
+  format: string
+  to: string
+  documents: { path: string; role: string; args: string[]; output: string; own?: boolean }[]
+  notes: string[]
+  missing: string[]
+}
+
+/** The answer to `export.run`: the bundle a journal is sent, and what was checked of it. */
+export interface ExportResult {
+  journal: string
+  format: string
+  folder: string
+  zip: string | null
+  files: string[]
+  checks: { ok: boolean; what: string }[]
+  /** What is left to fix in a bundle that was written. */
+  problems: string[]
+  notes: string[]
 }
 
 /** Where one document stands in one format. A failed render keeps the last good output. */
@@ -418,18 +775,23 @@ export interface Layout {
   sidebarWidth: number
   dockWidth: number
   marginWidth: number
+  /** The assistant's pane, at the window's right edge. */
+  chatWidth: number
   sidebarOpen: boolean
   dockOpen: boolean
   marginOpen: boolean
+  chatOpen: boolean
   logOpen: boolean
-  /** What the right pane shows: the rendered paper, the reply to a round, or the chat with the assistant. */
-  dockTab: 'paper' | 'reply' | 'chat'
+  /** What the dock shows: the rendered paper, or the reply to a round. The assistant has a pane of its own beside it. */
+  dockTab: 'paper' | 'reply'
 }
 
 export interface PaperMemory {
   open: string[]
   active: string | null
   previewDoc: string | null
+  /** The format the PDF was last set in (a `format.list` id). */
+  pdfStyle?: string | null
 }
 
 export interface Settings {
@@ -473,9 +835,17 @@ export type MenuAction =
   | 'update-reply'
   | 'build-diff'
   | 'show-chat'
+  | 'toggle-chat'
   | 'new-chat'
   | 'render-html'
   | 'render-pdf'
+  | 'run-cell'
+  | 'new-paper'
+  | 'export-submission'
+  | 'show-python'
+  | 'show-checks'
   | 'save-all-and-close'
 
-export const renderKey = (job: RenderJob): string => `${job.doc}:${job.format}`
+/** One key for each thing rendered: a document in a format, and for a PDF set as a journal, in which. */
+export const renderKey = (job: RenderJob): string =>
+  `${job.doc}:${job.format}` + (job.format === 'pdf' && job.style && job.style !== PREPRINT ? `:${job.style}` : '')

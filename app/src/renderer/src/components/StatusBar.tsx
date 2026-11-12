@@ -6,13 +6,18 @@ import { currentAssistant } from '../lib/assistants'
 import { money } from '../lib/transcript'
 import { describeReply, summarize } from '../lib/replyStatus'
 import { showReply } from '../reply'
-import { useStore } from '../store'
+import { previewJob, set, useStore } from '../store'
+import { ExportDialog } from './ExportDialog'
+import { JournalsDialog } from './JournalsDialog'
 import { CloseIcon } from './icons'
+import { ChecksDialog, DoctorStatusItem, EnvStatusItem, PythonDialog } from './PythonPanel'
 
 function RenderStatus() {
-  const doc = useStore((s) => s.previewDoc)
   const format = useStore((s) => s.previewFormat)
-  const state = useStore((s) => (doc ? s.renders[renderKey({ doc, format })] : undefined))
+  const state = useStore((s) => {
+    const job = previewJob(s)
+    return job ? s.renders[renderKey(job)] : undefined
+  })
   const logOpen = useStore((s) => s.layout.logOpen)
   const what = format === 'html' ? 'Preview' : 'PDF'
   const status = state?.status ?? 'idle'
@@ -95,31 +100,45 @@ export function StatusBar() {
   const active = useStore((s) => s.active)
   const notice = useStore((s) => s.notice)
   const tone = useStore((s) => s.noticeTone)
+  const envOpen = useStore((s) => s.envOpen)
+  const checksOpen = useStore((s) => s.checksOpen)
   return (
-    <footer className="statusbar">
-      <RenderStatus />
-      {notice && (
-        <span className="status-item status-notice" data-tone={tone} role={tone === 'error' ? 'alert' : 'status'}>
-          {notice}
-        </span>
-      )}
-      <span className="spacer" />
-      <ChatStatusItem />
-      <ReplyStatusItem />
-      <BackendStatusItem />
-      {active && cursor && (
-        <span className="status-item">
-          Ln {cursor.line}, Col {cursor.column}
-        </span>
-      )}
-    </footer>
+    <>
+      <footer className="statusbar">
+        <RenderStatus />
+        {notice && (
+          <span className="status-item status-notice" data-tone={tone} role={tone === 'error' ? 'alert' : 'status'}>
+            {notice}
+          </span>
+        )}
+        <span className="spacer" />
+        <ChatStatusItem />
+        <ReplyStatusItem />
+        <DoctorStatusItem />
+        <EnvStatusItem />
+        <BackendStatusItem />
+        {active && cursor && (
+          <span className="status-item">
+            Ln {cursor.line}, Col {cursor.column}
+          </span>
+        )}
+      </footer>
+      {/* the dialogs these items open: they cover the window, wherever they are drawn from */}
+      <ExportDialog />
+      <JournalsDialog />
+      {envOpen && <PythonDialog />}
+      {checksOpen && <ChecksDialog />}
+    </>
   )
 }
 
 export function LogDrawer() {
   const doc = useStore((s) => s.previewDoc)
   const format = useStore((s) => s.previewFormat)
-  const key = doc ? renderKey({ doc, format }) : ''
+  const key = useStore((s) => {
+    const job = previewJob(s)
+    return job ? renderKey(job) : ''
+  })
   const log = useStore((s) => s.logs[key] ?? '')
   const failure = useStore((s) => (s.renders[key]?.status === 'failed' ? s.renders[key].error : undefined))
   const height = 260
@@ -128,6 +147,32 @@ export function LogDrawer() {
     if (body.current) body.current.scrollTop = body.current.scrollHeight
   }, [log])
   const name = (f: RenderFormat): string => (f === 'html' ? 'preview' : 'PDF')
+  // a command run for the author (the fix for the paper's Python) prints here too, until it is put away
+  const task = useStore((s) => s.taskLog)
+  const taskRunning = useStore((s) => s.taskRunning)
+  const taskBody = useRef<HTMLPreElement>(null)
+  useEffect(() => {
+    if (taskBody.current) taskBody.current.scrollTop = taskBody.current.scrollHeight
+  }, [task])
+  if (task !== null) {
+    return (
+      <section className="log" style={{ height }} aria-label="Command output">
+        <header className="log-bar">
+          <span>{taskRunning ? 'Running the command…' : 'The command’s output'}</span>
+          <span className="spacer" />
+          <button className="link" disabled={taskRunning} title="Put this away and show the render log" onClick={() => set({ taskLog: null })}>
+            Show the render log
+          </button>
+          <button className="icon-button" aria-label="Close the log" onClick={() => setLayout({ logOpen: false })}>
+            <CloseIcon />
+          </button>
+        </header>
+        <pre className="log-body" ref={taskBody}>
+          {task || 'Starting…'}
+        </pre>
+      </section>
+    )
+  }
   return (
     <section className="log" style={{ height }} aria-label="Render log">
       <header className="log-bar">

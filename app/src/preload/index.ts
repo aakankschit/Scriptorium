@@ -13,6 +13,9 @@ import type {
   FileContent,
   InitialState,
   MenuAction,
+  NewPaperAnswers,
+  NewPaperOffer,
+  NewPaperResult,
   PaperInfo,
   RenderJob,
   RenderState,
@@ -39,6 +42,36 @@ const api = {
   read: (path: string): Promise<FileContent> => ipcRenderer.invoke('fs:read', path),
   write: (path: string, text: string): Promise<FileContent> => ipcRenderer.invoke('fs:write', path, text),
   image: (path: string): Promise<string> => ipcRenderer.invoke('fs:image', path),
+  /** The picture a figure line places (`written` is the path on the line, `file` the source file it is in), sized for the editor. */
+  figure: (written: string, file: string): Promise<{ path: string; url: string } | null> => ipcRenderer.invoke('fs:figure', written, file),
+  /** Ask the backend what the paper is made of again, and give back what it says. */
+  refreshPaper: (): Promise<PaperInfo> => ipcRenderer.invoke('paper:refresh'),
+  /** Choose a journal's definition file, or the folder of a Quarto journal format. */
+  pickJournal: (kind: 'file' | 'folder'): Promise<string | null> => ipcRenderer.invoke('journal:pick', kind),
+  pickExportFolder: (from: string): Promise<string | null> => ipcRenderer.invoke('export:pick-folder', from),
+  /** The MANIFEST.txt of a submission bundle the backend has written. */
+  exportManifest: (folder: string): Promise<string> => ipcRenderer.invoke('export:manifest', folder),
+  showInFinder: (file: string): Promise<void> => ipcRenderer.invoke('shell:show', file),
+  /** What the backend prints while it works on a slow call. */
+  onBackendLog: (fn: (text: string) => void) => on('backend:log', fn),
+  /** What a new paper can be asked for: the templates, the defaults, the conda environments here. */
+  newPaperOffer: (): Promise<NewPaperOffer> => ipcRenderer.invoke('new:offer'),
+  /** The files the answers would make, from the backend's template. Nothing is written. */
+  newPaperTree: (answers: NewPaperAnswers): Promise<string[]> => ipcRenderer.invoke('new:tree', answers),
+  /** What is in the way of making a paper in `parent/name`, or null. */
+  newPaperCheck: (parent: string, name: string): Promise<string | null> => ipcRenderer.invoke('new:check', parent, name),
+  pickNewPaperParent: (from: string): Promise<string | null> => ipcRenderer.invoke('new:pick-parent', from),
+  /** Make the paper. What `scriptorium new` prints arrives through `onNewPaperLog`. */
+  createPaper: (answers: NewPaperAnswers): Promise<NewPaperResult> => ipcRenderer.invoke('new:create', answers),
+  stopCreatingPaper: (): Promise<void> => ipcRenderer.invoke('new:stop'),
+  onNewPaperLog: (fn: (text: string) => void) => on('new:log', fn),
+  /** Run the command that fixes the paper's Python: `shown` is that command as the author was shown it, and
+   * nothing else is run. What it prints arrives through `onTaskLog`. Its exit code. */
+  runFix: (shown: string): Promise<number | null> => ipcRenderer.invoke('env:fix', shown),
+  /** Put text on the clipboard (a command to paste into Terminal). */
+  copy: (text: string): Promise<void> => ipcRenderer.invoke('clipboard:write', text),
+  /** Choose an interpreter's file, for a Python the app did not find itself. */
+  pickInterpreter: (): Promise<string | null> => ipcRenderer.invoke('env:pick'),
   render: (job: RenderJob): Promise<void> => ipcRenderer.invoke('render:request', job),
   renderLog: (key: string): Promise<string> => ipcRenderer.invoke('render:log', key),
   backendCall: <T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> =>
@@ -78,6 +111,7 @@ const api = {
   onChanges: (fn: (changes: FileChange[]) => void) => on('fs:changed', fn),
   onRenderState: (fn: (state: RenderState) => void) => on('render:state', fn),
   onRenderLog: (fn: (key: string, text: string, fresh: boolean) => void) => on('render:log', fn),
+  onTaskLog: (fn: (text: string, fresh: boolean) => void) => on('task:log', fn),
   onBackend: (fn: (status: BackendStatus) => void) => on('backend:status', fn),
   onMenu: (fn: (action: MenuAction) => void) => on('menu', fn),
 }

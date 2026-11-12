@@ -1,6 +1,7 @@
 /** How a round's reply is described: one line for the Reply pane and the status bar. */
 
 import type { GoogleStatus, ReplyRound, TroubleKind } from '@shared/types'
+import { unwrapped } from './errors'
 
 export type ReplyTone = 'idle' | 'ok' | 'busy' | 'failed'
 
@@ -17,8 +18,7 @@ export interface SyncLike {
 
 /** A backend message as a sentence: without its "error:" label and its command-line advice. */
 export function plain(message: string): string {
-  return message
-    .replace(/^Error invoking remote method '[^']+': (Error: |RpcFailure: )?/, '')
+  return unwrapped(message)
     .replace(/^error: /, '')
     .replace(/: scriptorium google login.*$/s, '')
     .replace(/\. Run `scriptorium google login[^`]*`.*$/s, '')

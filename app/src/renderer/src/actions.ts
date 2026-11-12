@@ -2,11 +2,16 @@
  * components call these; the state they change is in the store. */
 
 import { renderKey, type FileChange, type Layout, type MenuAction, type PaperInfo, type RenderFormat } from '@shared/types'
-import { listenToChat, loadChat, newChat, showChat } from './chat'
+import { listenToChat, loadChat, newChat, showChat, toggleChat } from './chat'
 import { editor } from './editor/controller'
+import { refreshThumbs, resetFigures, runCellAtCursor } from './figures'
+import { listenToExport, loadFormats, openExport } from './formats'
+import { listenToNewPaper, openNewPaper } from './newPaper'
+import { checkPaperSoon, environmentDescribed, loadEnvironment, lookOnReturn, openChecks, openPython } from './python'
 import { buildDiff, resetReply, showReply, updateNow } from './reply'
 import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate } from './reviews'
-import { allFiles, DEFAULT_LAYOUT, documentOf, get, set } from './store'
+import { allFiles, DEFAULT_LAYOUT, documentOf, get, previewJob, set } from './store'
+import { unwrapped } from './lib/errors'
 
 const api = window.api
 let stopListening: (() => void)[] = []
@@ -17,7 +22,7 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined
 function message(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e)
   // Electron wraps errors from the main process in its own preamble
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+  return unwrapped(text)
 }
 
 /** Say something in the status bar for a few seconds: a failure, or (`info`) what was just done. */
@@ -42,14 +47,22 @@ export async function boot(): Promise<void> {
   stopListening = [
     api.onInfo((info) => void onInfo(info)),
     api.onChanges((changes) => void onChanges(changes)),
-    api.onRenderState((state) => set((s) => ({ renders: { ...s.renders, [renderKey(state)]: state } }))),
+    api.onRenderState((state) => {
+      set((s) => ({ renders: { ...s.renders, [renderKey(state)]: state } }))
+      // a render runs the figure cells, which write the figure files again
+      if (state.status === 'ok') refreshThumbs()
+    }),
     api.onRenderLog((key, text, fresh) =>
       set((s) => ({ logs: { ...s.logs, [key]: ((fresh ? '' : (s.logs[key] ?? '')) + text).slice(-400_000) } })),
     ),
     api.onBackend((backend) => set({ backend })),
+    api.onTaskLog((text, fresh) => set((s) => ({ taskLog: ((fresh ? '' : (s.taskLog ?? '')) + text).slice(-200_000) }))),
     api.onMenu((action) => void onMenu(action)),
     editor.onChange((path) => onEdit(path)),
     ...listenToChat(),
+    onWindowFocus(lookOnReturn),
+    listenToNewPaper(),
+    listenToExport(),
   ]
   if (initial.paper) await openPaper(initial.paper)
   else set({ phase: 'welcome' })
@@ -58,6 +71,11 @@ export async function boot(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Papers
 // ---------------------------------------------------------------------------
+
+function onWindowFocus(fn: () => void): () => void {
+  window.addEventListener('focus', fn)
+  return () => window.removeEventListener('focus', fn)
+}
 
 export async function pickPaper(): Promise<void> {
   const folder = await api.pickPaper()
@@ -80,13 +98,21 @@ async function loadTexts(paths: string[]): Promise<Record<string, string>> {
   return texts
 }
 
+/** Counts the papers asked for in this window. The main process gives the window to the last one asked
+ * for and closes an earlier one that was still opening: its answer, or its failure, is not shown. */
+let openSeq = 0
+
 export async function openPaper(folder: string): Promise<void> {
+  const seq = ++openSeq
   set({ phase: 'opening', openError: null })
   try {
     const opened = await api.openPaper(folder)
+    if (seq !== openSeq) return
     const info = opened.info
     const texts = await loadTexts(allFiles(info))
+    if (seq !== openSeq) return
     editor.closeAll()
+    resetFigures()
     const memory = get().settings?.papers[info.repo]
     const known = new Set(allFiles(info))
     const tabs = (memory?.open ?? []).filter((p) => known.has(p))
@@ -106,6 +132,11 @@ export async function openPaper(folder: string): Promise<void> {
       conflicts: {},
       previewDoc,
       previewFormat: 'html',
+      formats: [],
+      pdfStyle: memory?.pdfStyle || 'preprint',
+      exporting: null,
+      // it marks the last paper's journal, and would write into this one's settings
+      journals: null,
       savedAt: {},
       cursor: null,
       rounds: [],
@@ -115,6 +146,8 @@ export async function openPaper(folder: string): Promise<void> {
       commentFilter: { round: null, status: 'open' },
     })
     resetReply()
+    loadEnvironment(info)
+    void loadFormats()
     void loadChat()
     api.setDirty(0)
     void loadReviews()
@@ -123,7 +156,7 @@ export async function openPaper(folder: string): Promise<void> {
     if (active) await openFile(active)
     if (previewDoc) requestRender('html')
   } catch (e) {
-    set({ phase: 'welcome', openError: message(e) })
+    if (seq === openSeq) set({ phase: 'welcome', openError: message(e) })
   }
 }
 
@@ -136,6 +169,8 @@ async function onInfo(info: PaperInfo): Promise<void> {
     texts: { ...s.texts, ...texts },
     previewDoc: info.documents.some((d) => d.path === s.previewDoc) ? s.previewDoc : (info.documents[0]?.path ?? null),
   }))
+  environmentDescribed(info)
+  void loadFormats()
 }
 
 // ---------------------------------------------------------------------------
@@ -301,15 +336,16 @@ function sourcesChanged(paths: string[]): void {
     if (/(\.bib|\.csl|_quarto\.ya?ml)$/.test(path)) info?.documents.forEach((d) => docs.add(d.path))
   }
   scheduleRelocate(0)
+  checkPaperSoon() // what doctor says of the paper may have changed with it
   if (!docs.size) return
   set((s) => ({ savedAt: { ...s.savedAt, ...Object.fromEntries([...docs].map((d) => [d, now])) } }))
   if (previewDoc && docs.has(previewDoc)) requestRender('html')
 }
 
 export function requestRender(format: RenderFormat): void {
-  const doc = get().previewDoc
-  if (!doc) return
-  api.render({ doc, format }).catch((e) => notify(message(e)))
+  const job = previewJob(get(), format)
+  if (!job) return
+  api.render(job).catch((e) => notify(message(e)))
 }
 
 export function setPreviewDoc(doc: string): void {
@@ -339,7 +375,7 @@ function remember(): void {
   rememberTimer = setTimeout(() => {
     const { info, tabs, active, previewDoc, settings } = get()
     if (!info || !settings) return
-    const papers = { ...settings.papers, [info.repo]: { open: tabs, active, previewDoc } }
+    const papers = { ...settings.papers, [info.repo]: { open: tabs, active, previewDoc, pdfStyle: get().pdfStyle } }
     set({ settings: { ...settings, papers } })
     void api.updateSettings({ papers })
   }, 500)
@@ -354,6 +390,9 @@ async function onMenu(action: MenuAction): Promise<void> {
   switch (action) {
     case 'open-paper':
       await pickPaper()
+      break
+    case 'new-paper':
+      if (phase !== 'loading' && phase !== 'opening') await openNewPaper()
       break
     case 'save':
       await save()
@@ -395,6 +434,9 @@ async function onMenu(action: MenuAction): Promise<void> {
     case 'show-chat':
       if (phase === 'ready') showChat()
       break
+    case 'toggle-chat':
+      if (phase === 'ready') toggleChat()
+      break
     case 'new-chat':
       if (phase === 'ready') {
         showChat()
@@ -414,6 +456,18 @@ async function onMenu(action: MenuAction): Promise<void> {
       break
     case 'render-pdf':
       await renderPdf()
+      break
+    case 'run-cell':
+      if (phase === 'ready') await runCellAtCursor()
+      break
+    case 'export-submission':
+      if (phase === 'ready') openExport()
+      break
+    case 'show-python':
+      if (phase === 'ready') openPython()
+      break
+    case 'show-checks':
+      if (phase === 'ready') openChecks()
       break
   }
 }

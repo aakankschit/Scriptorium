@@ -4,17 +4,18 @@
 import type { AppToolName, AssistantId, AssistantInfo, ChatAnswer, ChatEvent, ClaudeAuth, EditPreview } from '@shared/types'
 import { notify, openFile, requestRender, saveAll, setLayout } from './actions'
 import { editor } from './editor/controller'
-import { currentAssistant, currentEffort, currentRow, fixMessage, modelRows, usable } from './lib/assistants'
+import { currentAssistant, currentEffort, currentRow, draftMessage, fixMessage, modelRows, usable } from './lib/assistants'
 import { diffLines } from './lib/diff'
 import { addUser, answered, applyEvent, contextLabel, EMPTY_CHAT, withContext, withPast, type ChatContext, type ChatState } from './lib/transcript'
 import { revealComment } from './reviews'
 import { allFiles, get, set } from './store'
+import { unwrapped } from './lib/errors'
 
 const api = window.api
 
 function message(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+  return unwrapped(text)
 }
 
 function chat(change: (chat: ChatState) => ChatState): void {
@@ -276,16 +277,27 @@ export async function removeKey(): Promise<void> {
 // From the window
 // ---------------------------------------------------------------------------
 
+/** Bring the assistant's pane into view. It sits beside the paper and the reply, so neither is covered. */
 export function showChat(): void {
-  const { layout } = get()
-  if (!layout.dockOpen || layout.dockTab !== 'chat') setLayout({ dockOpen: true, dockTab: 'chat' })
+  if (!get().layout.chatOpen) setLayout({ chatOpen: true })
+}
+
+function focusBox(): void {
+  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat-box textarea')?.focus())
+}
+
+/** Show the assistant's pane, ready to type in, or put it away. */
+export function toggleChat(): void {
+  const open = !get().layout.chatOpen
+  setLayout({ chatOpen: open })
+  if (open) focusBox()
 }
 
 /** Start a message about a review comment: the box is ready, the comment goes along as context. */
 export function askAssistant(commentId: string): void {
   set({ chatComment: commentId })
   showChat()
-  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat-box textarea')?.focus())
+  focusBox()
 }
 
 /** Hand a review comment to the assistant to resolve: Claude through its review-walk skill, the others by the steps. */
@@ -297,6 +309,11 @@ export function fixWithAssistant(commentId: string): void {
     selection: null,
     comment: commentId,
   })
+}
+
+/** Ask the assistant to propose the response to a review comment. It is recorded only when the author agrees. */
+export function draftWithAssistant(commentId: string): void {
+  void sendChat(draftMessage(commentId), { file: get().active, line: null, selection: null, comment: commentId })
 }
 
 // ---------------------------------------------------------------------------

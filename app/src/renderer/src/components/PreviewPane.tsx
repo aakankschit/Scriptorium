@@ -1,11 +1,14 @@
 import type { WebviewTag } from 'electron'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { findSourceLine } from '@shared/textmatch'
-import { renderKey, type RenderFormat, type RenderState } from '@shared/types'
+import { PREPRINT, renderKey, type RenderFormat, type RenderState } from '@shared/types'
 import { openFile, renderPdf, requestRender, setLayout, setPreviewDoc, setPreviewFormat } from '../actions'
 import { editor } from '../editor/controller'
-import { get, set, useStore } from '../store'
-import { LinkIcon, RefreshIcon } from './icons'
+import { choosePdfStyle } from '../formats'
+import { openJournals } from '../journals'
+import { formatName, layoutName, layoutNote, menuGroups, missingWords } from '../lib/formats'
+import { get, previewJob, set, useStore } from '../store'
+import { ChevronIcon, LinkIcon, RefreshIcon } from './icons'
 
 /** How the editor reaches the preview that is showing. */
 export const preview = {
@@ -134,13 +137,92 @@ function showLog(): void {
   setLayout({ logOpen: true })
 }
 
+/** Which format the PDF is set in, and the menu to set it in another: the paper's own, or a journal
+ * in one of its layouts. The list is the backend's; one this Mac's LaTeX cannot set says what it lacks. */
+function FormatMenu() {
+  const formats = useStore((s) => s.formats)
+  const style = useStore((s) => s.pdfStyle)
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: MouseEvent): void => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const key = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('mousedown', away)
+    window.addEventListener('keydown', key)
+    return () => {
+      window.removeEventListener('mousedown', away)
+      window.removeEventListener('keydown', key)
+    }
+  }, [open])
+  if (formats.length < 2) return null
+  const current = formats.find((f) => f.id === style)
+  return (
+    <div className="format-menu" ref={box}>
+      <button className="format-button" aria-haspopup="menu" aria-expanded={open} title={`The PDF is set in ${formatName(current)}. Click to set it as a journal sets it.`} onClick={() => setOpen(!open)}>
+        <span className="format-current">{!current || current.id === PREPRINT ? 'Own format' : `${current.label} · ${current.layout} layout`}</span>
+        <ChevronIcon open={open} />
+      </button>
+      {open && (
+        <div className="format-list" role="menu" aria-label="PDF format">
+          {menuGroups(formats).map((group) => (
+            <div key={group.key} className="format-group" role="group" aria-label={group.title}>
+              <div className="format-group-title">
+                {group.title}
+                {group.own && <span className="pick-state ready">this paper’s journal</span>}
+              </div>
+              {group.formats.map((f) => (
+                <button
+                  key={f.id}
+                  role="menuitemradio"
+                  aria-checked={f.id === style}
+                  className={'format-item' + (f.id === style ? ' on' : '')}
+                  disabled={!f.available}
+                  onClick={() => {
+                    setOpen(false)
+                    void choosePdfStyle(f.id)
+                  }}
+                >
+                  <span className="format-item-title">{layoutName(f)}</span>
+                  <span className="format-item-note">{f.available ? layoutNote(f) : missingWords(f)}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+          <div className="format-group">
+            <button
+              role="menuitem"
+              className="format-item"
+              onClick={() => {
+                setOpen(false)
+                openJournals()
+              }}
+            >
+              <span className="format-item-title">Journals…</span>
+              <span className="format-item-note">Add a journal, or choose this paper’s</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function PreviewPane() {
   const info = useStore((s) => s.info)
   const doc = useStore((s) => s.previewDoc)
   const format = useStore((s) => s.previewFormat)
   const syncScroll = useStore((s) => s.syncScroll)
   const html = useStore((s) => (doc ? s.renders[renderKey({ doc, format: 'html' })] : undefined))
-  const pdf = useStore((s) => (doc ? s.renders[renderKey({ doc, format: 'pdf' })] : undefined))
+  const pdfStyle = useStore((s) => s.pdfStyle)
+  const pdf = useStore((s) => {
+    const job = previewJob(s, 'pdf')
+    return job ? s.renders[renderKey(job)] : undefined
+  })
   const savedAt = useStore((s) => (doc ? (s.savedAt[doc] ?? 0) : 0))
   const state = format === 'html' ? html : pdf
   const busy = state?.status === 'rendering' || state?.status === 'queued'
@@ -168,6 +250,7 @@ export function PreviewPane() {
           ]}
           onChange={setPreviewFormat}
         />
+        {format === 'pdf' && <FormatMenu />}
         <span className="dock-status" data-status={state?.status ?? 'idle'}>
           {describe(state)}
         </span>
@@ -207,7 +290,7 @@ export function PreviewPane() {
 
       <div className="dock-body">
         <Viewer key={'html:' + doc} output={html?.output} version={html?.outputVersion ?? 0} format="html" hidden={format !== 'html'} follow />
-        <Viewer key={'pdf:' + doc} output={pdf?.output} version={pdf?.outputVersion ?? 0} format="pdf" hidden={format !== 'pdf'} />
+        <Viewer key={'pdf:' + doc + ':' + pdfStyle} output={pdf?.output} version={pdf?.outputVersion ?? 0} format="pdf" hidden={format !== 'pdf'} />
         {!state?.output && (
           <div className="empty">
             {state?.status === 'failed' ? (

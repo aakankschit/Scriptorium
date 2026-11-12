@@ -7,8 +7,8 @@ import { applyUnifiedDiff, appPrompt, readOnlyCommand, withoutContext } from '..
 import { claudeEnv, runsOn } from '../src/main/claude'
 import { changePreview, codexModels, codexRunsOn, pastOf } from '../src/main/codex'
 import { describeLocal } from '../src/main/ollama'
-import { SettingsStore } from '../src/main/settings'
-import { currentAssistant, currentEffort, currentRow, effortName, effortNote, fixMessage, modelRows, pickerLabel, standing, usable } from '../src/renderer/src/lib/assistants'
+import { DEFAULT_SETTINGS, layoutNow, SettingsStore } from '../src/main/settings'
+import { currentAssistant, currentEffort, currentRow, draftMessage, effortName, effortNote, fixMessage, modelRows, pickerLabel, standing, usable } from '../src/renderer/src/lib/assistants'
 import { JsonRpcClient } from '../src/shared/jsonrpc'
 import type { AssistantInfo, ChatModel, ChatStatus } from '../src/shared/types'
 
@@ -146,6 +146,30 @@ describe('choosing the assistant, the model and the effort', () => {
     expect(steps).toMatch(/scriptorium ledger set DM2\.42 --status applied --response/)
     expect(steps).not.toMatch(/skill/)
   })
+
+  it('asks for a response to be proposed first, and recorded only on a yes', () => {
+    const asked = draftMessage('DM2.42')
+    expect(asked).toMatch(/^Draft my response to review comment DM2\.42:/)
+    expect(asked).toMatch(/Show me the wording first/)
+    expect(asked).toMatch(/record it \(scriptorium ledger set DM2\.42 --response "\.\.\."\) only when I agree\.$/)
+    expect(asked).not.toMatch(/\n/) // one short paragraph: it shows in the chat as the author's message
+  })
+})
+
+describe('the window’s layout, as saved', () => {
+  it('gives the assistant its own pane, open, in a layout saved before it had one', () => {
+    const before = { sidebarWidth: 250, dockWidth: 600, marginWidth: 300, sidebarOpen: false, dockOpen: true, marginOpen: true, logOpen: false }
+    // whoever had the chat showing as the right pane's tab (under either of its old names) has it showing still
+    for (const tab of ['chat', 'claude']) {
+      expect(layoutNow({ ...before, dockTab: tab })).toEqual({ ...before, chatWidth: DEFAULT_SETTINGS.layout.chatWidth, chatOpen: true, dockTab: 'paper' })
+    }
+    expect(layoutNow({ ...before, dockTab: 'reply' })).toMatchObject({ dockTab: 'reply', dockWidth: 600, chatOpen: true })
+    expect(layoutNow(undefined)).toEqual(DEFAULT_SETTINGS.layout)
+  })
+
+  it('keeps the assistant put away where it was put away', () => {
+    expect(layoutNow({ chatOpen: false, chatWidth: 420, dockTab: 'paper' })).toMatchObject({ chatOpen: false, chatWidth: 420, dockTab: 'paper' })
+  })
 })
 
 describe('what every assistant is started with', () => {
@@ -174,6 +198,10 @@ describe('what every assistant is started with', () => {
     expect(appPrompt(true)).toMatch(/open_location/)
     expect(appPrompt(false)).not.toMatch(/open_location/)
     expect(appPrompt(false)).toMatch(/scriptorium ledger show/)
+    // every assistant is told what else the author has in the window, and where each kind of text is changed
+    expect(appPrompt(false)).toMatch(/never edit the Google Doc/)
+    expect(appPrompt(false)).toMatch(/\{python\} cells/)
+    expect(appPrompt(false)).toMatch(/scriptorium fig run FILE LABEL/)
   })
 
   it('lets through, unasked, only commands that plainly read', () => {
@@ -181,6 +209,13 @@ describe('what every assistant is started with', () => {
       expect(readOnlyCommand(ok), ok).toBe(true)
     }
     for (const no of ['git commit -m x', 'git status; rm -rf .', 'git diff > out.txt', 'git diff --output=out.txt', 'scriptorium ledger set DM2.42 --status applied', 'git log && curl example.com', 'git status $(whoami)', "zsh -lc 'git status | tee x'", 'cat paper.qmd', '']) {
+      expect(readOnlyCommand(no), no).toBe(false)
+    }
+    // looking at the figure cells and at the paper's Python is free; running a cell or choosing a Python is asked about
+    for (const ok of ['scriptorium fig list sections/_results.qmd', 'scriptorium env', 'scriptorium env list', 'scriptorium env --json', "zsh -lc 'scriptorium env list --json'"]) {
+      expect(readOnlyCommand(ok), ok).toBe(true)
+    }
+    for (const no of ['scriptorium fig run sections/_results.qmd fig-demo', 'scriptorium env use conda:TACTICS', 'scriptorium env use ""', 'scriptorium env; rm x', 'scriptorium fig']) {
       expect(readOnlyCommand(no), no).toBe(false)
     }
   })
@@ -337,12 +372,13 @@ describe('being asked, as well as asking, over JSON-RPC', () => {
 })
 
 describe('settings saved before there were several assistants', () => {
-  it('are read as Claude, with the chat’s tab under its new name', () => {
+  it('are read as Claude, with the chat that was a tab now a pane, open', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-settings-'))
     const file = path.join(dir, 'settings.json')
     writeFileSync(file, JSON.stringify({ layout: { dockTab: 'claude', dockWidth: 600 }, claudeModel: 'claude-opus-5-5', claudeSessions: {}, recent: ['/p'] }))
     const settings = new SettingsStore(file).get()
-    expect(settings.layout.dockTab).toBe('chat')
+    expect(settings.layout.dockTab).toBe('paper')
+    expect(settings.layout.chatOpen).toBe(true)
     expect(settings.layout.dockWidth).toBe(600)
     expect(settings.assistant).toBe('claude')
     expect(settings.choices.chatgpt).toEqual({ model: null, effort: null })

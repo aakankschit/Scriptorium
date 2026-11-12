@@ -12,7 +12,8 @@ test.describe('Who the author talks to', () => {
   const box = (): Locator => page.locator('.chat-box textarea')
   const said = (): Locator => page.locator('.chat-items .said.claude')
   const ask = (): Locator => page.locator('.chat-items .ask')
-  const tab = (name: string): Locator => page.locator('.dock-tabs button', { hasText: name })
+  /** Who the assistant's pane says is being talked to. */
+  const who = (): Locator => page.locator('.assistant-head .assistant-name')
   const results = (): string => readFileSync(path.join(paper, 'sections/_results.qmd'), 'utf8')
   const note = (name: string): Record<string, any> => JSON.parse(readFileSync(path.join(running.agents, name), 'utf8'))
 
@@ -21,7 +22,7 @@ test.describe('Who the author talks to', () => {
     running = await launch(paper, undefined, options)
     page = running.page
     await expect(page.locator('.round-row')).toContainText('3 open', { timeout: 60_000 })
-    await tab('Claude').click()
+    await expect(who()).toHaveText('Claude')
   }
 
   async function send(text: string): Promise<void> {
@@ -94,7 +95,7 @@ test.describe('Who the author talks to', () => {
   test('ChatGPT, through Codex: on its own sign-in, with its models, and every change waiting for a say', async () => {
     await open({ claude: { plan: 'Claude Max' }, codex: true })
     const panel = await choose('ChatGPT')
-    await expect(tab('ChatGPT')).toBeVisible() // the tab is named for who is being talked to
+    await expect(who()).toHaveText('ChatGPT') // the pane is named for who is being talked to
     await expect(panel.getByRole('radio', { name: /^ChatGPT/ })).toContainText('Runs on your ChatGPT Plus plan, through Codex.')
     // Codex's own models and effort levels, with what Codex says of them
     await expect(panel.getByRole('radiogroup', { name: 'Model' }).getByRole('radio')).toHaveText([/^GPT-SolThe workhorse\.$/, /^GPT-LunaFast and light\.$/])
@@ -138,7 +139,7 @@ test.describe('Who the author talks to', () => {
 
     // going back to Claude ends this chat: a chat is with one assistant
     await choose('Claude')
-    await expect(tab('Claude')).toBeVisible()
+    await expect(who()).toHaveText('Claude')
     await expect(page.locator('.chat-items .said')).toHaveCount(0)
     const saved = JSON.parse(readFileSync(path.join(running.userData, 'settings.json'), 'utf8'))
     expect(saved.assistant).toBe('claude')
@@ -149,7 +150,7 @@ test.describe('Who the author talks to', () => {
     await open({ claude: { plan: 'Claude Max' }, acp: true })
     await choose('Gemini')
     await page.locator('.chat-items').click({ position: { x: 5, y: 5 } })
-    await expect(tab('Gemini')).toBeVisible()
+    await expect(who()).toHaveText('Gemini')
     await send('hello')
     // the protocol has no place for standing instructions: they went ahead of the first message
     await expect(said().last()).toContainText('You said: hello (g-flash, medium thinking, told about the app)')

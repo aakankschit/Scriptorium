@@ -20,7 +20,7 @@ test.describe('Claude in the window', () => {
     running = await launch(paper, undefined, options)
     page = running.page
     await expect(page.locator('.round-row')).toContainText('3 open', { timeout: 60_000 })
-    await page.locator('.dock-tabs button', { hasText: 'Claude' }).click()
+    await expect(page.locator('.assistant')).toBeVisible() // the assistant has its own pane, beside the paper
     if (!key) return
     await page.getByRole('button', { name: 'Add the API key' }).click()
     await page.locator('#claude-key').fill(KEY)
@@ -136,7 +136,7 @@ test.describe('Claude in the window', () => {
     await expect(ask().locator('.diff-line.add mark')).toHaveText(['all', 'six', 'libraries'])
     // nothing is changed until the author says so, and the tab shows Claude is waiting
     expect(results()).toContain('every library')
-    await expect(page.locator('.dock-tabs .tab-dot.asking')).toBeVisible()
+    await expect(page.locator('.assistant-head .tab-dot.asking')).toBeVisible()
     await expect(page.locator('.status-claude')).toContainText('Claude is waiting for your say')
     // the editor shows the edit where it would land: the file as it would read, the change marked, nothing typed in
     const banner = page.locator('.banner.proposal')
@@ -237,11 +237,14 @@ test.describe('Claude in the window', () => {
 
   test('a comment card hands its comment to Claude', async () => {
     await open()
-    await page.locator('.dock-tabs button', { hasText: 'Paper' }).click()
+    // with the assistant's pane put away, a card's button brings it back
+    await page.getByRole('button', { name: 'Hide the assistant', exact: true }).click()
+    await expect(page.locator('.assistant')).toBeHidden()
     await page.locator('.comment-row', { hasText: 'WJ1.03' }).click()
     const card = page.locator('.margin .card[data-comment="WJ1.03"]')
     await card.getByRole('button', { name: 'Fix with Claude' }).click()
-    await expect(page.locator('.dock-tabs button.on')).toHaveText(/Claude/)
+    await expect(page.locator('.assistant')).toBeVisible()
+    await expect(page.locator('.dock-tabs button.on')).toHaveText('Paper') // and the paper stays where it was
     await expect(page.locator('.said.user .said-text')).toHaveText('Use the scriptorium:review-walk skill for WJ1.03.')
     await expect(claude().last().locator('pre')).toContainText('comment: WJ1.03')
 
@@ -259,14 +262,14 @@ test.describe('Claude in the window', () => {
     await open()
     await send('slow')
     await expect(claude().last()).toContainText('word3')
-    await expect(page.locator('.dock-tabs .tab-dot')).toBeVisible()
+    await expect(page.locator('.assistant-head .tab-dot')).toBeVisible()
     await send('this one waits')
     await expect(page.locator('.said.user.waiting')).toContainText('this one waits')
     await expect(page.locator('.chat-queued')).toHaveText('1 message waiting')
-    await page.getByRole('button', { name: 'Stop' }).click()
+    await page.getByRole('button', { name: 'Stop', exact: true }).click()
     await expect(page.locator('.chat-note', { hasText: 'Stopped.' })).toBeVisible()
     await expect(page.locator('.said.user')).toHaveCount(1)
-    await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
     // the chat is still there for the next message
     await send('after the stop')
     await expect(claude().last()).toContainText('You said: after the stop')

@@ -23,6 +23,7 @@ import { diffCount, diffLines, type DiffLine } from '../lib/diff'
 import { Markdown } from '../lib/markdown'
 import { when } from '../lib/replyStatus'
 import { contextLabel, money, toolName, toolSummary, type ChatItem } from '../lib/transcript'
+import { setLayout } from '../actions'
 import { set, useStore } from '../store'
 import { ChevronIcon, CloseIcon, GearIcon } from './icons'
 
@@ -670,7 +671,7 @@ export function ChatPane() {
   const turn = useStore((s) => s.chat.turnUsd)
   const hasItems = useStore((s) => s.chat.items.length > 0)
   const settingsOpen = useStore((s) => s.chatSettingsOpen)
-  const shown = useStore((s) => s.layout.dockOpen && s.layout.dockTab === 'chat')
+  const shown = useStore((s) => s.layout.chatOpen)
   const a = currentAssistant(status)
   // money is counted only where it is spent by the call: a chat on a plan has no price of its own
   const priced = status?.current === 'claude' && status.claudeAuth === 'key'
@@ -711,5 +712,26 @@ export function ChatPane() {
       )}
       {settingsOpen && <ChatSettings />}
     </section>
+  )
+}
+
+/** The assistant's pane, beside the paper and the reply: who is being talked to, whether they are
+ * at work or waiting for a say, and the chat. */
+export function AssistantPane() {
+  const who = useName()
+  const asking = useStore((s) => s.chat.items.some((item) => item.kind === 'ask' && item.state === 'waiting'))
+  const working = useStore((s) => s.chat.phase === 'running')
+  return (
+    <aside className="dock assistant" aria-label="Assistant">
+      <div className="assistant-head">
+        <span className="assistant-name">{who}</span>
+        {(asking || working) && <span className={'tab-dot' + (asking ? ' asking' : '')} title={asking ? `${who} is waiting for your say` : `${who} is at work`} />}
+        <span className="spacer" />
+        <button className="icon-button" title="Hide the assistant (⌥⌘K)" aria-label="Hide the assistant" onClick={() => setLayout({ chatOpen: false })}>
+          <CloseIcon />
+        </button>
+      </div>
+      <ChatPane />
+    </aside>
   )
 }

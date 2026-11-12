@@ -58,6 +58,31 @@ async function copyIfDifferent(from: string, to: string): Promise<boolean> {
   return true
 }
 
+/** The paper's Quarto extensions. A journal's format is put in the shadow's own (formats.prepare
+ * turns the link into a folder of links to each of the paper's extensions, beside its `scriptorium/`). */
+const EXTENSIONS = '_extensions'
+
+/** Link in `mine` each thing in `real` that it lacks, and unlink what `real` no longer has: an
+ * extension the paper gains after a journal's render reaches the shadow too. What is not a link
+ * (the journal's format) is left. */
+async function linkChildren(real: string, mine: string, report: ShadowReport): Promise<void> {
+  const there = new Set<string>()
+  for (const entry of await fs.readdir(real, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue
+    there.add(entry.name)
+    const to = path.join(mine, entry.name)
+    if (await lstatOrNull(to)) continue
+    await fs.symlink(path.join(real, entry.name), to)
+    report.linked++
+  }
+  for (const entry of await fs.readdir(mine, { withFileTypes: true })) {
+    if (entry.isSymbolicLink() && !entry.name.startsWith('.') && !there.has(entry.name)) {
+      await fs.unlink(path.join(mine, entry.name))
+      report.unlinked++
+    }
+  }
+}
+
 /**
  * Bring the shadow at `shadow` up to date with the paper at `repo`.
  * `targets` are the documents that get rendered, as paths from the paper's folder.
@@ -90,6 +115,9 @@ export async function syncShadow(repo: string, shadow: string, targets: string[]
         if (st?.isSymbolicLink()) {
           if ((await fs.readlink(to)) === from) continue
           await fs.unlink(to)
+        } else if (st?.isDirectory() && !dirRel && name === EXTENSIONS && entry.isDirectory()) {
+          await linkChildren(from, to, report)
+          continue
         } else if (st) {
           continue // something a render made under this name: leave it
         }

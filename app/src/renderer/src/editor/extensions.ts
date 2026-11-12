@@ -31,6 +31,7 @@ import {
 } from '@codemirror/view'
 import { Tag, tags as t } from '@lezer/highlight'
 import type { MarkdownConfig } from '@lezer/markdown'
+import { figureExtension, type FigureSource } from './figures'
 
 const mathTag = Tag.define()
 const DOLLAR = 36
@@ -287,7 +288,8 @@ export interface BufferHooks {
   onLayout: () => void
 }
 
-export function bufferExtensions(path: string, hooks: BufferHooks): Extension {
+/** `figures` gives a Quarto file its Run buttons, cell outputs and figure pictures. */
+export function bufferExtensions(path: string, hooks: BufferHooks, figures?: FigureSource): Extension {
   return [
     lineNumbers(),
     highlightActiveLineGutter(),
@@ -310,6 +312,7 @@ export function bufferExtensions(path: string, hooks: BufferHooks): Extension {
     matchPlugin(includeMatcher),
     flashField,
     commentField,
+    figures && /\.(qmd|md|markdown)$/i.test(path) ? figureExtension(figures) : [],
     theme,
     keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, indentWithTab]),
     EditorView.updateListener.of((update) => {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { _electron, type ElectronApplication, type Page } from '@playwright/test'
@@ -73,6 +73,68 @@ The warmup scores a random sample of the library.
   'scriptorium.toml': 'root = "manuscript.qmd"\n\n[coauthors.WJ]\nname = "Willem Jespers"\nemail = "wj@example.org"\n',
 }
 
+/** What a paper with figure cells has besides: a section with a cell that draws, one that fails, and a
+ * figure placed from a file. The manuscript names the markdown engine, so the preview renders without
+ * Jupyter (its cells are shown, not run): the environments these tests use are stand-ins with no Jupyter. */
+const FIGURE_FILES: Record<string, string> = {
+  'manuscript.qmd': `---
+title: "A paper for testing"
+engine: markdown
+abstract: |
+  Adaptive selection recovers more top compounds than legacy selection.
+---
+
+{{< include sections/_introduction.qmd >}}
+
+{{< include sections/_results.qmd >}}
+
+{{< include sections/_figures.qmd >}}
+`,
+  'sections/_figures.qmd': `# 3. Figures {#sec-figures}
+
+Recovery rises as the window widens.
+
+\`\`\`{python}
+#| label: fig-line
+import matplotlib.pyplot as plt
+fig, ax = plt.subplots()
+ax.plot([1, 2, 3], [2, 4, 8])
+\`\`\`
+
+::: {#fig-broken}
+\`\`\`{python}
+import matplotlib.pyplot as plt
+raise ValueError("no data for the scatter plot")
+\`\`\`
+
+A figure whose cell fails.
+:::
+
+![Scores of the chosen products.](figures/scatter.png){#fig-scatter}
+
+The scores agree across the panel.
+`,
+  '.gitignore': '_output/\n.scriptorium/\n.venv/\n',
+}
+
+/** The stand-ins for Python environments, shared with the backend's tests (tests/standins.py). */
+function standin(...args: string[]): string {
+  return execFileSync('python3', [path.join(REPO_DIR, 'tests', 'standins.py'), ...args], { encoding: 'utf8' }).trim()
+}
+
+/** A real venv in `dir`, without pip and with nothing downloaded. `packages` are made importable: `matplotlib`
+ * as a stand-in that draws a PNG, the rest as empty packages. With `uv` it is marked as uv marks its own.
+ * Returns its interpreter. */
+export function makeVenv(dir: string, options: { uv?: boolean; packages?: string[] } = {}): string {
+  return standin('venv', dir, ...(options.uv ? ['--uv'] : []), '--with', (options.packages ?? []).join(','))
+}
+
+/** A folder laid out like a conda install, with an environment for each name (and its packages), and a
+ * `conda` that lists them and does nothing else. Returns that program, for `launch`'s `conda`. */
+export function makeConda(root: string, envs: Record<string, string[]>): string {
+  return standin('conda', root, ...Object.entries(envs).map(([name, packages]) => `${name}=${packages.join(',')}`))
+}
+
 function git(repo: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
 }
@@ -119,13 +181,21 @@ function ledgerFiles(): Record<string, string | Buffer> {
 }
 
 /** A small prose-only paper in a fresh git repository; with `reviews`, it has a round of comments.
- * With `sent` too, the round records the commit its reviewer read, and the text has been revised since. */
-export function makePaper(options: { reviews?: boolean; sent?: boolean } = {}): string {
+ * With `sent` too, the round records the commit its reviewer read, and the text has been revised since.
+ * With `figures`, it has figure cells, a figure file, and its own environment in .venv: one made by uv,
+ * with (a stand-in for) matplotlib and nothing of Jupyter. */
+export function makePaper(options: { reviews?: boolean; sent?: boolean; figures?: boolean } = {}): string {
   const repo = path.join(mkdtempSync(path.join(os.tmpdir(), 'scriptorium-e2e-')), 'test-paper')
-  for (const [rel, text] of Object.entries({ ...FILES, ...(options.reviews ? ledgerFiles() : {}) })) {
+  const files = { ...FILES, ...(options.figures ? FIGURE_FILES : {}), ...(options.reviews ? ledgerFiles() : {}) }
+  for (const [rel, text] of Object.entries(files)) {
     const file = path.join(repo, rel)
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(file, text)
+  }
+  if (options.figures) {
+    mkdirSync(path.join(repo, 'figures'))
+    copyFileSync(path.join(REPO_DIR, 'tests', 'fixture-paper', 'figures', 'scatter.png'), path.join(repo, 'figures', 'scatter.png'))
+    makeVenv(path.join(repo, '.venv'), { uv: true, packages: ['matplotlib'] })
   }
   git(repo, 'init', '-q', '-b', 'main')
   git(repo, 'add', '-A')
@@ -165,6 +235,14 @@ export interface Running {
   agents: string
   /** The folder the stand-in for Claude writes what it was started with, and its chats. */
   claude: string
+  /** Where the stand-in for the journal formats writes what it was asked (calls.json) and reads what to do (control.json). */
+  formats: string
+}
+
+/** What the stand-in for the journal formats has been asked, in order. */
+export function formatCalls(running: Running): { what: string; [key: string]: unknown }[] {
+  const file = path.join(running.formats, 'calls.json')
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
 }
 
 /** What the stand-in for Claude was last started with. The key itself is never written: only its last four characters. */
@@ -183,6 +261,11 @@ export interface LaunchOptions {
   codex?: boolean | 'signed-out'
   acp?: boolean
   ollama?: number
+  /** Run the backend on stand-ins for the journal formats (tests/serve_fake_formats.py): a made-up journal whose
+   * PDF is the paper's ordinary one with a subtitle, and a bundle that is a few small files. No journal's LaTeX is needed. */
+  formats?: boolean
+  /** The conda program the backend finds (from `makeConda`). Without one, it finds a conda that has no environments. */
+  conda?: string
 }
 
 /** What the stand-in for Google holds: its files with their text, who they are shared with, how many uploads it took. */
@@ -240,6 +323,20 @@ export function rendered(running: Running, file: string): string {
   return path.join(shadows, only ?? 'none', '_output', file)
 }
 
+function testGitConfig(dir: string): string {
+  const file = path.join(dir, 'gitconfig')
+  writeFileSync(file, '[user]\n\tname = Test Author\n\temail = test@example.org\n[init]\n\tdefaultBranch = main\n')
+  return file
+}
+
+/** A conda that answers that there are no environments. */
+function emptyConda(dir: string): string {
+  const conda = path.join(dir, 'conda')
+  writeFileSync(conda, '#!/bin/sh\necho \'{"envs": []}\'\n')
+  chmodSync(conda, 0o755)
+  return conda
+}
+
 export async function launch(paper: string | null, userData?: string, options: LaunchOptions = {}): Promise<Running> {
   const data = userData ?? mkdtempSync(path.join(os.tmpdir(), 'scriptorium-data-'))
   const { SCRIPTORIUM_PAPER: _paper, ELECTRON_RENDERER_URL: _url, ...env } = process.env as Record<string, string>
@@ -252,6 +349,14 @@ export async function launch(paper: string | null, userData?: string, options: L
     writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: command }))
     if (!existsSync(path.join(google, 'control.json'))) googleControl({ google } as Running, {})
     if (options.google === 'out') writeFileSync(path.join(google, 'control.json'), JSON.stringify({ signed_in: false }))
+  }
+  const formats = path.join(data, 'formats')
+  if (options.formats) {
+    const settings = path.join(data, 'settings.json')
+    const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
+    const command = `uv run --project "${REPO_DIR}" python "${path.join(REPO_DIR, 'tests', 'serve_fake_formats.py')}"`
+    writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: command }))
+    mkdirSync(formats, { recursive: true })
   }
   const claude = path.join(data, 'claude')
   const agents = path.join(data, 'agents')
@@ -291,12 +396,20 @@ export async function launch(paper: string | null, userData?: string, options: L
       SCRIPTORIUM_USER_DATA: data,
       SCRIPTORIUM_CACHE: path.join(data, 'cache'),
       SCRIPTORIUM_NO_FOCUS: '1',
+      SCRIPTORIUM_FAKE_FORMATS: formats,
+      // git as the tests' own author: a paper made in a test is committed without the identity of whoever is at this computer
+      GIT_CONFIG_GLOBAL: testGitConfig(data),
+      // no test runs the real conda or lists the environments of whoever is at this computer
+      SCRIPTORIUM_CONDA: options.conda ?? emptyConda(data),
       // no test sees the real sign-in to Google: without the stand-in, nobody is signed in
       ...(options.google === 'real' ? {} : { SCRIPTORIUM_CONFIG_DIR: path.join(google, 'config'), SCRIPTORIUM_FAKE_GOOGLE: google }),
     },
   })
   const page = await app.firstWindow()
-  return { app, page, userData: data, google, claude, agents }
+  // SCRIPTORIUM_THEME=dark runs the tests with the window in its dark theme, to look at their pictures in it
+  const theme = process.env.SCRIPTORIUM_THEME
+  if (theme === 'dark' || theme === 'light') await page.emulateMedia({ colorScheme: theme })
+  return { app, page, userData: data, google, claude, agents, formats }
 }
 
 /** Save a picture of the window as the compositor draws it, when SCRIPTORIUM_SHOTS names a folder. */
