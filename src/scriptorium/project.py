@@ -16,10 +16,12 @@ INCLUDE_RE = re.compile(r"\{\{<\s*include\s+([^\s>]+)\s*>\}\}")
 
 
 def settings() -> dict:
-    """The paper's config, or {} when it cannot be read."""
+    """The paper's config, or {} when it cannot be read. A paper that names a journal
+    this computer lacks keeps everything else it sets (its root, its coauthors, where
+    its reviews are): only the journal's own values are missing."""
     try:
         from . import config
-        return config.load()
+        return config.load(strict=False)
     except (ImportError, SystemExit, OSError, ValueError):
         return {}
 

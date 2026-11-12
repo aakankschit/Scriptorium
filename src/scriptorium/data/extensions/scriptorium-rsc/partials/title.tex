@@ -1,0 +1,84 @@
+% ==================================================================
+% The look of the page. There is no \title or \author here: the title
+% block is laid out after \begin{document} (before-body.tex).
+% ==================================================================
+\makeatletter
+
+% --- Type -----------------------------------------------------------
+% Charter for the text, Helvetica for the title, headings and captions,
+% Courier for code, and Times for the mathematics (mathptmx, loaded
+% already): the faces every full LaTeX has. Scriptorium names here only
+% those it found on the computer this was made on (formats.py), so a
+% small LaTeX falls back to its defaults instead of stopping.
+$if(scriptorium-rsc.fonts.charter)$
+\renewcommand{\rmdefault}{bch}
+$endif$
+$if(scriptorium-rsc.fonts.helvetica)$
+\usepackage[scaled=0.9]{helvet}
+$endif$
+$if(scriptorium-rsc.fonts.courier)$
+\renewcommand{\ttdefault}{pcr}
+$endif$
+$if(scriptorium.two-column)$
+% Nine-point text on eleven-point lines in two columns, from a ten-point class.
+\renewcommand\normalsize{\@setfontsize\normalsize{9}{11}%
+  \abovedisplayskip 8\p@ \@plus2\p@ \@minus4\p@
+  \abovedisplayshortskip \z@ \@plus2\p@
+  \belowdisplayshortskip 4\p@ \@plus2\p@ \@minus2\p@
+  \belowdisplayskip \abovedisplayskip
+  \let\@listi\@listI}
+\renewcommand\small{\@setfontsize\small{8}{9.5}}
+\renewcommand\footnotesize{\@setfontsize\footnotesize{7}{8.5}}
+\renewcommand\large{\@setfontsize\large{10.5}{12.5}}
+\renewcommand\Large{\@setfontsize\Large{12}{14}}
+\renewcommand\LARGE{\@setfontsize\LARGE{16}{19}}
+\normalsize
+\setlength{\parindent}{1em}
+$endif$
+$if(scriptorium-rsc.double-spaced)$
+% The manuscript for review: lines far enough apart to write between.
+\renewcommand{\baselinestretch}{1.6}\normalsize
+$endif$
+
+% --- Headings: bold sans-serif sections, bold and bold italic below ---
+\renewcommand\section{\@startsection{section}{1}{\z@}%
+  {-2.6ex \@plus -1ex \@minus -.2ex}{1ex \@plus .2ex}{\normalfont\sffamily\bfseries\large}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}%
+  {-2ex \@plus -.8ex \@minus -.2ex}{.6ex \@plus .2ex}{\normalfont\bfseries\normalsize}}
+\renewcommand\subsubsection{\@startsection{subsubsection}{3}{\z@}%
+  {-1.6ex \@plus -.6ex \@minus -.2ex}{.4ex \@plus .2ex}{\normalfont\bfseries\itshape\normalsize}}
+
+% --- Captions: small sans-serif, "Fig. 1" in bold, then the text -----
+\usepackage[font={small,sf},labelfont=bf,labelsep=space,justification=justified,singlelinecheck=false]{caption}
+
+% --- The foot of the page: its number, at the outer edge ------------
+\def\ps@scriptoriumrsc{\let\@mkboth\@gobbletwo \let\@oddhead\@empty \let\@evenhead\@empty
+  \def\@oddfoot{\reset@font\sffamily\footnotesize
+    $if(scriptorium-rsc.artwork.left-foot)$\includegraphics[height=9pt]{$scriptorium-rsc.artwork.left-foot$}$endif$\hfil\thepage}%
+  \def\@evenfoot{\reset@font\sffamily\footnotesize
+    \thepage\hfil$if(scriptorium-rsc.artwork.left-foot)$\includegraphics[height=9pt]{$scriptorium-rsc.artwork.left-foot$}$endif$}}
+\pagestyle{scriptoriumrsc}
+
+% --- Notes under the first column: addresses, with no number --------
+\newcommand\scriptoriumnote[1]{\begingroup\def\@makefntext##1{\noindent ##1}\footnotetext{#1}\endgroup}
+
+% --- References: small, numbered without brackets, close together ---
+\renewcommand{\refname}{$if(biblio-title)$$biblio-title$$else$Notes and references$endif$}
+\renewcommand{\bibfont}{\small}
+\renewcommand{\bibnumfmt}[1]{#1}
+\setlength{\bibsep}{1pt}
+% RSC sets a reference number after the punctuation that follows it. natmove,
+% which comes with the achemso bundle, does that for \cite; without it the numbers
+% stay where they are written.
+\IfFileExists{natmove.sty}{\usepackage{natmove}}{}
+% \balance evens out the two columns of the last page, where the package is there.
+\IfFileExists{balance.sty}{\usepackage{balance}}{\providecommand{\balance}{}}
+$if(scriptorium-rsc.si)$
+
+% --- Supporting Information: everything numbered S1, S2, ... --------
+\renewcommand{\thesection}{S\arabic{section}}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\theequation}{S\arabic{equation}}
+$endif$
+\makeatother

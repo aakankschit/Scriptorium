@@ -23,8 +23,11 @@ max_cell_seconds = 10
 # A file this large that git would store outside LFS is flagged.
 large_file_mb = 50
 
-# Figure sizes for the journal, copied from Scriptorium's `[[ journal ]]` profile so the
+# Figure sizes for the journal, copied from Scriptorium's `[[ journal_family ]]` profile[% if journal_family != journal %] (the publisher's,
+# which `[[ journal ]]` builds on)[% endif %] so the
 # paper builds without Scriptorium installed. Check them against the journal's
 # current author guidelines before submission.
 [journal_profile]
-[% include data_prefix ~ "profiles/" ~ journal ~ ".toml" %]
+[% set publisher %][% include data_prefix ~ "profiles/" ~ journal_family ~ ".toml" %][% endset %]
+[# A journal keeps its own name: only the publisher's values are copied under it. #]
+[[ publisher | regex_replace('(?m)^name = .*\n', '') if journal_family != journal else publisher ]]

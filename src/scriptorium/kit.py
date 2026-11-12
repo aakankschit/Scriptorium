@@ -18,14 +18,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 
 from . import config as kitconfig
+from . import pyenv
 from . import texdiff
 from .project import find_root, included
 
@@ -81,15 +80,6 @@ def toml_dump(d: dict, prefix: str = "") -> str:
     return out.strip("\n")
 
 
-def quarto_python() -> str | None:
-    try:
-        r = subprocess.run(["quarto", "check", "jupyter"], capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    m = re.search(r"Path:\s*(\S+)", r.stdout + r.stderr)
-    return m.group(1) if m else None
-
-
 def cmd_init(a) -> int:
     repo = Path.cwd()
     cfg_path = kitconfig.config_path(repo)
@@ -97,12 +87,14 @@ def cmd_init(a) -> int:
         print(f"{cfg_path.name} exists; pass --force to rewrite it")
         return 1
     root = find_root()
-    python = a.python or quarto_python() or sys.executable
     profile = kitconfig.profile(a.journal) if a.journal else {}
     cfg = {
         "root": str(root) if root else None,
         "reviews_dir": "reviews",
-        "python": python,
+        # Unless one is named, no interpreter is written down: the paper then follows its own
+        # environment as it comes and goes (pyenv.automatic), where a path found today (the
+        # one `quarto check` reports is the system's, often without Jupyter) would pin it.
+        "python": a.python,
         "journal": a.journal,
         "style_guide": a.style_guide,
         "figures": {"dir": "figures", "formats": ["pdf", "png"], "data_dirs": a.data_dir or [],
@@ -112,7 +104,9 @@ def cmd_init(a) -> int:
     cfg_path = repo / kitconfig.CONFIG_NAME
     cfg_path.write_text("# Scriptorium settings for this paper. See scriptorium/config.py for every key.\n\n"
                         + toml_dump(cfg) + "\n")
-    print(f"wrote {cfg_path.name} (python: {python})")
+    chosen = pyenv.describe(kitconfig.load(repo))
+    how = "" if a.python else f", chosen automatically: {chosen['why']}; `scriptorium env use` names another"
+    print(f"wrote {cfg_path.name} (python: {chosen['python']}{how})")
     lib = repo / cfg["figures"]["lib"]
     if lib.exists():
         print(f"kept the existing {lib.relative_to(repo)}")
@@ -171,9 +165,10 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     ap = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("init")
-    p.add_argument("--journal", help="profile name: " + ", ".join(sorted(x.stem for x in kitconfig.PROFILES.glob("*.toml"))))
+    p.add_argument("--journal", help="a publisher's profile or a journal: " + ", ".join(kitconfig.profile_names()))
     p.add_argument("--data-dir", action="append", help="a folder of summary tables (repeatable)")
-    p.add_argument("--python", help="the interpreter Quarto's kernel uses (default: from `quarto check`)")
+    p.add_argument("--python", help="the interpreter for the paper's code cells: a path, uv, or conda:NAME "
+                                    "(default: chosen automatically; `scriptorium env` says which)")
     p.add_argument("--style-guide", help="path to the writing style guide the drafter follows")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_init)

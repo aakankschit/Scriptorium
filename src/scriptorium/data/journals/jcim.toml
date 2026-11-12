@@ -1,0 +1,21 @@
+# Journal of Chemical Information and Modeling.
+#
+# A journal builds on its publisher's profile (`extends`): figure widths, dpi, the
+# figure format for submission, the graphical abstract's size and the citation style
+# all come from there. What is added here is how the journal is typeset.
+#
+# The [format] values are achemso's own (achemso-jcisd8.cfg, achemso v3.14 of
+# 2025-09-22): the journal's code, the kinds of manuscript it takes besides the
+# Supporting Information, and that its sections carry no numbers. Like the profile,
+# they are not checked against the journal's current author guidelines.
+extends = "acs"
+name = "Journal of Chemical Information and Modeling"
+short_name = "J. Chem. Inf. Model."
+publisher = "American Chemical Society"
+checked = false
+
+[format]
+kind = "achemso"
+code = "jcisd8"
+manuscript_types = ["article"]
+number_sections = false

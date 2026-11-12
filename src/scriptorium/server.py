@@ -27,6 +27,7 @@ from typing import Any, Callable
 from . import __version__
 from . import config as kitconfig
 from . import ledger as L
+from . import pyenv
 from . import sends
 from .project import INCLUDE_RE
 
@@ -50,8 +51,9 @@ WORK_LOCK = threading.Lock()
 def method(name: str, slow: bool = False, locked: bool = True):
     """Register a handler. A `slow` one runs on the thread pool, so it does not hold
     up the quick ones behind it. One that is not `locked` does not wait its turn at
-    the paper either: it writes nothing, or (a call to Google) it takes WORK_LOCK
-    itself, only around its own reads and writes of the ledger."""
+    the paper either: it writes nothing, or it takes WORK_LOCK itself, only around its
+    own writes (a call to Google, around its reads and writes of the ledger; env.set,
+    around its write of the settings file)."""
     def register(fn: Callable[[dict], Any]):
         METHODS[name] = (fn, slow)
         if slow and not locked:
@@ -110,6 +112,15 @@ def plugin_dir() -> str | None:
     return str(plugin) if (plugin / ".claude-plugin" / "plugin.json").exists() else None
 
 
+def settings() -> dict:
+    """The paper's settings, as every method here reads them: a journal that cannot be
+    read (a paper may name one of its author's own, which a coauthor's computer lacks)
+    does not stop a method that has no use for the journal's sizes. `journal_problem`
+    is then in the settings, and paper.open, doctor and the list of formats say what is
+    wrong."""
+    return kitconfig.load(strict=False)
+
+
 @method("ping")
 def ping(_: dict) -> dict:
     return {"version": __version__, "cwd": os.getcwd()}
@@ -118,8 +129,11 @@ def ping(_: dict) -> dict:
 @method("paper.open")
 def paper_open(_: dict) -> dict:
     """The paper as the app shows it: its documents (the manuscript, then the SI),
-    each with the files it includes in order, the other sources, and the settings."""
-    cfg = kitconfig.load()
+    each with the files it includes in order, the other sources, and the settings.
+    `journal_problem` is null, or what is wrong with the journal the paper names (it
+    is not on this computer): the paper opens all the same."""
+    from . import doctor as checks
+    cfg = settings()
     repo = Path(cfg["repo"]).resolve()
     root = sends.root_document(cfg, repo)
     docs = []
@@ -139,11 +153,211 @@ def paper_open(_: dict) -> dict:
         "documents": docs,
         "others": other_sources(repo, listed),
         "python": cfg.get("python"),
+        # the paper's Python as far as its files say, with nothing run: `env.current` checks it
+        "env": pyenv.describe(cfg),
         "reviews_dir": cfg.get("reviews_dir") or "reviews",
         "plugin_dir": plugin_dir(),
         "has_config": kitconfig.config_path(repo).exists(),
-        "config": {k: v for k, v in cfg.items() if k != "journal_profile"},
+        "journal_problem": checks.journal_problem(cfg),
+        "config": {k: v for k, v in cfg.items() if k not in ("journal_profile", "journal_problem")},
     }
+
+
+# ---------------------------------------------------------------------------
+# The paper's Python, its figure cells, and its checks
+# ---------------------------------------------------------------------------
+
+@method("env.current", slow=True, locked=False)
+def env_current(p: dict) -> dict:
+    """The paper's Python, with what it has of what the paper needs. The interpreter is
+    run once to find out, unless `check` is false."""
+    return pyenv.describe(settings(), check=p.get("check") is not False)
+
+
+@method("env.list", slow=True, locked=False)
+def env_list(_: dict) -> dict:
+    """The environments on this computer to choose from, in groups."""
+    return pyenv.environments(settings())
+
+
+@method("env.set", slow=True, locked=False)
+def env_set(p: dict) -> dict:
+    """Write the choice of Python into the paper's settings: `python` is `uv`,
+    `conda:NAME`, an interpreter's path, or empty for the automatic choice. Returns
+    the Python now in use, checked. Only the writing waits its turn at the paper: the
+    check runs the interpreter (up to 30 seconds), and is made as env.current makes it,
+    without holding up the requests behind it."""
+    value = p.get("python")
+    if value is not None and not isinstance(value, str):
+        raise SystemExit("error: python is a string, or nothing for the automatic choice")
+    with WORK_LOCK:
+        pyenv.set_python(Path(settings()["repo"]), value)
+    return pyenv.describe(settings(), check=True)
+
+
+def _cell_view(c) -> dict:
+    return {"start": c.start, "end": c.end, "lang": c.lang, "label": c.label, "setup": c.is_setup}
+
+
+def _source(p: dict) -> Path:
+    """The file a request names, which must be one of the paper's."""
+    repo = Path(settings()["repo"]).resolve()
+    file = (repo / _one(p, "file", str)).resolve()
+    if not file.is_relative_to(repo) or not file.is_file():
+        raise SystemExit(f"error: {p['file']} is not a file of this paper")
+    return file
+
+
+@method("fig.list")
+def fig_list(p: dict) -> list[dict]:
+    """The code cells of `file`, in order: the lines of their fences, their label, and
+    whether they are a setup cell."""
+    from . import cells
+    return [_cell_view(c) for c in cells.cells(_source(p))]
+
+
+@method("fig.run", slow=True, locked=False)
+def fig_run(p: dict) -> dict:
+    """Run the cell labelled `label` in `file`, as `scriptorium fig run` does (`dpi`
+    as its --dpi). The answer has `images`, the pictures' paths from the paper's
+    folder; a cell that fails answers too, with `error` and the end of its traceback
+    in `tail`. A figure is not drawn at sizes that would be a guess: when the paper
+    has no figure sizes of its own and the journal they would come from cannot be
+    read, the answer is that error."""
+    from . import doctor as checks
+    from . import run_cell
+    cfg = settings()
+    wrong = checks.journal_problem(cfg)
+    if wrong and not (cfg.get("journal_profile") or {}).get("figure"):
+        raise SystemExit(f"error: {wrong}. This paper's figure sizes come from that journal (it has none of its own "
+                         f"in {kitconfig.CONFIG_NAME}), so the figure was not drawn: at the default sizes it would "
+                         "be the wrong width")
+    repo = Path(cfg["repo"]).resolve()
+    label = _one(p, "label", str)
+    try:
+        res = run_cell.run(_source(p), label, cfg=cfg, cwd=repo, dpi=int(p.get("dpi") or 150))
+    except LookupError as e:
+        raise SystemExit(f"error: {e}") from e
+    res["python"] = cfg.get("python")
+    if res.get("tail"):
+        res["tail"] = run_cell.paper_frames(res["tail"])
+    res["images"] = [Path(f).resolve().relative_to(repo).as_posix() for f in res.get("figures", [])
+                     if Path(f).resolve().is_relative_to(repo)]
+    return res
+
+
+@method("doctor", slow=True, locked=False)
+def doctor(_: dict) -> dict:
+    """The paper's setup, checked as `scriptorium doctor` does: every finding, with
+    what it is about. The Python is left out: `env.current` is the app's view of it.
+    `cells` says whether the paper has Python cells yet; until it does, what is said
+    about figure cells is advice for later."""
+    from . import doctor as checks
+    cfg = settings()
+    rep = checks.run_checks(cfg, checks.Report(quiet=True), python=False)
+    return {"items": rep.items, "cells": pyenv.needs(cfg)["cells"]}
+
+
+# ---------------------------------------------------------------------------
+# Journal formats
+# ---------------------------------------------------------------------------
+
+@method("format.list", slow=True, locked=False)
+def format_list(_: dict) -> list[dict]:
+    """What the paper can be rendered in: its own preprint PDF, then each journal in
+    each layout it has, with the paper's journal marked (`own`, or `family` for a
+    journal of the publisher it names), the layout a bundle is built in (`sends`), and
+    the TeX files a format lacks on this computer (`missing`; `available` is false
+    then, and nothing is installed to make it true)."""
+    from . import formats
+    return formats.formats(settings())
+
+
+@method("format.prepare", slow=True, locked=False)
+def format_prepare(p: dict) -> dict:
+    """Make `folder`, the app's own copy of the paper, ready to be rendered as `format`
+    (an id from format.list; `layout` picks a journal's other layout). The answer's
+    `documents` say what to run: `quarto render <path> <args...>` in that folder gives
+    the PDF at `output`. Everything it writes is under the folder's `_extensions/`."""
+    from . import formats
+    return formats.prepare(_one(p, "folder", str), _one(p, "format", str), settings(), layout=p.get("layout"))
+
+
+@method("export.run", slow=True, locked=False)
+def export_run(p: dict) -> dict:
+    """Build the bundle `journal` is sent (minutes: the cells run) in `out`, a folder
+    outside the paper; `layout` is the one the journal is sent unless given, and
+    `zip` false leaves out the .zip. A bundle that does not compile on its own
+    answers with an error that quotes the LaTeX log."""
+    from . import formats
+    return formats.export(p.get("journal"), _one(p, "out", str), layout=p.get("layout"),
+                          cfg=settings(), zip=p.get("zip") is not False)
+
+
+# ---------------------------------------------------------------------------
+# Journals of the author's own
+# ---------------------------------------------------------------------------
+
+@method("journal.list", slow=True, locked=False)
+def journal_list(_: dict) -> dict:
+    """Every journal there is: `journals`, each with its `key`, names, `origin`
+    (shipped, personal, or the paper's own file), `source`, whether it is the paper's
+    (`own`), how it is typeset, whether it can be on this computer (`available`, with
+    `missing` TeX files) and what is wrong with a definition that cannot be used
+    (`problem`); `folder`, the author's own folder of journals; and `paper`, what the
+    paper's settings name."""
+    from . import journals
+    return journals.listing()
+
+
+@method("journal.acs", slow=True, locked=False)
+def journal_acs(_: dict) -> dict:
+    """Every ACS journal the installed achemso class knows, to add one from: its
+    `code`, `name` (abbreviated, as achemso has it), whether its sections are
+    `numbered`, the manuscript `types` it takes, and its `key` when it is a journal
+    already. Without achemso: none, and `problem` says so."""
+    from . import journals
+    return journals.acs()
+
+
+@method("journal.add", slow=True, locked=False)
+def journal_add(p: dict) -> dict:
+    """Add a journal to the author's own folder, from exactly one of: `acs` (an achemso
+    code), `rsc` (a journal's name), `file` (a .toml written by hand), `extension` (a
+    folder holding a Quarto format extension; or `org/name` on GitHub, which is
+    downloaded with `quarto add` only when `fetch` is true). `to` names the format to
+    render when an extension gives a choice; `key`, `name` and `short_name` say what
+    it is called; `replace` true takes the place of one already there. The answer is
+    its `key`, its file (`source`), the `journal` as journal.list gives it, and
+    `notes` worth showing."""
+    from . import journals
+    words = {k: p.get(k) for k in ("acs", "rsc", "file", "extension", "to", "key", "name", "short_name")}
+    if any(v is not None and not isinstance(v, str) for v in words.values()):
+        raise SystemExit("error: " + ", ".join(words) + " are strings")
+    return journals.add(**words, fetch=p.get("fetch") is True, replace=p.get("replace") is True)
+
+
+@method("journal.remove", slow=True, locked=False)
+def journal_remove(p: dict) -> dict:
+    """Take the journal `key` out of the author's own folder (a journal that ships, or
+    the paper's own file, is refused). The answer lists what was `removed`."""
+    from . import journals
+    return journals.remove(_one(p, "key", str))
+
+
+@method("journal.use", slow=True)
+def journal_use(p: dict) -> dict:
+    """Make `journal` the paper's own: one line of its settings file, and nothing else
+    there. `journal` is a key from journal.list, a publisher's profile, a .toml of
+    the paper's, or empty for none. The paper's figure cells read their sizes from
+    the paper's own settings, so they follow only when `figure_sizes` is true; either
+    way `figure` says the paper's sizes, the journal's, and where they differ
+    (`kept`), and `notes` say it in words."""
+    from . import journals
+    value = p.get("journal")
+    if value is not None and not isinstance(value, str):
+        raise SystemExit("error: journal is a string, or nothing for none")
+    return journals.use(value, figure_sizes=p.get("figure_sizes") is True)
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +372,7 @@ COMMENT_FIELDS = ("id", "seq", "page", "type", "author", "created", "comment", "
 
 
 def reviews_dir() -> Path:
-    cfg = kitconfig.load()
+    cfg = settings()
     return sends.reviews_path(cfg, Path(cfg["repo"]))
 
 
@@ -366,6 +580,9 @@ class Server:
 
     def send(self, message: dict) -> None:
         line = json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False, default=str)
+        # The reader is at the app's window, not a terminal: the one fix that is said as commands to
+        # type is said as what to press. (Neither wording has a character JSON writes differently.)
+        line = line.replace(kitconfig.MISSING_JOURNAL_FIX, kitconfig.MISSING_JOURNAL_FIX_IN_APP)
         with self.write_lock:
             self.out.write(line + "\n")
             self.out.flush()
@@ -429,6 +646,30 @@ class Server:
         self.pool.shutdown(wait=True)
 
 
+def own_streams():
+    """The protocol's two streams, kept to this process: (requests, replies).
+
+    Whatever a method starts (git, Quarto, LaTeX, a figure cell) inherits file
+    descriptors 0 and 1. Left as they are, such a program could read the app's
+    requests, which would then never be answered, or write into the replies. So the
+    requests and the replies are moved to descriptors of their own, which no child
+    inherits, and what a child finds is nothing to read on 0 and the log (stderr) on 1.
+    Both streams are UTF-8, as the app writes and reads them."""
+    try:
+        if sys.stdin.fileno() != 0 or sys.stdout.fileno() != 1:
+            raise ValueError("not the process's own streams")
+        sys.stdout.flush()
+        requests = os.fdopen(os.dup(0), "r", encoding="utf-8")
+        replies = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    except (AttributeError, OSError, ValueError):   # streams put in their place (by a test): used as they are
+        return sys.stdin, sys.stdout
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    os.dup2(2, 1)
+    return requests, replies
+
+
 def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     ap = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--paper", default=".", help="the paper's folder (default: the current folder)")
@@ -438,12 +679,12 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
         print(f"error: {paper} is not a folder", file=sys.stderr)
         return 2
     os.chdir(kitconfig.find_repo(paper))
-    out = sys.stdout
+    requests, out = own_streams()
     sys.stdout = sys.stderr   # prints from the reused code must not reach the protocol stream
     server = Server(out)
     server.send({"method": "ready", "params": {"version": __version__, "cwd": os.getcwd()}})
     try:
-        server.serve(sys.stdin)
+        server.serve(requests)
     except KeyboardInterrupt:
         return 130
     return 0

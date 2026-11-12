@@ -97,8 +97,10 @@ def which(tool: str, env: dict) -> str | None:
 
 
 def quarto_env(python: str | None = None) -> dict:
-    """The environment for `quarto render`: the paper's kernel Python, and never the
-    private environment `uv run` puts first on PATH (it has no Jupyter)."""
+    """The environment for `quarto render`: the paper's kernel Python, with its
+    environment in use as if activated, and never the private environment `uv run`
+    puts first on PATH (it has no Jupyter)."""
+    from . import pyenv
     env = dict(os.environ)
     if sys.prefix != sys.base_prefix:
         venv = str(Path(sys.prefix))
@@ -106,6 +108,7 @@ def quarto_env(python: str | None = None) -> dict:
         env.pop("VIRTUAL_ENV", None)
     if python:
         env["QUARTO_PYTHON"] = str(Path(python).expanduser())
+        env = pyenv.activate(env, env["QUARTO_PYTHON"])
     return env
 
 

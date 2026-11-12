@@ -106,12 +106,73 @@ def test_bad_requests_get_errors_and_the_server_carries_on(client):
 
 
 def test_a_command_that_exits_answers_with_its_message(client, paper):
-    (paper / "scriptorium.toml").write_text('journal = "no-such-journal"\n')
-    reply = client.call("paper.open")
+    reply = client.call("ledger.set", status="done")   # (which comment?)
     assert reply["error"]["code"] == server.COMMAND_ERROR
-    assert "no journal profile" in reply["error"]["message"]
-    (paper / "scriptorium.toml").write_text('root = "manuscript.qmd"\n')
+    assert reply["error"]["message"] == "error: id is needed"
+    reply = client.call("fig.list", file="../somewhere-else.qmd")
+    assert reply["error"]["code"] == server.COMMAND_ERROR
+    assert "../somewhere-else.qmd is not a file of this paper" in reply["error"]["message"]
     assert client.result("paper.open")["documents"]
+
+
+def test_a_missing_journal_does_not_cost_the_paper_its_other_settings(paper, tmp_path, monkeypatch):
+    """The ledger and the reply read the settings through project.settings()."""
+    from scriptorium import project
+    monkeypatch.setenv("SCRIPTORIUM_CONFIG_DIR", str(tmp_path / "settings"))
+    monkeypatch.chdir(paper)
+    toml = paper / "scriptorium.toml"
+    toml.write_text('journal = "someones-own"\n' + toml.read_text())
+    cfg = project.settings()
+    assert cfg["root"] == "manuscript.qmd" and cfg["reviews_dir"] == "reviews"
+    assert cfg["coauthors"]["XY"]["name"] == "Xavier Young"
+    assert "someones-own" in cfg["journal_problem"]
+
+
+def test_a_paper_whose_journal_is_not_on_this_computer_still_opens(paper, tmp_path, monkeypatch):
+    """A coauthor opens a paper that names a journal of its author's own."""
+    monkeypatch.setenv("SCRIPTORIUM_CONFIG_DIR", str(tmp_path / "settings"))
+    toml = paper / "scriptorium.toml"
+    settings = toml.read_text()
+    toml.write_text('journal = "someones-own"\n' + settings)
+    c = Client(paper)
+    try:
+        opened = c.result("paper.open")
+        assert [d["path"] for d in opened["documents"]] == ["manuscript.qmd", "SI.qmd"]
+        assert opened["config"]["journal"] == "someones-own" and opened["reviews_dir"] == "reviews"
+        wrong = opened["journal_problem"]
+        assert wrong.startswith("this paper names the journal `someones-own` (in scriptorium.toml), which is not on "
+                                "this computer")
+        # the app's reader is told what to press in the window, not what to type in a terminal
+        assert wrong.endswith("Add it in Journals… (at the foot of the PDF tab's format menu), or choose another "
+                              "journal there") and "scriptorium journal" not in wrong
+        assert "journal_problem" not in opened["config"] and "journal_profile" not in opened["config"]
+
+        found = c.result("doctor")["items"]
+        assert [i for i in found if "someones-own" in i["text"]] == [{"level": "fix", "text": wrong, "group": "paper"}]
+        assert len(found) > 3, "and the other checks are made all the same"
+        assert c.result("format.list")[-1]["problem"] == wrong, "the same words everywhere"
+        assert c.result("journal.list")["paper"]["problem"] == wrong
+
+        # what has no use for the journal's sizes works as ever
+        assert c.result("ledger.rounds") == []
+        assert [cell["label"] for cell in c.result("fig.list", file="sections/_intro.qmd")] == []
+        assert c.result("env.current", check=False)["source"] in ("auto", "setting")
+        assert c.result("env.list")["groups"]
+
+        # a figure is not drawn at sizes that would be a guess ...
+        unsized = c.call("fig.run", file="sections/_intro.qmd", label="fig-x")["error"]
+        assert unsized["code"] == server.COMMAND_ERROR and unsized["message"].startswith(f"error: {wrong}")
+        assert "figure sizes come from that journal" in unsized["message"] and "was not drawn" in unsized["message"]
+        # ... but a paper with sizes of its own draws at those (here there is no such cell to draw)
+        toml.write_text(toml.read_text() + "\n[journal_profile]\nfigure.single_column_cm = 8.3\n")
+        sized = c.call("fig.run", file="sections/_intro.qmd", label="fig-x")["error"]
+        assert "someones-own" not in sized["message"] and "fig-x" in sized["message"]
+
+        toml.write_text(settings)
+        assert c.result("paper.open")["journal_problem"] is None
+        assert not [i for i in c.result("doctor")["items"] if "journal" in i["text"] and i["level"] == "fix"]
+    finally:
+        c.close()
 
 
 def test_prints_from_reused_code_stay_off_the_protocol_stream(client, paper):
@@ -267,3 +328,22 @@ def test_the_cli_set_and_anchor_still_print_what_they_did(ledger, paper):
                                                    capture_output=True, text=True).stdout
     bad = run("set", "WJ1.01", "--proposal", "{not json")
     assert bad.returncode != 0 and "--proposal takes JSON" in bad.stderr
+
+
+def test_what_the_server_starts_cannot_read_the_requests_or_write_into_the_replies():
+    """A program a method starts inherits descriptors 0 and 1: they are no longer the protocol's."""
+    script = (
+        "import subprocess, sys\n"
+        "from scriptorium import server\n"
+        "requests, replies = server.own_streams()\n"
+        # a child that reads all it can and writes to both of its outputs, with nothing redirected
+        "subprocess.run([sys.executable, '-c', \"import sys; got = sys.stdin.read(); "
+        "sys.stdout.write('the child wrote this'); sys.stderr.write('the child read ' + repr(got))\"])\n"
+        "replies.write('answer to ' + requests.readline())\n"
+        "replies.flush()\n"
+    )
+    r = subprocess.run([sys.executable, "-c", script], input="a request\nanother\n", capture_output=True, text=True,
+                       timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "answer to a request\n", "the request was still there to answer, and only the answer is in the replies"
+    assert "the child read ''" in r.stderr and "the child wrote this" in r.stderr, "the child's words went to the log"

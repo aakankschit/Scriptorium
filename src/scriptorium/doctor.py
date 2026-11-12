@@ -3,8 +3,8 @@ repository hygiene a paper with data needs.
 
     scriptorium doctor
 
-Figure cells: caching rather than freeze, the paper's Python environment, figlib,
-setup cells, export() calls and figure blocks. Repository: Git LFS installed and
+Figure cells: caching rather than freeze, the paper's Python environment (`scriptorium env`
+says more about it), figlib, setup cells, export() calls and figure blocks. Repository: Git LFS installed and
 honoured, no large file headed for plain git, no secrets about to be committed.
 Exits 1 if anything needs fixing; notes are advice and do not fail.
 """
@@ -15,11 +15,11 @@ import argparse
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 from . import cells as qmdcells
 from . import config as kitconfig
+from . import pyenv
 from . import texdiff
 from .project import find_root, main_document
 
@@ -39,24 +39,35 @@ GITHUB_FREE_LFS_GB = 1
 
 
 class Report:
-    def __init__(self) -> None:
+    """What the checks found. Each finding is printed as it is made (unless `quiet`)
+    and kept in `items`, as {"level": "ok" | "fix" | "note", "text", "group"}, for the
+    desktop app to list. `group` says what a finding is about: the paper as a whole,
+    its figure cells, or the repository."""
+
+    def __init__(self, quiet: bool = False) -> None:
         self.problems: list[str] = []
+        self.items: list[dict] = []
+        self.quiet = quiet
+        self.group = "paper"
+
+    def _add(self, level: str, mark: str, text: str) -> None:
+        self.items.append({"level": level, "text": text, "group": self.group})
+        if not self.quiet:
+            print(f"  {mark:<6}{text}")
 
     def check(self, ok: bool, good: str, bad: str) -> None:
-        print(("  ok    " + good) if ok else ("  FIX   " + bad))
+        self._add("ok", "ok", good) if ok else self._add("fix", "FIX", bad)
         if not ok:
             self.problems.append(bad)
 
     def fix(self, msg: str) -> None:
         self.check(False, "", msg)
 
-    @staticmethod
-    def ok(msg: str) -> None:
-        print("  ok    " + msg)
+    def ok(self, msg: str) -> None:
+        self._add("ok", "ok", msg)
 
-    @staticmethod
-    def note(msg: str) -> None:
-        print("  note  " + msg)
+    def note(self, msg: str) -> None:
+        self._add("note", "note", msg)
 
 
 def git(repo: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
@@ -198,19 +209,16 @@ def check_secrets(repo: Path, rep: Report) -> None:
 
 
 def check_python(repo: Path, cfg: dict, rep: Report) -> None:
-    python = cfg.get("python") or sys.executable
-    has_project = (repo / "pyproject.toml").exists()
-    if cfg.get("python") and not Path(python).exists() and not shutil.which(python):
-        hint = "run `uv sync` to build the paper's environment" if has_project else \
-            "set `python` in scriptorium.toml to the interpreter with Jupyter"
-        rep.fix(f"{python} does not exist: {hint}")
-        return
-    r = subprocess.run([python, "-c", "import matplotlib, pandas, jupyter_cache, tomllib"],
-                       capture_output=True, text=True)
-    err = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "?"
-    rep.check(r.returncode == 0, f"{python} has matplotlib, pandas, jupyter-cache",
-              f"{python} is missing a package: {err}" + (" (`uv sync`)" if has_project else ""))
-    if has_project and not (repo / "uv.lock").exists():
+    """The paper's Python has what rendering and figure cells need. The question is
+    asked as for a paper with cells, whether or not it has any yet: doctor says whether
+    the paper is ready for them."""
+    env = pyenv.describe(cfg, check=True, assume_cells=True)
+    fix = env.get("fix") or {}
+    how = f" (`{fix['command']}`)" if fix.get("command") else f" ({fix['note']})" if fix.get("note") else ""
+    needed = [n["package"] for n in env["needs"]["render"] + env["needs"]["figures"]]
+    rep.check(bool(env["ok"]), f"{env['label']} ({env['python']}) has {', '.join(needed)}",
+              f"{env['label']} ({env['python']}): {env['problem']}{how}")
+    if (repo / "pyproject.toml").exists() and not (repo / "uv.lock").exists():
         rep.note("pyproject.toml has no uv.lock beside it: `uv lock`, and commit it so the environment can be rebuilt")
 
 
@@ -256,18 +264,35 @@ def check_cells(repo: Path, root: Path, rep: Report) -> None:
                 rep.fix(f"{name}: no `![](figures/{c.label})` line in the {c.label} block")
 
 
-def cmd_doctor(a) -> int:
-    cfg = kitconfig.load()
+def journal_problem(cfg: dict) -> str | None:
+    """What is wrong with the journal the paper names, when its settings were read
+    without being stopped by it (config.load(strict=False)): in the words the list
+    of formats has for it. None when nothing is wrong."""
+    if not cfg.get("journal_problem"):
+        return None
+    from . import formats
+    own = next((f for f in formats.formats(cfg, check_tex=False) if f.get("own") and f.get("problem")), None)
+    return own["problem"] if own else cfg["journal_problem"]
+
+
+def run_checks(cfg: dict, rep: Report, python: bool = True) -> Report:
+    """Every check, in the order doctor prints them. `python=False` leaves the
+    interpreter out: the desktop app shows that by itself, all the time."""
     repo = Path(cfg["repo"])
-    rep = Report()
     work = cfg["work_dir"]
-    print(f"scriptorium doctor: {repo}")
+    rep.group = "figures"   # the settings file is what the figure helpers and setup cells look for
     rep.check(kitconfig.config_path(repo).exists(), f"{kitconfig.config_path(repo).name} present",
               f"no {kitconfig.CONFIG_NAME}: run `scriptorium init`")
+    rep.group = "paper"
     root = repo / (cfg.get("root") or find_root() or "manuscript.qmd")
     rep.check(root.exists(), f"root document {root.name}", f"root document {root} not found")
+    wrong = journal_problem(cfg)
+    if wrong:   # (a journal that is here is not a finding)
+        rep.fix(wrong)
+    rep.group = "figures"
     check_quarto(repo, rep)
-    check_python(repo, cfg, rep)
+    if python:
+        check_python(repo, cfg, rep)
 
     lib = repo / cfg["figures"]["lib"]
     rep.check(lib.exists(), f"figure helpers at {cfg['figures']['lib']}",
@@ -276,18 +301,27 @@ def cmd_doctor(a) -> int:
     rep.check(work in gi and ".jupyter_cache" in gi, f".gitignore covers {work}/ and .jupyter_cache/",
               f".gitignore should list {work}/ and .jupyter_cache/")
 
+    rep.group = "paper"
     tex = texdiff.tex_env()
     rep.check(bool(texdiff.which("latexdiff", tex)), "latexdiff found (scriptorium diff)",
               "latexdiff not found, so `scriptorium diff` cannot mark changes: `tlmgr install latexdiff`")
+    rep.group = "figures"
     check_cells(repo, root, rep)
 
+    rep.group = "repo"
     if is_git_repo(repo):
         check_lfs(repo, rep)
         check_large_files(repo, float(cfg.get("doctor", {}).get("large_file_mb", 50)), rep)
         check_secrets(repo, rep)
     else:
         rep.note("not a git repository (or not its top folder): LFS, large-file and secret checks skipped")
+    return rep
 
+
+def cmd_doctor(a) -> int:
+    cfg = kitconfig.load(strict=False)   # a journal that is not on this computer is one finding, not the end
+    print(f"scriptorium doctor: {cfg['repo']}")
+    rep = run_checks(cfg, Report())
     n = len(rep.problems)
     print(f"\n{n} thing(s) to fix" if n else "\nall good")
     return 1 if n else 0

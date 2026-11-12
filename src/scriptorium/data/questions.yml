@@ -52,18 +52,24 @@ slug:
   validator: >-
     [% if not (slug | regex_search('^[a-z0-9][a-z0-9-]*$')) %]Use lowercase letters, digits and hyphens[% endif %]
 
+# A publisher (its figure widths, dpi and citation style), or one of its journals,
+# which adds how that journal is typeset (`scriptorium formats`). The keys are the
+# files in data/profiles/ and data/journals/ (the tests check).
 journal:
   type: str
-  help: Journal family, which sets figure widths, dpi and the citation style
+  help: The journal, or its publisher while the journal is not chosen; sets figure widths, dpi, the citation style and the journal's own layout
   choices:
     Generic preprint (no journal yet): generic
     Royal Society of Chemistry: rsc
     American Chemical Society: acs
+    Digital Discovery: dd
+    Journal of Chemical Information and Modeling: jcim
+    Journal of Chemical Theory and Computation: jctc
   default: generic
 
 journal_name:
   type: str
-  help: Target journal, as you would write it (optional)
+  help: Target journal, as you would write it (optional; a journal chosen above is named for you)
   default: ""
 
 author_name:
@@ -116,9 +122,23 @@ use_lfs:
   help: Keep figure exports, binary tables and review PDFs in Git LFS?
   default: true
 
-# Derived, never asked: the citation style for the journal family. Must match the
-# `csl` key in that journal's profile (the tests check).
+# Derived, never asked: the citation style for the journal. Must match the `csl` key
+# in that journal's profile (the tests check).
 csl:
   type: str
-  default: "[% if journal == 'rsc' %]royal-society-of-chemistry.csl[% elif journal == 'acs' %]american-chemical-society.csl[% endif %]"
+  default: "[% if journal in ['rsc', 'dd'] %]royal-society-of-chemistry.csl[% elif journal in ['acs', 'jcim', 'jctc'] %]american-chemical-society.csl[% endif %]"
+  when: false
+
+# Derived, never asked: the publisher's profile a journal builds on (what its file in
+# data/journals/ `extends`), whose figure sizes are copied into the paper; and the
+# journal's name where the author gave none. Both must agree with the journal's file
+# (the tests check).
+journal_family:
+  type: str
+  default: "[% if journal == 'dd' %]rsc[% elif journal in ['jcim', 'jctc'] %]acs[% else %][[ journal ]][% endif %]"
+  when: false
+
+journal_full_name:
+  type: str
+  default: "[% if journal == 'dd' %]Digital Discovery[% elif journal == 'jcim' %]Journal of Chemical Information and Modeling[% elif journal == 'jctc' %]Journal of Chemical Theory and Computation[% endif %]"
   when: false

@@ -1,0 +1,113 @@
+$if(scriptorium-acs.article)$
+% ==================================================================
+% The front matter as ACS's template gives it, with authblk: each
+% author with the numbers of their affiliations, a star for a
+% corresponding author and a dagger for equal contributors; the
+% affiliations by number; and, where the template puts them (in
+% \date), the corresponding authors' addresses. (The dagger is the
+% mathematical one: authblk expands these marks, and \dag would not
+% survive that. An author with no mark is given two empty groups for
+% one, which print nothing: authblk reads an empty mark as "the
+% affiliation that comes next".)
+% ==================================================================
+$if(by-affiliation)$
+$for(by-author)$
+\author[$if(by-author.affiliations)$$for(by-author.affiliations)$$it.number$$sep$,$endfor$$if(by-author.attributes.equal-contributor)$,$$\dagger$$$endif$$else$$if(by-author.attributes.equal-contributor)$$$\dagger$$$else${}{}$endif$$endif$]{$by-author.name.literal$$if(by-author.attributes.corresponding)$*$endif$}
+$endfor$
+$for(by-affiliation)$
+\affil[$by-affiliation.number$]{$if(it.department)$$it.department$$if(it.name)$, $endif$$endif$$it.name$$if(it.address)$, $it.address$$endif$$if(it.city)$, $it.city$$endif$$if(it.region)$, $it.region$$endif$$if(it.postal-code)$ $it.postal-code$$endif$$if(it.country)$, $it.country$$endif$}
+$endfor$
+$if(scriptorium.equal)$
+\affil[$$\dagger$$]{$if(equal-note)$$equal-note$$else$Contributed equally to this work$endif$}
+$endif$
+$else$
+% Nobody has an affiliation: the names in one line (with no affiliation to print,
+% authblk would print the last author alone).
+\author{$for(by-author)$$by-author.name.literal$$if(by-author.attributes.corresponding)$*$endif$$if(by-author.attributes.equal-contributor)$$$^{\dagger}$$$endif$$sep$, $endfor$}
+$if(scriptorium.equal)$
+\affil{$$^{\dagger}$$$if(equal-note)$$equal-note$$else$Contributed equally to this work$endif$}
+$endif$
+$endif$
+$if(title)$
+\title{$title$}
+$endif$
+\date{$if(scriptorium.emails)$*Email: $scriptorium.emails$$endif$}
+% The graphic for the table of contents: on a page of its own at the end, in a box of
+% the 3.25 in by 1.75 in that ACS's template gives it. (The environment's name and its
+% heading are the achemso class's; the template leaves the box unnamed.)
+\newenvironment{tocentry}%
+  {\newpage\section*{TOC Graphic}\begin{center}\begin{minipage}[b][1.75in]{3.25in}\centering}%
+  {\end{minipage}\end{center}}
+$if(scriptorium-acs.si)$
+% Supporting Information: figures, tables, pages and references numbered S1, S2, ...
+\renewcommand{\thefigure}{S\arabic{figure}}
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\thescheme}{S\arabic{scheme}}
+\renewcommand{\thepage}{S-\arabic{page}}
+\AtBeginDocument{\renewcommand*{\citenumfont}[1]{S#1}\renewcommand*{\bibnumfmt}[1]{(S#1)}}
+$endif$
+$else$
+% ==================================================================
+% The paper's front matter in achemso's terms. achemso prints the
+% title block itself at \begin{document}, from what is declared here:
+%   - each author is one \author;
+%   - an author's first affiliation is their \affiliation, the others
+%     \alsoaffiliation (achemso prints each address once and marks
+%     who belongs to it);
+%   - equal contributors share one \altaffiliation note (`equal-note`
+%     in the YAML, as in the preprint's title block);
+%   - a corresponding author's address goes in \email, which is also
+%     what gives them the star.
+% ==================================================================
+$if(title)$
+\title$if(running-head)$[$running-head$]$endif${$title$}
+$endif$
+$for(by-author)$
+\author{$by-author.name.literal$}
+$if(by-author.attributes.equal-contributor)$
+\altaffiliation{$if(equal-note)$$equal-note$$else$Contributed equally to this work$endif$}
+$endif$
+$if(by-author.attributes.corresponding)$
+$if(by-author.raw-email)$
+\email{$by-author.raw-email$}
+$endif$
+$endif$
+$for(by-author.affiliations/first)$
+\affiliation{$if(it.department)$$it.department$$if(it.name)$, $endif$$endif$$it.name$$if(it.address)$, $it.address$$endif$$if(it.city)$, $it.city$$endif$$if(it.region)$, $it.region$$endif$$if(it.postal-code)$ $it.postal-code$$endif$$if(it.country)$, $it.country$$endif$}
+$endfor$
+$for(by-author.affiliations/rest)$
+\alsoaffiliation{$if(it.department)$$it.department$$if(it.name)$, $endif$$endif$$it.name$$if(it.address)$, $it.address$$endif$$if(it.city)$, $it.city$$endif$$if(it.region)$, $it.region$$endif$$if(it.postal-code)$ $it.postal-code$$endif$$if(it.country)$, $it.country$$endif$}
+$endfor$
+$endfor$
+$if(abbreviations)$
+\abbreviations{$for(abbreviations)$$abbreviations$$sep$, $endfor$}
+$endif$
+$if(keywords)$
+\keywords{$for(keywords)$$keywords$$sep$, $endfor$}
+$endif$
+$if(scriptorium-acs.single-spaced)$
+% One column without the manuscript layout's double spacing: the Supporting
+% Information that goes with the two-column layout.
+\AtBeginDocument{\singlespacing}
+$endif$
+$if(scriptorium.two-column)$
+$if(abstract)$
+% In two columns the abstract is set across the page, under the authors, as a
+% journal sets it, instead of at the head of the first column.
+\makeatletter
+\long\def\scriptorium@abstract{$abstract$}
+\g@addto@macro\@maketitle{%
+  \ifx\abstract\acs@abstract@start\else   % (a kind of manuscript that takes no abstract)
+    \begin{center}
+      \begin{minipage}{\acs@maketitle@width}
+        \setlength{\parindent}{0pt}%
+        {\sffamily\bfseries ABSTRACT:}\enspace\scriptorium@abstract
+      \end{minipage}
+    \end{center}
+    \vspace*{1em}%
+  \fi
+}
+\makeatother
+$endif$
+$endif$
+$endif$

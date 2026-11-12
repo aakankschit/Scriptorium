@@ -1,0 +1,22 @@
+# Digital Discovery.
+#
+# A journal builds on its publisher's profile (`extends`): figure widths, dpi, the
+# figure format for submission, the graphical abstract's size and the citation style
+# all come from there. What is added here is how the journal is typeset.
+#
+# `kind = "rsc"` is Scriptorium's own layout in the manner of an RSC article
+# (data/extensions/scriptorium-rsc/): nothing of RSC's is in it and nothing has to
+# be installed. RSC's logo and the journal's name head the page only for an author
+# who has RSC's template on their computer (`scriptorium template rsc-article`).
+# Headings are numbered here; whether Digital Discovery numbers them, and the rest
+# of its current author guidelines, were not checked.
+extends = "rsc"
+name = "Digital Discovery"
+short_name = "Digital Discovery"
+publisher = "Royal Society of Chemistry"
+checked = false
+
+[format]
+kind = "rsc"
+manuscript_types = ["article"]
+number_sections = true

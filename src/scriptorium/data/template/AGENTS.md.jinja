@@ -3,7 +3,7 @@
 Instructions for coding agents (Claude Code reads this through CLAUDE.md; Codex and
 others read it directly). Keep shared instructions here so the two never drift.
 
-Target journal: [[ journal_name or "not chosen yet" ]]. Written in Quarto, rendered to PDF with LuaLaTeX.
+Target journal: [[ journal_name or journal_full_name or "not chosen yet" ]]. Written in Quarto, rendered to PDF with LuaLaTeX.
 Scaffolded and managed with Scriptorium (`scriptorium --help`).
 
 ## Layout
@@ -72,6 +72,10 @@ scriptorium preview                              # live preview that re-renders 
 uv run quarto render manuscript.qmd --to pdf     # -> _output/manuscript.pdf
 scriptorium fig run sections/_results.qmd fig-example   # one figure in about a second
 scriptorium fig check                            # after a render: references, images, sizes
+scriptorium formats                              # the journal layouts this paper can also be rendered in
+scriptorium render --format [[ journal if journal_family != journal else "JOURNAL" ]]                 # the paper as that journal sets it, outside the tracked files
+scriptorium export --journal [[ journal if journal_family != journal else "JOURNAL" ]] --out DIR      # the files the journal is sent, compiled on their own first
+scriptorium journal                              # every journal there is; `journal add` brings another, `journal use KEY` makes one this paper's
 scriptorium send --to WJ,DM -m "what this is"   # stamp, tag and record a version, with a diff for each
 scriptorium status                               # who has which version; whose comments are back
 scriptorium diff --for WJ                        # every change since WJ last read it (manuscript and SI)

@@ -22,6 +22,8 @@ Paper setup
   update               merge template changes into this paper, keeping your edits
   init                 set an existing paper up: scriptorium.toml, code/figlib.py
   doctor               check the env, caching, figure cells, Git LFS and secrets
+  env                  the Python that runs the paper's cells: what it is and what it lacks
+                       (env list: the others on this computer; env use uv|conda:NAME|PATH)
   preview              quarto preview that also re-renders when a section is saved
   config               print the paper's merged settings
   serve                answer the desktop app over JSON-RPC on stdin/stdout
@@ -39,6 +41,31 @@ Sending versions
   status               who was sent which version, and whose comments are back
   diff --for WJ        latexdiff PDF (manuscript and SI) since what WJ last read
   diff --since REF     ... since any send, tag or commit
+
+Journal formats
+  formats              what this paper can be rendered as: its own PDF, and each journal's
+                       (--journals: the journals themselves, with name and publisher)
+  render --format jctc the paper as a journal sets it (--layout submission for the manuscript
+                       layout, --layout template for ACS's plain-article template, --tex
+                       for the LaTeX), written to .scriptorium/formats/
+  export --journal jctc --out DIR
+                       the files a journal is sent, in a folder outside the repository: one
+                       .tex, its figures, the .bib and .bbl, the PDF they give, the SI as a
+                       PDF and a manifest; compiled on its own first, and zipped
+  template             a publisher's own template, which Scriptorium does not ship: RSC's,
+                       whose logo and journal name can head a Digital Discovery page
+                       (optional; the layout needs none of it)
+  template NAME PATH   keep a copy of one you downloaded (a folder or the .zip)
+  journal              the journals there are: those that ship, your own, the paper's
+  journal acs          every ACS journal your achemso class knows, with its code
+  journal add --acs CODE | --rsc NAME | --file X.toml | --extension FOLDER
+                       add a journal to your own folder (~/.config/scriptorium/journals):
+                       an ACS or RSC journal by name, a definition you wrote, or any
+                       journal's Quarto format extension (--extension org/name --fetch
+                       downloads one from GitHub with `quarto add`)
+  journal remove KEY   take one of yours out again
+  journal use KEY      make a journal this paper's (`journal = "KEY"` in scriptorium.toml;
+                       --figure-sizes writes its figure sizes there too)
 
 Review rounds
   intake PDF --from WJ number, crop and anchor a coauthor's annotated PDF
@@ -133,6 +160,18 @@ def _scaffold(sub: str) -> Callable[[list[str]], int]:
     return run
 
 
+def _journal(argv: list[str]) -> int:
+    from . import journals
+    return journals.main(argv, prog="scriptorium journal")
+
+
+def _formats(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import formats
+        return formats.main([sub, *argv], prog="scriptorium")
+    return run
+
+
 def _doctor(argv: list[str]) -> int:
     from . import doctor
     return doctor.main(argv, prog="scriptorium doctor")
@@ -141,6 +180,11 @@ def _doctor(argv: list[str]) -> int:
 def _config(argv: list[str]) -> int:
     from . import config
     return config.main(argv)
+
+
+def _env(argv: list[str]) -> int:
+    from . import pyenv
+    return pyenv.main(argv, prog="scriptorium env")
 
 
 FIG_USAGE = """\
@@ -184,12 +228,18 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "update": _scaffold("update"),
     "init": _kit("init"),
     "doctor": _doctor,
+    "env": _env,
     "preview": _kit("preview"),
     "send": _sends("send"),
     "status": _sends("status"),
     "config": _config,
     "serve": _serve,
     "fig": _fig,
+    "formats": _formats("formats"),
+    "render": _formats("render"),
+    "export": _formats("export"),
+    "template": _formats("template"),
+    "journal": _journal,
     "intake": _review("intake"),
     "locate": _review("locate"),
     "diff": _review("diff"),

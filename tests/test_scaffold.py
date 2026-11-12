@@ -4,6 +4,7 @@ merges later template changes. Needs git and Copier; no Quarto, LaTeX or network
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -169,16 +170,81 @@ def test_update_merges_template_changes_and_keeps_yours(tmp_path, monkeypatch, g
 
 
 @needs_git
-def test_uncommitted_template_changes_are_left_out(tmp_path, git_identity, capsys):
+def test_uncommitted_template_changes_are_in_a_new_paper(tmp_path, monkeypatch, git_identity, capsys):
+    """Someone trying a template change before committing it gets the paper it makes:
+    here a journal the committed template does not know yet."""
+    tpl = make_template_repo(tmp_path)
+    data = tpl / "src" / "scriptorium" / "data"
+    readme = data / "template" / "README.md.jinja"
+    readme.write_text(readme.read_text() + "Uncommitted line.\n")
+    questions = data / "questions.yml"
+    questions.write_text(questions.read_text().replace(
+        "    American Chemical Society: acs\n", "    American Chemical Society: acs\n    Journal of Tests: jtest\n", 1))
+    shutil.copy(data / "profiles" / "generic.toml", data / "profiles" / "jtest.toml")
+    head = git(tpl, "describe", "--tags", "--always")
+
+    # what the New Paper window is told, and the tree, follow the working files too
+    assert scaffold.main(["new", "--describe", "--template", str(tpl)]) == 0
+    assert "jtest" in [t["id"] for t in json.loads(capsys.readouterr().out)["templates"]]
+    paper = tmp_path / "paper"
+    assert new(paper, "-d", "journal=jtest", template=tpl, git=True) == 0
+    out = capsys.readouterr().out
+    assert "has changes that are not committed yet, and this paper was made with them" in out
+    assert "Uncommitted line." in (paper / "README.md").read_text()
+    assert tomllib.loads((paper / "scriptorium.toml").read_text())["journal"] == "jtest"
+    answers = yaml.safe_load((paper / ".copier-answers.yml").read_text())
+    assert answers["_commit"] == head, "the commit the changes sit on: one the template really has"
+    assert git(tpl, "log", "--oneline").count("\n") == 0 and git(tpl, "stash", "list") == "", "the checkout is as it was"
+    assert "Uncommitted line." in readme.read_text()
+
+    assert "set `_commit` in .copier-answers.yml to the commit they go in as" in out
+
+    # The changes are committed, and the template moves on. The paper's journal is one the commit it is
+    # recorded at does not have, so update says what to do, and after that one line it merges.
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-qm", "a journal, and a line in the README")
+    went_in_as = git(tpl, "describe", "--tags", "--always")
+    agents = data / "template" / "AGENTS.md.jinja"
+    agents.write_text(agents.read_text().replace("## Layout", "A line added later.\n\n## Layout", 1))
+    git(tpl, "commit", "-qam", "later")
+    monkeypatch.chdir(paper)
+    assert scaffold.main(["update", "--defaults", "-q"]) == 1
+    told = capsys.readouterr().out
+    assert "Invalid choice for 'journal'" in told and "set `_commit` in .copier-answers.yml to the commit those changes went in as" in told
+    recorded = paper / ".copier-answers.yml"
+    recorded.write_text(recorded.read_text().replace(f"_commit: {head}", f"_commit: {went_in_as}"))
+    git(paper, "commit", "-qam", "the template commit this paper was made from")
+    assert scaffold.main(["update", "--defaults", "-q"]) == 0, capsys.readouterr().out
+    assert "A line added later." in (paper / "AGENTS.md").read_text()
+    assert (paper / "README.md").read_text().count("Uncommitted line.") == 1
+    assert "<<<<<<<" not in (paper / "README.md").read_text() + (paper / "AGENTS.md").read_text()
+
+
+@needs_git
+def test_a_paper_from_uncommitted_changes_that_needs_nothing_of_them_updates_as_it_is(tmp_path, monkeypatch, git_identity, capsys):
     tpl = make_template_repo(tmp_path)
     readme = tpl / "src" / "scriptorium" / "data" / "template" / "README.md.jinja"
     readme.write_text(readme.read_text() + "Uncommitted line.\n")
     paper = tmp_path / "paper"
+    assert new(paper, template=tpl, git=True) == 0
+    git(tpl, "commit", "-qam", "a line in the README")
+    agents = tpl / "src" / "scriptorium" / "data" / "template" / "AGENTS.md.jinja"
+    agents.write_text(agents.read_text().replace("## Layout", "A line added later.\n\n## Layout", 1))
+    git(tpl, "commit", "-qam", "later")
+    monkeypatch.chdir(paper)
+    assert scaffold.main(["update", "--defaults", "-q"]) == 0, capsys.readouterr().out
+    assert "A line added later." in (paper / "AGENTS.md").read_text()
+    assert (paper / "README.md").read_text().count("Uncommitted line.") == 1
+
+
+@needs_git
+def test_a_clean_template_checkout_is_pinned_to_its_commit(tmp_path, git_identity, capsys):
+    tpl = make_template_repo(tmp_path)
+    paper = tmp_path / "paper"
     assert new(paper, template=tpl) == 0
-    assert "uncommitted template changes" in capsys.readouterr().out
-    assert "Uncommitted line." not in (paper / "README.md").read_text()
+    assert "not committed yet" not in capsys.readouterr().out
     answers = yaml.safe_load((paper / ".copier-answers.yml").read_text())
-    assert answers["_commit"] == git(tpl, "describe", "--tags", "--always"), "a commit the template really has"
+    assert answers["_commit"] == git(tpl, "describe", "--tags", "--always")
 
 
 @needs_git
