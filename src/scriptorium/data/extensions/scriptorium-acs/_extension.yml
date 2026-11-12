@@ -15,7 +15,7 @@ contributes:
         layout: traditional
       scriptorium:
         two-column: false
-        column-cm: 8.25
+        column-cm: 8.46
         # achemso's \cite is the command it moves to after the punctuation
         plain-cite: cite
       # achemso loads natbib and names its own bibliography style (achemso.bst), and

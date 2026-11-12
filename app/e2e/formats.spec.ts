@@ -139,7 +139,7 @@ test.describe('journal formats', () => {
 
     await dialog.locator('[name="folder"]').fill(out)
     await dialog.getByRole('button', { name: 'Export', exact: true }).click()
-    await expect(dialog).toContainText(/The bundle is in .*to-send, with a \.zip of it beside it: 4 files\./, { timeout: 60_000 })
+    await expect(dialog).toContainText(/The bundle is in .*to-send, with the \.zip to upload beside it: 4 files\./, { timeout: 60_000 })
     await expect(dialog.getByLabel('The bundle’s manifest')).toContainText('Scriptorium submission bundle: Journal of Tests (J. Tests)')
     await expect(dialog.getByLabel('The bundle’s manifest')).toContainText('manuscript.tex   the manuscript: one LaTeX file')
     await expect(dialog.locator('.export-notes')).toContainText('The Supporting Information is set in the paper\'s own format')

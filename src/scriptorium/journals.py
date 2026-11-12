@@ -285,7 +285,9 @@ def add(*, acs: str | None = None, rsc: str | None = None, file: str | Path | No
         dest = _free_key(key, replace)
         comment = [f"{j['name']}: added by `scriptorium journal add --acs {j['code']}` on {today}, from the file",
                    f"achemso {cat['version']} keeps for the journal (achemso-{j['code']}.cfg). The figure sizes are",
-                   "those of the `acs` profile. Not checked against the journal's author guidelines."]
+                   "those of the `acs` profile, which follows the rules every ACS journal shares; the journal's",
+                   "own part of ACS's author guidelines was not read (a [journal_guidelines] table with `read`,",
+                   "`source` and `asks` records one that was)."]
         if not name:
             notes.append(f"achemso has the abbreviated title only ({j['name']}): the full name can be written "
                          f"into `name` in {dest}")
@@ -309,13 +311,16 @@ def add(*, acs: str | None = None, rsc: str | None = None, file: str | Path | No
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(_definition_text([
             f"{title}: added by `scriptorium journal add --rsc` on {today}. Every RSC journal is set in the same",
-            "RSC-style layout, which is Scriptorium's own and not RSC's template; the figure sizes are those of",
-            "the `rsc` profile. Not checked against the journal's author guidelines.",
+            "RSC-style layout, which is Scriptorium's own and not RSC's template (RSC's guidelines say its",
+            "template is optional); the figure sizes are those of the `rsc` profile, which follows the rules RSC's",
+            "journals share. The journal's own part of the author guidelines was not read.",
         ], {"extends": "rsc", "name": name or title, "short_name": short_name or title,
             "publisher": PUBLISHERS["rsc"], "checked": False},
             {"kind": "rsc", "manuscript_types": ["article"], "number_sections": True}))
-        notes.append("the layout is Scriptorium's own RSC-style one, the same for every RSC journal; whether "
-                     f"{title} numbers its sections was not checked (`number_sections` in {dest})")
+        notes.append("the layout is Scriptorium's own RSC-style one, the same for every RSC journal. Its headings "
+                     f"are numbered (`number_sections` in {dest}): RSC typesets an accepted article again in its "
+                     f"house style, so that is yours to choose. {title}'s own part of the author guidelines was not "
+                     "read")
     else:
         with tempfile.TemporaryDirectory(prefix="scriptorium-extension-") as tmp:
             src = Path(extension).expanduser()

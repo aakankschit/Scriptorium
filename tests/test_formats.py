@@ -163,7 +163,9 @@ def test_the_listing_marks_the_papers_journal(paper, monkeypatch):
     assert [f["id"] for f in listed if f.get("sends")] == ["dd-journal", "jcim-submission", "jctc-submission"]
     jctc = next(f for f in listed if f["id"] == "jctc-journal")
     assert jctc["label"] == "J. Chem. Theory Comput." and "two columns" in jctc["detail"]
-    assert jctc["journal_name"] == "Journal of Chemical Theory and Computation" and jctc["checked"] is False
+    assert jctc["journal_name"] == "Journal of Chemical Theory and Computation"
+    # `checked` says a journal's own part of the author guidelines was read: ACS's page had none for JCTC
+    assert {f["journal"]: f["checked"] for f in listed if f["journal"]} == {"dd": True, "jcim": True, "jctc": False}
 
     set_journal(paper, "acs")
     listed = formats.formats()
@@ -233,13 +235,13 @@ def test_prepare_puts_the_extension_and_its_settings_in_the_folder(paper):
 
     meta = meta_of(paper / main["args"][-1])
     assert meta["scriptorium-acs"] == {"journal": "jctcce", "manuscript": "article", "layout": "twocolumn"}
-    assert meta["scriptorium"] == {"two-column": True, "plain-cite": "cite", "column-cm": 8.25,
+    assert meta["scriptorium"] == {"two-column": True, "plain-cite": "cite", "column-cm": 8.46,
                                    "bibliography": [f"{made}/references"]}
     assert meta["number-sections"] is True and not main["own"] and not si["own"]
     beside = meta_of(paper / si["args"][-1])
     assert beside["scriptorium-acs"] == {"journal": "jctcce", "manuscript": "suppinfo", "layout": "traditional",
                                          "single-spaced": True}, "the SI is never in two columns"
-    assert beside["scriptorium"] == {"two-column": False, "si": True, "plain-cite": "cite", "column-cm": 8.25,
+    assert beside["scriptorium"] == {"two-column": False, "si": True, "plain-cite": "cite", "column-cm": 8.46,
                                      "bibliography": [f"{made}/references"]}
     assert (ext / "early.lua").is_file() and (ext / "late.lua").is_file() and (ext / "glyphs.tex").is_file()
 
@@ -579,12 +581,27 @@ def test_export_builds_a_bundle_that_was_compiled_alone(paper, stand_ins, tmp_pa
                  "  SI.pdf                   the Supporting Information (7 pages)",
                  "  ok  manuscript.tex compiles on its own: copied with the files it reads into an empty folder",
                  "  ok  it compiles from manuscript.bbl as well",
-                 "Not checked\n  - J. Chem. Theory Comput.'s current author guidelines"):
+                 "Zipped    my-paper-jctc.zip: the LaTeX file and the 4 files it reads, as the publisher takes a "
+                 "LaTeX manuscript; the PDFs are uploaded beside it\n",
+                 "Asked for in American Chemical Society's author guidelines, as read on 2026-11-12 "
+                 "(https://researcher-resources.acs.org/publish/author_guidelines)\n"
+                 "  - For a manuscript in LaTeX, two uploads: as the Manuscript File, a ZIP archive",
+                 "  - A graphic for the table of contents with every manuscript: within 3.25 in. by 1.75 in., on the "
+                 "manuscript's last page under the label \"For Table of Contents Only\".",
+                 "Not checked\n  - J. Chem. Theory Comput.'s own part of the author guidelines (the kinds of "
+                 "manuscript it takes, its limits on length, what it asks about data): on 2026-11-12 ACS's page for "
+                 "the journal held the publisher's general rules",
+                 "  - Whether the guidelines have changed since 2026-11-12.\n",
+                 "  - Whether the journal's own system compiles this LaTeX."):
         assert line in manifest, line
-    assert "To fix before this is sent" not in manifest
+    assert "To fix before this is sent" not in manifest and "current author guidelines" not in manifest
+    assert manifest.index("\nChecked\n") < manifest.index("Asked for in") < manifest.index("Not checked")
 
+    # ACS is given the LaTeX as a ZIP archive and the PDFs beside it: the .zip is the LaTeX and what it reads
     with zipfile.ZipFile(res["zip"]) as z:
-        assert sorted(z.namelist()) == sorted(f"my-paper-jctc/{name}" for name in expected)
+        assert sorted(z.namelist()) == [f"my-paper-jctc/{name}" for name in (
+            "fig-a.pdf", "manuscript.bbl", "manuscript.tex", "references.bib", "toc.pdf")]
+        assert z.comment == b"Scriptorium submission bundle", "marked as an export's own, to be replaced by the next"
     assert res["zip"] == str(out) + ".zip"
     assert git(paper, "status", "--porcelain") == "", "nothing was written in the repository"
 
@@ -611,8 +628,20 @@ def test_an_earlier_bundle_is_replaced_and_the_authors_files_are_kept(paper, sta
     assert victim.read_text() == elsewhere.read_text() == "keep me"
     assert (out / "cover-letter.txt").read_text() == "Dear editor"
     with zipfile.ZipFile(again["zip"]) as z:   # the first export's .zip is replaced as well
-        assert "journal=jctcce, layout=twocolumn" in z.read("bundle/MANIFEST.txt").decode()
-        assert "bundle/cover-letter.txt" not in z.namelist()
+        assert "bundle/manuscript.tex" in z.namelist()
+        assert "bundle/cover-letter.txt" not in z.namelist() and "bundle/MANIFEST.txt" not in z.namelist()
+    assert "journal=jctcce, layout=twocolumn" in (out / "MANIFEST.txt").read_text()
+
+    # a .zip of an export made before a .zip could hold the LaTeX alone (its manifest is inside) is replaced too,
+    # and one that only says it is ours in a file's name is not
+    with zipfile.ZipFile(again["zip"], "w") as z:
+        z.writestr("bundle/MANIFEST.txt", "Scriptorium submission bundle: an old one\n")
+        z.writestr("bundle/manuscript.tex", "old")
+    assert formats.export("jctc", out, say=lambda *_: None)["zip"] == again["zip"]
+    with zipfile.ZipFile(again["zip"], "w") as z:
+        z.writestr("bundle/manuscript.tex", "someone's own")
+    with pytest.raises(SystemExit, match=r"bundle.zip is in the way: .* not a .zip an earlier export made"):
+        formats.export("jctc", out, say=lambda *_: None)
 
 
 def test_a_bundle_that_does_not_compile_is_not_written(paper, stand_ins, tmp_path):
@@ -809,7 +838,7 @@ def test_prepare_for_acss_template_layout(paper, monkeypatch):
     assert main["args"] == ["--to", "scriptorium-acs-pdf", "--metadata-file", f"{made}/jctc-template.yml"]
     meta, beside = meta_of(paper / main["args"][-1]), meta_of(paper / si["args"][-1])
     assert meta["scriptorium-acs"] == {"article": True}, "no journal code and no class option: the class is article"
-    assert meta["scriptorium"] == {"two-column": False, "plain-cite": "cite", "column-cm": 8.25}
+    assert meta["scriptorium"] == {"two-column": False, "plain-cite": "cite", "column-cm": 8.46}
     assert meta["geometry"] == ["margin=1in"] and meta["number-sections"] is True
     assert beside["scriptorium-acs"] == {"article": True, "si": True} and beside["geometry"] == ["margin=1in"]
     klass = (paper / "_extensions/scriptorium/scriptorium-acs/partials/doc-class.tex").read_text()
@@ -1073,11 +1102,23 @@ def test_an_rsc_bundle_carries_the_reference_style_and_says_what_was_not_checked
                   "the reference style (CTAN's rsc package by Joseph Wright, LPPL 1.3c, unmodified)",
                   "the graphic for the table of contents, a file of its own: it is not in the LaTeX (600 dpi)",
                   "the Supporting Information (7 pages), typeset the same way",
-                  "Not checked\n  - Digital Discovery's current author guidelines",
-                  "  - What RSC asks for at submission. As search results quote RSC's pages (which were not read)",
-                  "  - That the layout matches RSC's own template: it is Scriptorium's, written without RSC's files"):
+                  "Zipped    my-paper-dd.zip: every file listed here (11)\n",
+                  "Asked for in Royal Society of Chemistry's author guidelines, as read on 2026-11-12 "
+                  "(https://www.rsc.org/publishing/publish-with-us/publish-a-journal-article/digital-discovery)\n"
+                  "  - At submission: the article as a Word, PDF or LaTeX file, and with LaTeX a PDF of it as well",
+                  "  - RSC's article template is optional, and an accepted article is typeset again in RSC's house "
+                  "style",
+                  "Asked for in Digital Discovery's own part of them, as read on 2026-11-12 ",
+                  "  - Code and data in a repository the reviewers can reach during review",
+                  "Not checked\n  - Whether the guidelines have changed since 2026-11-12.\n"
+                  "  - Whether the journal's own system compiles this LaTeX."):
         assert words in manifest, words
+    assert "current author guidelines" not in manifest and "which were not read" not in manifest \
+        and "own part of the author guidelines" not in manifest, "both were read"
     assert res["notes"] == [n for n in res["notes"] if "TIFF" not in n], "every figure has its TIFF"
+    with zipfile.ZipFile(res["zip"]) as z:   # RSC takes everything in one ZIP (of up to 20 files)
+        assert sorted(z.namelist()) == sorted(f"my-paper-dd/{name}" for name in res["files"])
+        assert z.comment == b"Scriptorium submission bundle"
     assert git(paper, "status", "--porcelain") == ""
 
     # with the author's copy of RSC's template: its artwork goes along, by plain names
@@ -1089,14 +1130,28 @@ def test_an_rsc_bundle_carries_the_reference_style_and_says_what_was_not_checked
     assert re.search(r"^  left-foot\.png +artwork from the author's copy of the publisher's template", manifest, re.M)
     assert str(formats.templates_dir()) not in manifest + (out / "manuscript.tex").read_text(), \
         "nothing of this computer's folders is sent"
-    assert any(n.startswith("no TIFF of Figure 1 (fig-a.pdf): the journal's profile asks for figures as TIFF")
-               for n in again["notes"])
-    assert "Worth knowing\n" in manifest and again["problems"] == []
+    # RSC takes a figure as PDF as well (it converts it), so a figure that is one wants no TIFF beside it
+    assert not any("TIFF" in n for n in again["notes"]) and again["problems"] == []
 
     review = formats.export("dd", out, layout="submission", zip=False, say=lambda *_: None)
     assert review["format"] == "dd-submission" and "left-foot.png" not in review["files"]
     assert "(not RSC's template): one column, double spaced\n" in (out / "MANIFEST.txt").read_text()
     assert not (out / "left-foot.png").exists(), "a file of the earlier bundle that is no longer made"
+
+    # a .zip of more files than the publisher's submission system takes is said, in the notes and the manifest
+    folder = config.personal_journals_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "strict.toml").write_text('extends = "rsc"\nname = "Strict Letters"\n[format]\nkind = "rsc"\n'
+                                        '[guidelines]\nzip_max_files = 4\n')
+    strict = formats.export("strict", tmp_path / "to-send" / "strict", say=lambda *_: None)
+    said = [n for n in strict["notes"] if "the .zip holds" in n]
+    assert len(said) == 1 and re.fullmatch(
+        r"the \.zip holds (\d+) files, and the publisher's submission system takes a ZIP of up to 4: the LaTeX file "
+        r"and what it reads are (\d+) of them", said[0])
+    manifest = (tmp_path / "to-send" / "strict" / "MANIFEST.txt").read_text()
+    assert said[0] in manifest and "only its publisher's general rules were read" in manifest
+    assert "strict's own part of the author guidelines" in manifest   # (it has no short name: its key)
+    assert not any("the .zip holds" in n for n in res["notes"]), "Digital Discovery's bundle is within RSC's 20"
 
 
 # ---------------------------------------------------------------------------
@@ -1127,8 +1182,10 @@ def test_a_new_paper_can_be_made_for_a_journal(tmp_path, monkeypatch, journal):
     publisher = config.profile(prof["family"])
     written = tomllib.loads((dst / "scriptorium.toml").read_text())
     assert written["journal"] == journal
-    assert written["journal_profile"] == {k: v for k, v in publisher.items() if k != "name"}, \
+    assert written["journal_profile"] == {k: v for k, v in publisher.items() if k not in ("name", "guidelines")}, \
         "the publisher's figure sizes, for the paper's own figure helpers"
+    assert "guidelines" not in written and "[guidelines]" not in (dst / "scriptorium.toml").read_text(), \
+        "what the publisher asks of a submission stays in Scriptorium's profile"
     quarto = yaml.safe_load((dst / "_quarto.yml").read_text())
     assert quarto["csl"] == publisher["csl"] == prof["csl"] and (dst / prof["csl"]).is_file()
 
@@ -1152,6 +1209,89 @@ def test_a_publishers_paper_is_set_up_as_before(tmp_path):
     assert scaffold.main(["new", str(dst), "--defaults", "--no-sync", "--no-git", "-q", "--template", str(BUNDLED),
                           "-d", "journal=acs", "-d", "journal_name=Some ACS journal"]) == 0
     written = tomllib.loads((dst / "scriptorium.toml").read_text())
-    assert written["journal_profile"] == config.profile("acs") and written["journal_profile"]["name"]
+    assert written["journal_profile"] == {k: v for k, v in config.profile("acs").items() if k != "guidelines"}
+    assert written["journal_profile"]["name"] and "guidelines" not in written
     assert "Target journal: Some ACS journal." in (dst / "AGENTS.md").read_text()
     assert "scriptorium export --journal JOURNAL --out DIR" in (dst / "AGENTS.md").read_text()
+
+
+# ---------------------------------------------------------------------------
+# What the publishers' author guidelines ask for (read on 2026-11-12)
+# ---------------------------------------------------------------------------
+
+def test_the_shipped_profiles_carry_the_publishers_own_numbers():
+    acs, rsc = config.profile("acs"), config.profile("rsc")
+    # ACS: one column up to 240 pt, two up to 504 pt; the table of contents graphic within 3.25 in. by 1.75 in.
+    assert acs["figure"]["single_column_cm"] * 72 / 2.54 <= 240 < (acs["figure"]["single_column_cm"] + 0.02) * 72 / 2.54
+    assert round(acs["figure"]["double_column_cm"] * 72 / 2.54) == 504
+    assert (acs["graphical_abstract"]["width_cm"], acs["graphical_abstract"]["height_cm"]) == (8.25, 4.45)
+    assert (rsc["figure"]["single_column_cm"], rsc["figure"]["double_column_cm"], rsc["figure"]["dpi"]) == (8.3, 17.1, 600)
+    assert rsc["graphical_abstract"] == {"width_cm": 8.0, "height_cm": 4.0, "text_max_chars": 250}
+    for prof in (acs, rsc):
+        said = prof["guidelines"]
+        assert re.fullmatch(r"\d{4}-\d\d-\d\d", said["read"]) and said["source"].startswith("https://")
+        assert said["asks"] and all(isinstance(a, str) and a.endswith(".") for a in said["asks"])
+    assert acs["guidelines"]["zip"] == "latex" and rsc["guidelines"]["zip_max_files"] == 20
+    for key in config.profile_names():
+        assert formats.wrong_values(config.profile(key)) is None, key
+
+
+def test_what_was_asked_for_and_what_was_not_read():
+    asked, unread = formats.asked_for(config.profile("jcim"), "J. Chem. Inf. Model.")
+    assert [whose.split(",")[0] for whose, _ in asked] == ["American Chemical Society's author guidelines",
+                                                           "J. Chem. Inf. Model.'s own part of them"]
+    assert "coden=jcisd8" in asked[1][0] and any("Data Availability Statement" in a for a in asked[1][1])
+    assert unread == ["Whether the guidelines have changed since 2026-11-12."]
+
+    # the publisher's were read and the journal's own were not: said so, with the reason when one is given
+    asked, unread = formats.asked_for(config.profile("jctc"), "J. Chem. Theory Comput.")
+    assert len(asked) == 1 and "only the template's placeholders" in unread[0]
+    added = {**config.profile("acs"), "publisher": "American Chemical Society"}
+    asked, unread = formats.asked_for(added, "ACS Nano")
+    assert len(asked) == 1 and unread[0] == (
+        "ACS Nano's own part of the author guidelines (the kinds of manuscript it takes, its limits on length, "
+        "what it asks about data): only its publisher's general rules were read")
+
+    # nothing was read (a journal of the author's own, a Quarto format): as before
+    asked, unread = formats.asked_for(config.profile("generic"), "Some Journal")
+    assert asked == [] and len(unread) == 1 and unread[0].startswith("Some Journal's current author guidelines")
+    # asks that were written down without a day they were read are not quoted as read
+    asked, unread = formats.asked_for({"guidelines": {"asks": ["Everything."]}}, "X")
+    assert asked == [] and unread[0].startswith("X's current author guidelines")
+
+
+def test_a_journal_is_checked_only_by_its_own_word(paper):
+    """A definition that builds on a publisher whose guidelines were read has the
+    publisher's rules, and is not thereby checked itself."""
+    folder = config.personal_journals_dir()
+    folder.mkdir(parents=True)
+    (folder / "nano.toml").write_text('extends = "acs"\nname = "ACS Nano"\n[format]\nkind = "achemso"\n'
+                                      'code = "ancac3"\n')
+    (folder / "odd.toml").write_text('extends = "rsc"\nname = "Odd"\n[format]\nkind = "rsc"\n'
+                                     '[guidelines]\nasks = "all of it"\n[journal_guidelines]\nread = 2026\n')
+    found = formats.definitions()
+    assert config.profile("acs")["checked"] is True and found["nano"]["profile"]["checked"] is False
+    assert found["nano"]["problem"] is None and found["nano"]["profile"]["guidelines"]["zip"] == "latex"
+    assert found["odd"]["problem"] == ('`guidelines.asks = "all of it"` should be a list of strings; '
+                                       "`journal_guidelines.read = 2026` should be a string")
+
+
+def test_a_figure_in_a_format_the_journal_takes_wants_no_copy():
+    def figure(name: str, also: str | None = None) -> dict:
+        return {"label": "Figure 1", "name": name, "also": also}
+
+    rsc, acs = config.profile("rsc"), config.profile("acs")
+    assert formats.figure_notes({"figures": [figure("fig-a.pdf")]}, rsc) == []
+    assert formats.figure_notes({"figures": [figure("fig-a.eps")]}, rsc) == []
+    assert formats.figure_notes({"figures": [figure("fig-a.pdf")]}, acs) == []
+    assert formats.figure_notes({"figures": [figure("fig-a.tif")]}, acs) == []
+    assert formats.figure_notes({"figures": [figure("fig-a.png")]}, rsc) == [
+        "no TIFF of Figure 1 (fig-a.png): the journal's profile asks for figures as TIFF (or EPS, PDF), and a figure "
+        "cell exports one when scriptorium.toml names this journal or its publisher"]
+    assert formats.figure_notes({"figures": [figure("fig-a.eps")]}, acs)[0].startswith(
+        "no TIFF of Figure 1 (fig-a.eps): the journal's profile asks for figures as TIFF (or PDF), ")
+    # a profile that names one format and nothing else it takes: as before
+    plain = {"figure": {"submission_format": "tiff"}}
+    assert formats.figure_notes({"figures": [figure("fig-a.pdf")]}, plain) == [
+        "no TIFF of Figure 1 (fig-a.pdf): the journal's profile asks for figures as TIFF, and a figure cell exports "
+        "one when scriptorium.toml names this journal or its publisher"]

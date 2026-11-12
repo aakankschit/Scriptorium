@@ -49,9 +49,14 @@ track: .scriptorium/formats/<format>/ unless --out names another. `export` build
 is uploaded to the journal, in a folder outside the repository: one .tex, the
 figures it includes, the bibliography both as a .bib BibTeX reads without complaint
 and as the .bbl it produced, the PDF those files give, the Supporting Information as
-a PDF, and MANIFEST.txt saying what each file is and what was checked. The bundle is
-proved before it is kept: its files are copied alone into an empty folder and
-compiled there with pdflatex and bibtex. A bundle that does not compile is an error.
+a PDF, and MANIFEST.txt saying what each file is, what was checked, what the
+journal's author guidelines ask for (as a definition's [guidelines] and
+[journal_guidelines] tables record them, with the day they were read) and what was
+not checked. The bundle is proved before it is kept: its files are copied alone into
+an empty folder and compiled there with pdflatex and bibtex. A bundle that does not
+compile is an error. The .zip beside it holds every file, or for a publisher whose
+system is given the LaTeX as an archive and the PDFs beside it (`zip = "latex"` in
+its [guidelines]: ACS), the LaTeX file and what it reads.
 """
 
 from __future__ import annotations
@@ -118,13 +123,9 @@ KINDS: dict[str, dict] = {
         },
         "sends": "journal",
         "artwork": "rsc-article",   # the publisher's template whose head and foot artwork is used when it is here
-        "unverified": [
-            "What RSC asks for at submission. As search results quote RSC's pages (which were not read): the LaTeX "
-            "source files with a PDF, the Supplementary Information as a separate PDF, figures as TIFF at 600 dpi "
-            "or more, and a table of contents graphic of at most 8 cm by 4 cm.",
-            "That the layout matches RSC's own template: it is Scriptorium's, written without RSC's files. "
-            "Whether RSC takes a manuscript that is not in its template was not checked either.",
-        ],
+        # (RSC's guidelines say its template is optional and that an accepted article is typeset again in its
+        # house style: the `rsc` profile's [guidelines], which a manifest quotes)
+        "unverified": [],
     },
     # A Quarto format extension the author brings (quarto-journals/elsevier, say). The
     # layout is the extension's, and Scriptorium knows nothing of what it needs: the
@@ -356,7 +357,12 @@ def check_format(spec, source: Path, paper: Path | None, check_tex: bool = True)
 SHAPES = {"name": "a string", "short_name": "a string", "publisher": "a string", "figure": "a table",
           "figure.single_column_cm": "a number", "figure.double_column_cm": "a number", "figure.dpi": "a number",
           "figure.font_size_pt": "a number", "figure.submission_format": "a string",
-          "format.manuscript_types": "a list of strings"}
+          "format.manuscript_types": "a list of strings",
+          **{f"{table}.{key}": shape for table in ("guidelines", "journal_guidelines")
+             for key, shape in (("read", "a string"), ("source", "a string"), ("asks", "a list of strings"))},
+          "guidelines": "a table", "journal_guidelines": "a table", "journal_guidelines.unread": "a string",
+          "guidelines.zip": "a string", "guidelines.zip_max_files": "a number",
+          "guidelines.figures_as": "a list of strings"}
 _SHAPE_TEST = {"a string": lambda v: isinstance(v, str), "a table": lambda v: isinstance(v, dict),
                "a number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
                "a list of strings": lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)}
@@ -410,6 +416,8 @@ def _definition(key: str, origin: str, path: Path, paper: Path | None, check_tex
             if not kitconfig.profile_path(parent, path.parent).exists()
             else "what it builds on (`extends`) cannot be read: " + said)
         return entry
+    # `checked` is the journal's own word: that its publisher's guidelines were read does not make its own read
+    prof["checked"] = raw.get("checked") is True
     entry["profile"] = _shown(prof)
     spec = prof.get("format")
     if spec is None and origin == "paper":
@@ -1069,7 +1077,7 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
             copy = copies[bib]
             # as LaTeX will ask for it: from the document's folder, without .bib
             bibs.append(Path(os.path.relpath(copy.with_suffix(""), here.parent)).as_posix())
-        meta["scriptorium"]["column-cm"] = (prof.get("figure") or {}).get("single_column_cm", 8.25)
+        meta["scriptorium"]["column-cm"] = (prof.get("figure") or {}).get("single_column_cm", 8.46)
         if bibs:
             meta["scriptorium"]["bibliography"] = bibs
         meta["number-sections"] = bool(spec.get("number_sections", True))
@@ -1574,11 +1582,17 @@ def _old_bundle_files(out: Path) -> list[str] | None:
 
 def _old_bundle_zip(archive: Path, folder: str) -> bool:
     """Whether `archive` is the .zip an earlier export made of the bundle `folder`:
-    everything in it is in that folder, with the bundle's manifest among it."""
+    everything in it is in that folder, and it says whose it is: in its comment, as
+    every export marks its .zip, or with the bundle's manifest among its files (as
+    exports did before a .zip could hold the LaTeX alone)."""
     try:
         with zipfile.ZipFile(archive) as z:
             names = z.namelist()
-            return (f"{folder}/{MANIFEST}" in names and all(n.startswith(f"{folder}/") for n in names)
+            if not all(n.startswith(f"{folder}/") for n in names):
+                return False
+            if z.comment.decode("utf-8", "replace").startswith(MANIFEST_HEAD):
+                return True
+            return (f"{folder}/{MANIFEST}" in names
                     and z.read(f"{folder}/{MANIFEST}").decode("utf-8", "replace").startswith(MANIFEST_HEAD))
     except Exception:   # noqa: BLE001  (not a zip, or one that cannot be read: not ours to replace)
         return False
@@ -1594,6 +1608,36 @@ def _paper_version(repo: Path) -> str:
     return f"commit {head}" + (", with changes that are not committed" if git("status", "--porcelain") else "")
 
 
+def asked_for(prof: dict, short: str) -> tuple[list[tuple[str, list[str]]], list[str]]:
+    """What a journal's author guidelines ask of a submission, as they were read, for a
+    manifest: [(whose guidelines, read when and where; each thing asked)], the
+    publisher's and then the journal's own; and what of them was not read. A
+    definition says both in its [guidelines] (which a journal has from its
+    publisher's profile) and [journal_guidelines] tables: `read` (the day), `source`
+    and `asks`. One that was never read (`read` is not there) is said as not checked."""
+    said, own = prof.get("guidelines") or {}, prof.get("journal_guidelines") or {}
+
+    def head(whose: str, table: dict) -> str:
+        return f"{whose}, as read on {table['read']}" + (f" ({table['source']})" if table.get("source") else "")
+
+    asked, unread = [], []
+    if said.get("read") and said.get("asks"):
+        asked.append((head(f"{prof.get('publisher') or short}'s author guidelines", said), _listed(said["asks"])))
+    if not said.get("read"):
+        unread.append(f"{short}'s current author guidelines: which files it wants, in which formats, and its "
+                      "limits on length. Scriptorium's figure sizes and formats for it are marked unchecked.")
+    elif own.get("read"):
+        if own.get("asks"):
+            asked.append((head(f"{short}'s own part of them", own), _listed(own["asks"])))
+    else:
+        unread.append(f"{short}'s own part of the author guidelines (the kinds of manuscript it takes, its limits "
+                      "on length, what it asks about data): "
+                      + (own.get("unread") or "only its publisher's general rules were read"))
+    if said.get("read"):
+        unread.append(f"Whether the guidelines have changed since {said['read']}.")
+    return asked, unread
+
+
 def write_manifest(out: Path, info: dict) -> None:
     files, checks, unchecked = info["files"], info["checks"], info["unchecked"]
     width = max(len(name) for name, _ in files) + 2
@@ -1601,7 +1645,8 @@ def write_manifest(out: Path, info: dict) -> None:
              f"Paper     {info['title']}",
              f"Version   {info['version']}",
              f"Built     {info['built']} by scriptorium {__version__}",
-             f"Typeset   {info['typeset']}", "",
+             f"Typeset   {info['typeset']}",
+             *([f"Zipped    {info['zipped']}"] if info.get("zipped") else []), "",
              "Files"]
     lines += [f"  {name.ljust(width)}{what}" for name, what in files]
     lines += ["", "Checked"]
@@ -1610,6 +1655,8 @@ def write_manifest(out: Path, info: dict) -> None:
         lines += ["", "To fix before this is sent"] + [f"  - {p}" for p in info["problems"]]
     if info["notes"]:
         lines += ["", "Worth knowing"] + [f"  - {n}" for n in info["notes"]]
+    for whose, asks in info.get("asked") or []:
+        lines += ["", f"Asked for in {whose}"] + [f"  - {a}" for a in asks]
     lines += ["", "Not checked"] + [f"  - {u}" for u in unchecked]
     (out / MANIFEST).write_text("\n".join(lines) + "\n")
 
@@ -1704,6 +1751,17 @@ def fill_bundle(out: Path, staged: dict, proved: dict, how: str) -> list[tuple[s
     return files
 
 
+def latex_package(staged: dict, files: list[tuple[str, str]]) -> list[str]:
+    """Of a bundle's files, the manuscript's LaTeX and what it reads (its reference
+    list, .bib, style files and graphics), in the bundle's order: what a system that
+    typesets the manuscript is given, without the PDFs, the figures' other copies and
+    the manifest."""
+    main = staged["manuscript"]
+    reads = {main["tex"], f"{main['stem']}.bbl", *(b["name"] for b in main["bibs"]), *main["support"],
+             *(f["name"] for f in main["figures"])}
+    return [name for name, _ in files if name in reads]
+
+
 def verdict(staged: dict, proved: dict) -> tuple[list[tuple[bool, str]], list[str]]:
     """What the proof showed, for the manifest: each check with whether it passed, and
     what is left to fix before the bundle is sent."""
@@ -1752,14 +1810,21 @@ def figure_notes(main: dict, prof: dict) -> list[str]:
     wanted, dpi = figure.get("submission_format"), figure.get("dpi")
     if not wanted:
         return []
+
+    def kind(suffix: str) -> str:
+        return {"tif": "tiff", "jpg": "jpeg"}.get(suffix.lstrip(".").lower(), suffix.lstrip(".").lower())
+
+    # what the journal takes a figure in besides (a vector PDF, say): such a figure wants no copy
+    taken = {kind(str(x)) for x in [wanted, *_listed((prof.get("guidelines") or {}).get("figures_as"))]}
     numbered = [f for f in main["figures"] if re.match(r"(Figure|Scheme|Chart|Graph) ", f["label"])]
     without = [f"{f['label']} ({f['name']})" for f in numbered
-               if not f["also"] and Path(f["name"]).suffix.lstrip(".") not in (wanted, "tif")]
+               if not f["also"] and kind(Path(f["name"]).suffix) not in taken]
     notes = []
     if without:
+        others = sorted(x.upper() for x in taken - {kind(wanted)})
         notes.append(f"no {wanted.upper()} of {', '.join(without)}: the journal's profile asks for figures as "
-                     f"{wanted.upper()}, and a figure cell exports one when scriptorium.toml names this journal "
-                     "or its publisher")
+                     f"{wanted.upper()}{' (or ' + ', '.join(others) + ')' if others else ''}, and a figure cell "
+                     "exports one when scriptorium.toml names this journal or its publisher")
     low = [f"{f['label']} ({found} dpi)" for f in numbered if f["also"] and dpi
            and (found := image_dpi(main["dir"] / f["also"])) and found < dpi]
     if low:
@@ -1896,6 +1961,23 @@ def export(journal: str | None, out: Path | str, *, layout: str | None = None, c
 
     from . import sends
     checks, problems = verdict(staged, proved)
+    said = prof.get("guidelines") or {}
+    asked, unread = asked_for(prof, short)
+    # what the .zip holds: everything, or (for a publisher whose system is given the LaTeX as an archive and
+    # the PDFs beside it) the LaTeX file and what it reads
+    reads = latex_package(staged, files)
+    whole = [*(name for name, _ in files), MANIFEST]
+    inside = reads if said.get("zip") == "latex" else whole
+    zipped = None
+    if archive:
+        zipped = (f"{archive.name}: the LaTeX file and the {len(inside) - 1} "
+                  f"file{'' if len(inside) == 2 else 's'} it reads, as the publisher takes a LaTeX manuscript; the "
+                  "PDFs are uploaded beside it" if inside is reads
+                  else f"{archive.name}: every file listed here ({len(inside)})")
+        most = said.get("zip_max_files")
+        if isinstance(most, int) and len(inside) > most:
+            notes.append(f"the .zip holds {len(inside)} files, and the publisher's submission system takes a ZIP of "
+                         f"up to {most}: the LaTeX file and what it reads are {len(reads)} of them")
     typeset = (f"achemso, journal={spec['code']}, layout={layout_says['option']} ({layout_says['says']})"
                if layout_says.get("option") in ("twocolumn", "traditional")
                else layout_says["with"] if best else f"{layout_says['with']}: {layout_says['says']}")
@@ -1904,11 +1986,11 @@ def export(journal: str | None, out: Path | str, *, layout: str | None = None, c
         "title": sends.paper_title(repo, docs[0][0]),
         "version": _paper_version(repo),
         "built": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "typeset": typeset,
+        "typeset": typeset, "zipped": zipped,
         "files": files + [(MANIFEST, "this file")], "checks": checks, "problems": problems, "notes": notes,
+        "asked": asked,
         "unchecked": [
-            f"{short}'s current author guidelines: which files it wants, in which formats, and its limits on "
-            "length. Scriptorium's figure sizes and formats for it are marked unchecked.",
+            *unread,
             f"Whether the journal's own system compiles this LaTeX. It compiled here with {layout_says['with']} "
             "and this computer's TeX distribution.",
             *kind["unverified"],
@@ -1916,9 +1998,10 @@ def export(journal: str | None, out: Path | str, *, layout: str | None = None, c
               if best and staged.get("si") else []),
             "The prose: TODO notes, placeholder keywords and the like are sent as they are.",
         ]})
-    if archive:   # the files the manifest lists, and nothing else the folder may hold
+    if archive:   # files the manifest lists, and nothing else the folder may hold; marked as an export's own
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-            for name in [*(name for name, _ in files), MANIFEST]:
+            z.comment = MANIFEST_HEAD.encode()
+            for name in inside:
                 z.write(out / name, f"{out.name}/{name}")
     return {"journal": journal, "format": fmt["id"], "folder": str(out), "zip": str(archive) if archive else None,
             "files": [name for name, _ in files] + [MANIFEST],

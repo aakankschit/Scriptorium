@@ -60,7 +60,9 @@ def test_template_renders_a_complete_paper(tmp_path, monkeypatch, journal, inclu
 
     toml = tomllib.loads((dst / "scriptorium.toml").read_text())
     assert toml["journal"] == journal
-    assert toml["journal_profile"] == config.profile(journal), "profile copied in whole"
+    assert toml["journal_profile"] == {k: v for k, v in config.profile(journal).items() if k != "guidelines"}, \
+        "the profile's sizes copied in whole"
+    assert "guidelines" not in toml, "what a publisher asks of a submission is read from Scriptorium's profile"
     assert toml["figures"]["data_dirs"] == ["data/processed"]
     monkeypatch.chdir(dst)
     assert config.load()["python"] == str(dst / ".venv" / "bin" / "python")

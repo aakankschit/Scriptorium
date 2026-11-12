@@ -1,22 +1,36 @@
 # Digital Discovery.
 #
 # A journal builds on its publisher's profile (`extends`): figure widths, dpi, the
-# figure format for submission, the graphical abstract's size and the citation style
-# all come from there. What is added here is how the journal is typeset.
+# figure format for submission, the graphical abstract's size, the citation style and
+# what the publisher asks of a submission all come from there. What is added here is
+# how the journal is typeset, and what the journal asks for besides.
 #
 # `kind = "rsc"` is Scriptorium's own layout in the manner of an RSC article
 # (data/extensions/scriptorium-rsc/): nothing of RSC's is in it and nothing has to
 # be installed. RSC's logo and the journal's name head the page only for an author
 # who has RSC's template on their computer (`scriptorium template rsc-article`).
-# Headings are numbered here; whether Digital Discovery numbers them, and the rest
-# of its current author guidelines, were not checked.
+# RSC's guidelines say its template is optional and that an accepted article is
+# typeset again in its house style, so whether headings carry numbers (they do here)
+# is the author's to choose.
+#
+# [journal_guidelines] is the journal's own part of its author guidelines, read on
+# 2026-11-12.
 extends = "rsc"
 name = "Digital Discovery"
 short_name = "Digital Discovery"
 publisher = "Royal Society of Chemistry"
-checked = false
+checked = true
 
 [format]
 kind = "rsc"
 manuscript_types = ["article"]
 number_sections = true
+
+[journal_guidelines]
+read = "2026-11-12"
+source = "https://www.rsc.org/publishing/publish-with-us/publish-a-journal-article/digital-discovery"
+asks = [
+  "Code and data in a repository the reviewers can reach during review, with the complete dataset used for training and testing; and before publication a DOI for each (from Zenodo, say), given in the data availability statement.",
+  "A Full paper has no page limit; a Communication does not normally exceed four printed journal pages. The abstract is one paragraph of about 50 to 250 words.",
+  "Where a large language model was used for inference: log files of its inputs and outputs, and the model's identifier and the date it was used.",
+]

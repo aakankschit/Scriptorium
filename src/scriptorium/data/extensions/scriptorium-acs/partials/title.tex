@@ -33,10 +33,11 @@ $if(title)$
 $endif$
 \date{$if(scriptorium.emails)$*Email: $scriptorium.emails$$endif$}
 % The graphic for the table of contents: on a page of its own at the end, in a box of
-% the 3.25 in by 1.75 in that ACS's template gives it. (The environment's name and its
-% heading are the achemso class's; the template leaves the box unnamed.)
+% the 3.25 in by 1.75 in that ACS's template gives it, under the label ACS's
+% guidelines for the graphic ask for. (The environment's name is the achemso
+% class's; the template leaves the box unnamed.)
 \newenvironment{tocentry}%
-  {\newpage\section*{TOC Graphic}\begin{center}\begin{minipage}[b][1.75in]{3.25in}\centering}%
+  {\newpage\section*{For Table of Contents Only}\begin{center}\begin{minipage}[b][1.75in]{3.25in}\centering}%
   {\end{minipage}\end{center}}
 $if(scriptorium-acs.si)$
 % Supporting Information: figures, tables, pages and references numbered S1, S2, ...

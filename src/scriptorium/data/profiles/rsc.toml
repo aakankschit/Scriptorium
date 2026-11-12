@@ -1,9 +1,20 @@
 # Royal Society of Chemistry journals (e.g. Digital Discovery, Chemical Science).
-# Values from the RSC author guidelines as known when this file was written;
-# check the journal's current guidelines before submission.
+#
+# The numbers are RSC's own, read on 2026-11-12 on the author guidelines page of
+# Digital Discovery, in the parts it shares with every RSC journal ("Figures,
+# graphics and images", "Article templates", "What to submit", "Revising your
+# article"):
+#   - an image fits one column (8.3 cm) or two (17.1 cm) and is no longer than
+#     23.3 cm;
+#   - figures as TIFF at 600 dpi or more (EPS or PDF are taken, and converted);
+#   - the table of contents entry is a graphic of at most 8 cm by 4 cm, with one or
+#     two sentences of at most 250 characters.
+# RSC names a size of lettering only for chemical structures (Arial or Helvetica,
+# 7 pt), and asks of other figures that their text be clearly legible:
+# `figure.font_size_pt` is that 7 pt.
 name = "Royal Society of Chemistry"
 csl = "royal-society-of-chemistry.csl"
-checked = false
+checked = true
 
 figure.single_column_cm = 8.3
 figure.double_column_cm = 17.1
@@ -14,3 +25,20 @@ figure.font_size_pt = 7
 graphical_abstract.width_cm = 8.0
 graphical_abstract.height_cm = 4.0
 graphical_abstract.text_max_chars = 250
+
+# What a bundle's MANIFEST.txt says the publisher asks for. `zip_max_files` is the
+# most files RSC's submission system takes in one ZIP, and `figures_as` every format
+# it takes a figure in. (A new paper's copy of this profile stops above this comment:
+# what a publisher asks for is read from here.)
+[guidelines]
+read = "2026-11-12"
+source = "https://www.rsc.org/publishing/publish-with-us/publish-a-journal-article/digital-discovery"
+zip_max_files = 20
+figures_as = ["tiff", "eps", "pdf"]
+asks = [
+  "At submission: the article as a Word, PDF or LaTeX file, and with LaTeX a PDF of it as well; the numbered figures within the text or at its end; any Supplementary Information; and a cover letter that says why the work matters. The submission system takes up to five files at a time, or one ZIP of up to 20.",
+  "RSC's article template is optional, and an accepted article is typeset again in RSC's house style: a manuscript need not look like the journal.",
+  "References numbered in the order they are cited (Vancouver, not Harvard), as superscripts. RSC sets them in its own style before publication.",
+  "A conflicts of interest statement in every manuscript (\"There are no conflicts to declare\" when there are none) and after it, before any acknowledgements, a data availability statement under the heading \"Data availability\".",
+  "At revision, not before: the figures as separate files (TIFF at 600 dpi or more; EPS or PDF are taken and converted), one column (8.3 cm) or two (17.1 cm) wide and no longer than 23.3 cm; and a table of contents entry, a graphic of at most 8 cm by 4 cm with one or two sentences of at most 250 characters in a file that can be edited.",
+]

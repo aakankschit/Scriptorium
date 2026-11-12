@@ -181,7 +181,8 @@ def test_both_journals_render(journal_paper, tmp_path):
         assert "Contributed equally to this work" in text
         assert "E-mail: t_okafor@example.org" in text and "mira.solberg@example.org" not in text
         assert "ABSTRACT:" in text, "the journal layout sets the abstract across the page"
-        assert "TOC Graphic" in text and "Figure 2" in text and "Table 1" in text
+        assert re.search(r"For\s+Table\s+of\s+Contents\s+Only", text) and "TOC Graphic" not in text
+        assert "Figure 2" in text and "Table 1" in text
         assert re.search(r"\(3\)\s+Okafor", text), "the reference list, numbered as ACS numbers it"
         assert "Never Cited" not in text and "??" not in text
     assert re.search(r"^1\s+Introduction", numbered, re.M) and "(Section 3)" in numbered
@@ -237,17 +238,21 @@ def test_a_bundle_is_built_and_compiles_on_its_own(journal_paper, tmp_path):
     assert "Journal of Chemical Theory and Computation" in manifest and "To fix before this is sent" not in manifest
     assert "the 3 entries the manuscript cites, of the 4 in the paper's references.bib" in manifest
     assert "Figure 2 as TIFF at 600 dpi" in manifest and "pdfTeX" in manifest
-    with zipfile.ZipFile(res["zip"]) as z:
-        assert sorted(z.namelist()) == sorted(f"made-up-paper-jctc/{name}" for name in res["files"])
+    assert "Asked for in American Chemical Society's author guidelines, as read on 2026-11-12" in manifest
+    assert "Zipped    made-up-paper-jctc.zip: the LaTeX file and the 4 files it reads" in manifest
     assert "Supporting Information" in text_of(out / "SI.pdf")
     pdf = text_of(out / "manuscript.pdf")
     assert re.search(r"^1\s+Introduction", pdf, re.M) and "??" not in pdf
 
-    # The proof, made again here: only the bundle's sources, in a folder of their own.
+    # The .zip is what ACS takes as the Manuscript File: the LaTeX and what it reads, and nothing else. The
+    # proof, made again from it alone: unpacked into a folder of its own, it compiles.
     alone = tmp_path / "alone"
-    alone.mkdir()
-    for name in ("manuscript.tex", "references.bib", "fig-example.pdf", "fig-wide.pdf"):
-        shutil.copyfile(out / name, alone / name)
+    with zipfile.ZipFile(res["zip"]) as z:
+        assert sorted(z.namelist()) == [f"made-up-paper-jctc/{name}" for name in (
+            "fig-example.pdf", "fig-wide.pdf", "manuscript.bbl", "manuscript.tex", "references.bib")]
+        z.extractall(tmp_path / "unpacked")
+    (tmp_path / "unpacked" / "made-up-paper-jctc").rename(alone)
+    (alone / "manuscript.bbl").unlink()   # (BibTeX writes it again from the .bib)
     built = formats.compile_alone(alone, "manuscript")
     assert built["ok"] and built["errors"] == [] and built["undefined"] == [], built
     assert built["bibtex"] == {"errors": [], "warnings": []} and built["pages"] >= 4
@@ -270,7 +275,8 @@ def test_acss_template_layout_renders_and_bundles(journal_paper, tmp_path):
     assert "Contributed equally to this work" in flat
     assert "*Email: t_okafor@example.org" in flat and "mira.solberg@example.org" not in text
     assert re.search(r"^Abstract$", text, re.M) and "ABSTRACT:" not in text, "the article class's own abstract"
-    assert "TOC Graphic" in text and "Figure 2" in text and "Table 1" in text
+    assert re.search(r"For\s+Table\s+of\s+Contents\s+Only", text) and "TOC Graphic" not in text
+    assert "Figure 2" in text and "Table 1" in text
     assert re.search(r"\(3\)\s+Okafor", text), "the reference list, numbered as ACS numbers it"
     assert "Never Cited" not in text and "??" not in text
     assert not re.search(r"^1\s+Introduction", text, re.M) and "(the Results section)" in flat
@@ -352,7 +358,10 @@ def test_digital_discovery_in_scriptoriums_own_rsc_style(journal_paper, tmp_path
     assert str(tmp_path) not in tex and str(journal_paper) not in tex, "no folder of this computer is sent"
     assert (out / "rsc.bst").read_bytes() == (formats.EXTENSIONS / "scriptorium-rsc" / "rsc" / "rsc.bst").read_bytes()
     manifest = (out / "MANIFEST.txt").read_text()
-    assert "LPPL 1.3c, unmodified" in manifest and "What RSC asks for at submission" in manifest
+    assert "LPPL 1.3c, unmodified" in manifest
+    assert "Asked for in Royal Society of Chemistry's author guidelines, as read on 2026-11-12" in manifest
+    assert "Asked for in Digital Discovery's own part of them, as read on 2026-11-12" in manifest
+    assert "which were not read" not in manifest and "current author guidelines" not in manifest
 
     # The proof, made again here: only the bundle's sources, in a folder of their own.
     alone = tmp_path / "alone"

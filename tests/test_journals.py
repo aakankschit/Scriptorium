@@ -205,7 +205,8 @@ def test_an_rsc_journal_is_added_by_its_name(paper, personal):
     j = got["journal"]
     assert j["typeset"] == "Scriptorium's own RSC-style layout" and j["layouts"] == ["journal", "submission"]
     assert j["sends"] == "journal" and j["figure"] == RSC_FIGURE
-    assert any("not checked" in n and "number_sections" in n for n in got["notes"])
+    assert any("number_sections" in n and "own part of the author guidelines was not read" in n
+               for n in got["notes"])
     res = formats.prepare(paper, "chemical-science")
     assert res["format"] == "chemical-science-journal" and res["to"] == "scriptorium-rsc-pdf"
     assert journals.add(rsc="Chemical Science", key="chemsci", short_name="Chem. Sci.")["journal"]["short_name"] == "Chem. Sci."
@@ -697,21 +698,21 @@ def test_use_writes_the_one_line_and_says_where_the_figure_sizes_differ(paper):
     theirs = {"single_column_cm": 8.3, "double_column_cm": 17.1, "dpi": 600, "submission_format": "tiff"}
     assert got["figure"] == {
         "paper": theirs, "journal": ACS_FIGURE, "written": {},
-        "kept": {"single_column_cm": {"paper": 8.3, "journal": 8.25}, "double_column_cm": {"paper": 17.1, "journal": 17.78}}}
+        "kept": {"single_column_cm": {"paper": 8.3, "journal": 8.46}, "double_column_cm": {"paper": 17.1, "journal": 17.78}}}
     assert len(got["notes"]) == 1 and "keeps its own figure sizes in scriptorium.toml ([journal_profile])" in got["notes"][0]
-    assert "J. Chem. Theory Comput.'s differ: single_column_cm 8.25 (the paper has 8.3), double_column_cm 17.78" in got["notes"][0]
+    assert "J. Chem. Theory Comput.'s differ: single_column_cm 8.46 (the paper has 8.3), double_column_cm 17.78" in got["notes"][0]
     assert config.load()["journal_profile"]["figure"]["single_column_cm"] == 8.3, "the paper's own table still stands"
     assert row("jctc")["own"] and journals.listing()["paper"] == {"journal": "jctc", "file": str(toml), "problem": None}
     assert journals.use("jctc")["changed"] is False and toml.read_text() == named
 
     sized = journals.use("jctc", figure_sizes=True)
     assert toml.read_text() == named.replace("figure.single_column_cm = 8.3   # one column",
-                                             "figure.single_column_cm = 8.25   # one column").replace(
+                                             "figure.single_column_cm = 8.46   # one column").replace(
         "figure.double_column_cm = 17.1", "figure.double_column_cm = 17.78"), "those two values, and nothing else"
     assert sized["changed"] and sized["figure"]["kept"] == {} and sized["figure"]["written"] == {
-        "single_column_cm": {"from": 8.3, "to": 8.25}, "double_column_cm": {"from": 17.1, "to": 17.78}}
-    assert sized["figure"]["paper"] == {**theirs, "single_column_cm": 8.25, "double_column_cm": 17.78}
-    assert "figure sizes were written into scriptorium.toml: single_column_cm 8.3 -> 8.25" in sized["notes"][0]
+        "single_column_cm": {"from": 8.3, "to": 8.46}, "double_column_cm": {"from": 17.1, "to": 17.78}}
+    assert sized["figure"]["paper"] == {**theirs, "single_column_cm": 8.46, "double_column_cm": 17.78}
+    assert "figure sizes were written into scriptorium.toml: single_column_cm 8.3 -> 8.46" in sized["notes"][0]
     assert "keep their size until their cells run again" in sized["notes"][0]
     assert config.load()["journal_profile"]["figure"]["double_column_cm"] == 17.78
     same = journals.use("jcim", figure_sizes=True)
@@ -719,8 +720,8 @@ def test_use_writes_the_one_line_and_says_where_the_figure_sizes_differ(paper):
 
     # the same sizes, written as a table of their own
     toml.write_text('journal = "rsc"\n\n[journal_profile.figure]\nsingle_column_cm = 8.3\ndpi = 600\n\n[figures]\ndpi = 1\n')
-    assert journals.use("jctc", figure_sizes=True)["figure"]["written"] == {"single_column_cm": {"from": 8.3, "to": 8.25}}
-    assert toml.read_text() == ('journal = "jctc"\n\n[journal_profile.figure]\nsingle_column_cm = 8.25\ndpi = 600\n\n'
+    assert journals.use("jctc", figure_sizes=True)["figure"]["written"] == {"single_column_cm": {"from": 8.3, "to": 8.46}}
+    assert toml.read_text() == ('journal = "jctc"\n\n[journal_profile.figure]\nsingle_column_cm = 8.46\ndpi = 600\n\n'
                                 '[figures]\ndpi = 1\n')
 
     # ... and as an inline table, which has no line of each size's own to write: said, and nothing changes
@@ -729,7 +730,7 @@ def test_use_writes_the_one_line_and_says_where_the_figure_sizes_differ(paper):
     with pytest.raises(SystemExit, match=r"could not change the figure sizes .* change them by hand \(\[journal_profile\]\)"):
         journals.use("jctc", figure_sizes=True)
     assert toml.read_text() == inline, "the journal is not changed either: both were asked for"
-    assert journals.use("jctc")["figure"]["kept"] == {"single_column_cm": {"paper": 8.3, "journal": 8.25}}
+    assert journals.use("jctc")["figure"]["kept"] == {"single_column_cm": {"paper": 8.3, "journal": 8.46}}
 
 
 def test_use_for_a_paper_whose_own_table_says_nothing_of_figures(paper):

@@ -66,7 +66,7 @@ function Form({ state }: { state: ExportState }) {
       </label>
       <label className="np-check">
         <input type="checkbox" name="zip" checked={state.zip} onChange={(e) => setExportField({ zip: e.target.checked })} />
-        <span>Also a .zip of the bundle, to upload</span>
+        <span>Also a .zip to upload (the manifest says what it holds)</span>
       </label>
     </div>
   )
@@ -106,7 +106,7 @@ function Outcome({ state }: { state: ExportState }) {
     <div className="dialog-body export-outcome">
       <p className="dialog-text export-where">
         The bundle is in <b title={result.folder}>{homePath(result.folder)}</b>
-        {result.zip ? ', with a .zip of it beside it' : ''}: {result.files.length} files.
+        {result.zip ? ', with the .zip to upload beside it' : ''}: {result.files.length} files.
       </p>
       {(result.problems.length > 0 || failed.length > 0) && (
         <div className="np-failure" role="alert">
