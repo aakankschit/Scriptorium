@@ -1,0 +1,8 @@
+# Methods {#sec-methods}
+
+<!--
+  Enough for a reader to reproduce the work without chasing citations.
+  Past tense for what was done.
+-->
+
+TODO(draft) Expand from _outline.qmd.

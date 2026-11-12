@@ -1,0 +1,9 @@
+$if(scriptorium-acs.article)$
+$if(scriptorium.toc-graphic)$
+% The graphic for the table of contents (`graphical-abstract` in the YAML): title.tex
+% says where and how large the tocentry environment sets it.
+\begin{tocentry}
+\includegraphics[width=3.25in,height=1.75in,keepaspectratio]{$scriptorium.toc-graphic$}
+\end{tocentry}
+$endif$
+$endif$

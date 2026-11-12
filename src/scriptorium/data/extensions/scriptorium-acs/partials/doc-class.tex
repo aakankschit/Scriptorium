@@ -1,0 +1,28 @@
+$if(scriptorium-acs.article)$
+% ACS's current template for LaTeX submissions (github.com/josephwright/acs-template,
+% by achemso's author with ACS Publications, public domain): the plain article class.
+% The template says of itself that ACS does not typeset accepted articles from LaTeX,
+% and that it does not try to look like a published paper.
+% The achemso package gives what the template calls the classical BibTeX route:
+% natbib, superscript reference numbers moved past punctuation, and achemso.bst.
+% (`biblabel=brackets` numbers the list "(1)", as the achemso class does.)
+\documentclass[letterpaper]{article}
+\usepackage{setspace}
+\usepackage[biblabel=brackets]{achemso}
+\usepackage{authblk}
+\usepackage{float}
+\newfloat{scheme}{htbp}{los}
+\floatname{scheme}{Scheme}
+\newfloat{chart}{htbp}{loc}
+\floatname{chart}{Chart}
+\newfloat{graph}{htbp}{loh}
+\floatname{graph}{Graph}
+$else$
+% achemso takes the journal, the kind of manuscript and the layout as class options.
+\documentclass[
+  journal=$scriptorium-acs.journal$,
+  manuscript=$scriptorium-acs.manuscript$,
+  layout=$scriptorium-acs.layout$$for(classoption)$,
+  $classoption$$endfor$
+]{achemso}
+$endif$

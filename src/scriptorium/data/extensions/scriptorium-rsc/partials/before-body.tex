@@ -1,0 +1,46 @@
+$if(scriptorium.two-column)$
+% The title block, across both columns: title, authors and abstract (rsc.lua writes
+% the line of names). With the author's own copy of RSC's template on this computer,
+% the journal's name and RSC's mark from it go above (formats.py copies them).
+\twocolumn[{%
+$if(scriptorium-rsc.artwork)$
+  \noindent$if(scriptorium-rsc.artwork.journal-name)$\includegraphics[height=30pt]{$scriptorium-rsc.artwork.journal-name$}$endif$\hfill$if(scriptorium-rsc.artwork.logo)$\includegraphics[height=40pt]{$scriptorium-rsc.artwork.logo$}$endif$\par
+$if(scriptorium-rsc.artwork.header-bar)$
+  \vspace{1ex}\noindent\includegraphics[width=\textwidth]{$scriptorium-rsc.artwork.header-bar$}\par
+$endif$
+  \vspace{2ex}
+$endif$
+  {\raggedright
+  {\sffamily\bfseries\LARGE $title$$if(scriptorium-rsc.esi)$\textsuperscript{\dag}$endif$\par}
+  \vspace{1.6ex}
+  {\sffamily\large $scriptorium-rsc.authors$\par}}
+  \vspace{1.8ex}
+$if(abstract)$
+  \noindent\parbox{\textwidth}{\sffamily\setlength{\parindent}{0pt}$abstract$}\par
+  \vspace{1.8ex}
+$endif$
+  \noindent\rule{\textwidth}{0.4pt}\par
+  \vspace{2.4ex}
+}]
+% The addresses, and the notes the marks on the title and the names point to.
+$for(scriptorium-rsc.footnotes)$
+\scriptoriumnote{$scriptorium-rsc.footnotes$}
+$endfor$
+$else$
+% One column: the manuscript, or the Supporting Information. (The title block keeps
+% single spacing whatever the text has.)
+\begin{flushleft}
+\renewcommand{\baselinestretch}{1}\selectfont
+{\sffamily\bfseries\LARGE $title$$if(scriptorium-rsc.esi)$\textsuperscript{\dag}$endif$\par}
+\vspace{1.2ex}
+{\sffamily\large $scriptorium-rsc.authors$\par}
+\vspace{1ex}
+$for(scriptorium-rsc.footnotes)$
+{\small $scriptorium-rsc.footnotes$\par}
+$endfor$
+\end{flushleft}
+$if(abstract)$
+\section*{Abstract}
+$abstract$
+$endif$
+$endif$

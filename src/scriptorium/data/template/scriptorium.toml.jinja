@@ -1,0 +1,37 @@
+# Scriptorium settings for this paper. `scriptorium config` prints every value in force.
+root = "manuscript.qmd"
+reviews_dir = "reviews"
+# The interpreter Quarto runs figure cells with: this paper's own environment,
+# made from pyproject.toml by `uv sync`.
+python = ".venv/bin/python"
+journal = "[[ journal ]]"
+
+# People you send versions to are known by their initials (WJ, as in comment WJ3.08).
+# The authors in _authors.yml are found by themselves; add anyone else here:
+# [coauthors.WJ]
+# name = "Willem Jespers"
+# email = "w.jespers@example.org"
+
+[figures]
+dir = "figures"
+formats = ["pdf", "png"]
+data_dirs = ["data/processed"]
+lib = "code/figlib.py"
+max_cell_seconds = 10
+
+[doctor]
+# A file this large that git would store outside LFS is flagged.
+large_file_mb = 50
+
+# Figure sizes for the journal, copied from Scriptorium's `[[ journal_family ]]` profile[% if journal_family != journal %] (the publisher's,
+# which `[[ journal ]]` builds on)[% endif %] so the
+# paper builds without Scriptorium installed. The profile's own comment, below, says
+# where they come from and when they were last compared with the publisher's
+# author guidelines.
+[journal_profile]
+[% set publisher %][% include data_prefix ~ "profiles/" ~ journal_family ~ ".toml" %][% endset %]
+[# What the publisher asks of a submission ([guidelines], with the comment over it) stays in Scriptorium's own
+   profile, where a later reading of the guidelines replaces it. #]
+[% set publisher = publisher | regex_replace('(?s)\n(#[^\n]*\n)*\[guidelines\].*$', '\n') %]
+[# A journal keeps its own name: only the publisher's values are copied under it. #]
+[[ publisher | regex_replace('(?m)^name = .*\n', '') if journal_family != journal else publisher ]]

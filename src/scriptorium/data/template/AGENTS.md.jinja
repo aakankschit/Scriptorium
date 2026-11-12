@@ -1,0 +1,105 @@
+# [[ title ]]
+
+Instructions for coding agents (Claude Code reads this through CLAUDE.md; Codex and
+others read it directly). Keep shared instructions here so the two never drift.
+
+Target journal: [[ journal_name or journal_full_name or "not chosen yet" ]]. Written in Quarto, rendered to PDF with LuaLaTeX.
+Scaffolded and managed with Scriptorium (`scriptorium --help`).
+
+## Layout
+
+```
+manuscript.qmd      front matter and the list of sections; no prose
+sections/           one partial per section. EDIT HERE.
+[% if include_si %]
+SI.qmd, sections/si/ Supporting Information, built the same way
+[% endif %]
+_authors.yml        authors and affiliations, shared by every document
+_outline.qmd        paragraph-level argument map, agreed before prose
+references.bib      bibliography, exported from a reference manager
+code/figlib.py      figure helpers: load(), size(), export()
+code/pipeline/      heavy computation that writes data/processed/
+data/processed/     the small tables figure cells read
+data/raw/           large raw data, archived elsewhere and fetched (not in git)
+figures/            exports written by figure cells; figures/static/ for drawn art
+reviews/            versions sent to coauthors and their comments, per round
+tex/                LaTeX preamble and title block for the PDF
+STATUS.md           writing progress, decisions and what was rejected
+scriptorium.toml    Scriptorium settings (journal, figure sizes, Python)
+pyproject.toml      this paper's Python environment (`uv sync`)
+```
+
+## Writing conventions
+
+1. **One sentence per line** in every .qmd file. Diffs and review comments are per line.
+2. **Prose goes in `sections/`**, never in `manuscript.qmd`. An include is a plain text splice, so cross-references and citations work across sections.
+3. **Refer to sections, figures and tables by label**: `@sec-methods`, `@fig-example`, `@tbl-x`. Never type a number.
+4. **Citations** are `[@key]` against `references.bib`. Never invent a key: write `TODO(ref) what is needed` instead.
+5. **Unfinished text is tagged** `TODO(type) note`, with type one of draft, ref, num, edit, struct, q.
+6. **Math as LaTeX** for every super- or subscript and inline formula (`$R^2$`, `$10^{9}$`), never Unicode glyphs inside code spans.
+
+## Figures are code cells next to the prose
+
+Each figure is a Python cell inside its section, in a `::: {#fig-label}` block:
+
+````
+::: {#fig-label}
+```{python}
+#| output: false
+df = load("table_name")                         # data/processed/table_name.csv or .parquet
+fig, ax = plt.subplots(figsize=size("single"))  # or "double": the journal's column widths
+...
+export(fig, "fig-label")                        # figures/fig-label.pdf, .png and the submission format
+```
+
+![](figures/fig-label)
+
+**Bold lead sentence.**
+Rest of the caption, one sentence per line.
+:::
+````
+
+- A cell only loads a small table and draws it, so it runs in about a second. Anything slow goes in `code/pipeline/` and writes to `data/processed/`.
+- Each section with figures starts with the setup cell from `sections/_results.qmd` (no label on it).
+- Never set `freeze:` in `_quarto.yml`; `execute: cache: true` re-runs a cell only when its code changes.
+
+## Commands
+
+```bash
+uv sync                                          # build the Python environment (.venv)
+scriptorium doctor                               # check the setup: env, caching, cells, LFS, secrets
+scriptorium preview                              # live preview that re-renders on section saves
+uv run quarto render manuscript.qmd --to pdf     # -> _output/manuscript.pdf
+scriptorium fig run sections/_results.qmd fig-example   # one figure in about a second
+scriptorium fig check                            # after a render: references, images, sizes
+scriptorium formats                              # the journal layouts this paper can also be rendered in
+scriptorium render --format [[ journal if journal_family != journal else "JOURNAL" ]]                 # the paper as that journal sets it, outside the tracked files
+scriptorium export --journal [[ journal if journal_family != journal else "JOURNAL" ]] --out DIR      # the files the journal is sent, compiled on their own first
+scriptorium journal                              # every journal there is; `journal add` brings another, `journal use KEY` makes one this paper's
+scriptorium send --to WJ,DM -m "what this is"   # stamp, tag and record a version, with a diff for each
+scriptorium status                               # who has which version; whose comments are back
+scriptorium diff --for WJ                        # every change since WJ last read it (manuscript and SI)
+scriptorium intake annotated.pdf --from WJ       # their comments, numbered and anchored
+scriptorium intake manuscript.docx SI.docx --from WJ   # ... from Word (comments, tracked changes)
+scriptorium intake --gdoc --from WJ              # ... from the Google Docs `send --formats gdoc` made
+scriptorium ledger list --open                   # work through them
+scriptorium respond WJ1                          # response.md/.docx table, diff with IDs, replied PDF
+scriptorium publish WJ1 --share                  # the table as a Google Doc, shared with WJ
+```
+
+Coauthors are known by the initials their comment IDs use (WJ3.08), taken from the
+names in `_authors.yml`; anyone else goes under `[coauthors.XX]` in `scriptorium.toml`.
+Never edit `reviews/sends.json` or `reviews/sent/` by hand: they record exactly what
+each person was sent, and every later diff is built against them. The files `respond`
+writes (`response.md`, `response.docx`, `diff.pdf`, `replied.pdf`) are generated from
+the ledger: change a reply with `scriptorium ledger set`, then run `respond` again.
+`publish` needs Scriptorium installed with its `[google]` extra and
+`scriptorium google login` once per computer, and shares nothing unless given `--share`.
+
+`uv run` matters for a bare `quarto render`: it puts this paper's `.venv` first, so Quarto runs the cells with the right Python. Scriptorium commands find it from `scriptorium.toml`.
+
+## Data and secrets
+
+- Binary tables, figure exports and review PDFs are stored in Git LFS (`.gitattributes`). Run `git lfs install` once per machine.
+- Raw data too large for LFS stays out of git: archive it (for example on Zenodo) and say how to fetch it in `data/raw/README.md`.
+- Never commit API keys or tokens. `.env`, `.mcp.json`, `.codex/` and `.claude/settings.local.json` are ignored; `scriptorium doctor` checks for others.

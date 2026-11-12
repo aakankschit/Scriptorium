@@ -1,0 +1,768 @@
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, shell, type WebContents } from 'electron'
+import { RpcFailure } from '@shared/jsonrpc'
+import {
+  ASSISTANT_IDS,
+  type AppToolName,
+  type AssistantId,
+  type BackendAnswer,
+  type ChatAnswer,
+  type ChatPast,
+  type ChatStatus,
+  type ClaudeAuth,
+  type InitialState,
+  type NewPaperAnswers,
+  type NewPaperResult,
+  type RenderJob,
+  type Settings,
+  type TroubleKind,
+} from '@shared/types'
+import { AcpSession, lookAtAcp } from './acp'
+import type { ChatSession, ChatSetup, Found } from './assistant'
+import { ClaudeSession, type Sdk } from './claude'
+import { CODEX_MISSING, CodexSession, lookAtCodex } from './codex'
+import { resolveEnv, which } from './env'
+import { lookAtOllama } from './ollama'
+import { buildMenu } from './menu'
+import * as newPaper from './newPaper'
+import { PaperSession } from './paper'
+import { KeyStore } from './secrets'
+import { SettingsStore } from './settings'
+
+// A separate user-data folder, for tests and for trying things without touching real settings.
+if (process.env.SCRIPTORIUM_USER_DATA) app.setPath('userData', process.env.SCRIPTORIUM_USER_DATA)
+
+// Where the papers' render shadows are kept. It must have no folder whose name starts with a dot.
+const cacheRoot = process.env.SCRIPTORIUM_CACHE || path.join(os.homedir(), 'Library', 'Caches', 'Scriptorium')
+/** Tests and tooling open windows that must not take the keyboard from whoever is at the computer. */
+const quiet = !!process.env.SCRIPTORIUM_NO_FOCUS
+if (quiet) {
+  // such a window is often behind others, and Chromium stops drawing a covered window
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+  app.commandLine.appendSwitch('disable-renderer-backgrounding')
+}
+
+const dev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL
+const previewPreload = path.join(__dirname, '../preload/preview.js')
+
+let settings: SettingsStore
+let keys: KeyStore
+let env: Promise<NodeJS.ProcessEnv>
+const sessions = new Map<number, PaperSession>()
+/** Each window's chat with its assistant, once it has one. */
+const chats = new Map<number, ChatSession>()
+/** Calls of an assistant's `app` tools that the window has not answered yet. */
+const toolCalls = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
+let toolCallSeq = 0
+/** A stand-in for the SDK's `query`, for tests: the path of a module that exports one. */
+const fakeClaude = process.env.SCRIPTORIUM_FAKE_CLAUDE
+/** Keep the API key in memory only, never on disk: for tests, and for trying a key without saving it. */
+const keysInMemory = !!fakeClaude || process.env.SCRIPTORIUM_KEYS === 'memory'
+/** The other assistants' programs. A test names stand-ins, or names nothing that exists so that no real sign-in is touched. */
+const codexCommand = process.env.SCRIPTORIUM_CODEX || 'codex'
+const acpCommand = process.env.SCRIPTORIUM_ACP || 'agy acp'
+const acpModelsCommand = process.env.SCRIPTORIUM_ACP ? process.env.SCRIPTORIUM_ACP_MODELS : 'agy models'
+const ollamaUrl = (process.env.SCRIPTORIUM_OLLAMA || 'http://127.0.0.1:11434').replace(/\/$/, '')
+/** How wide a figure's picture is made for the editor, in pixels (it is shown at half that, for sharp screens). */
+const THUMB_WIDTH = 1200
+/** Each window's `scriptorium new` under way, to stop it by. */
+const creations = new Map<number, newPaper.Creation>()
+const initialPaper = new Map<number, string | null>()
+const dirty = new Map<number, number>()
+const closing = new Set<number>()
+/** Each window's latest `paper:open`: a paper whose opening another one overtook in the window is closed again. */
+const opening = new Map<number, number>()
+let openSeq = 0
+
+/** A paper's own folder in the cache: its name, and a few characters of a hash of its path. */
+function shadowFor(repo: string): string {
+  const name = path.basename(repo).replace(/[^\w-]+/g, '-').replace(/^-+/, '') || 'paper'
+  const hash = createHash('sha1').update(repo).digest('hex').slice(0, 8)
+  return path.join(cacheRoot, 'shadows', `${name}-${hash}`)
+}
+
+function isFolder(p: string): boolean {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** Bring a window to the front. A quiet run's (a test's) is only shown, and the keyboard stays where it was. */
+function bringForward(win: BrowserWindow): void {
+  if (quiet) return win.showInactive()
+  if (win.isMinimized()) win.restore()
+  win.focus()
+}
+
+/** The window that has the paper in `folder` open, if one has. */
+function windowWithPaper(folder: string): BrowserWindow | undefined {
+  let repo: string
+  try {
+    repo = realpathSync(folder) // as the backend names the paper
+  } catch {
+    return undefined
+  }
+  return BrowserWindow.getAllWindows().find((win) => sessions.get(win.webContents.id)?.repo === repo)
+}
+
+/** A window for a paper: the one that has it open already, brought to the front, else a new one. A paper
+ * open in two windows would have two sessions rendering in one shadow. */
+function windowFor(paper: string | null): void {
+  const open = paper ? windowWithPaper(paper) : undefined
+  if (open) bringForward(open)
+  else createWindow(paper)
+}
+
+/** The folder named on the command line, if any. */
+function paperFromArgs(argv: string[]): string | null {
+  const args = argv.slice(app.isPackaged ? 1 : 2).filter((a) => !a.startsWith('-'))
+  const found = args.map((a) => path.resolve(a)).find(isFolder)
+  return found ?? null
+}
+
+function send(contents: WebContents, channel: string, ...payload: unknown[]): void {
+  if (!contents.isDestroyed()) contents.send(channel, ...payload)
+}
+
+function createWindow(paper: string | null): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1600,
+    height: 980,
+    minWidth: 880,
+    minHeight: 560,
+    show: false,
+    title: 'Scriptorium',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 13 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      webviewTag: true,
+      backgroundThrottling: !quiet,
+    },
+  })
+  const contents = win.webContents
+  const id = contents.id
+  initialPaper.set(id, paper)
+
+  win.once('ready-to-show', () => (quiet ? win.showInactive() : win.show()))
+  win.on('close', (event) => {
+    if (closing.has(id)) return
+    if (creations.has(id)) {
+      const choice = dialog.showMessageBoxSync(win, {
+        type: 'warning',
+        message: 'A paper is being made in this window.',
+        detail: 'Closing the window stops making it where it is. What has been written so far stays in its folder.',
+        buttons: ['Cancel', 'Stop and Close'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (choice !== 1) return event.preventDefault()
+      // it is stopped once the window has closed: the unsaved files below may still keep it open
+    }
+    if (!(dirty.get(id) ?? 0)) return
+    event.preventDefault()
+    const count = dirty.get(id) ?? 0
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      message: count === 1 ? 'One file has unsaved changes.' : `${count} files have unsaved changes.`,
+      detail: 'Your changes will be lost if you do not save them.',
+      buttons: ['Save All', 'Cancel', "Don't Save"],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    if (choice === 0) send(contents, 'menu', 'save-all-and-close')
+    else if (choice === 2) {
+      closing.add(id)
+      win.close()
+    }
+  })
+  win.on('closed', () => {
+    endChat(id)
+    creations.get(id)?.stop()
+    sessions.get(id)?.dispose()
+    sessions.delete(id)
+    opening.delete(id)
+    initialPaper.delete(id)
+    dirty.delete(id)
+    closing.delete(id)
+  })
+
+  // The window shows only the app. Links open in the browser.
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  contents.on('will-navigate', (event, url) => {
+    if (dev && url.startsWith(process.env.ELECTRON_RENDERER_URL!)) return
+    event.preventDefault()
+  })
+  // The preview is a <webview>: it gets our preload and nothing else, and shows only files.
+  contents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload
+    webPreferences.preload = previewPreload
+    webPreferences.nodeIntegration = false
+    webPreferences.contextIsolation = true
+    webPreferences.sandbox = true
+    webPreferences.plugins = true // Chromium's PDF viewer
+    if (params.src && !params.src.startsWith('file:') && params.src !== 'about:blank') event.preventDefault()
+  })
+
+  if (dev) void win.loadURL(process.env.ELECTRON_RENDERER_URL!)
+  else void win.loadFile(path.join(__dirname, '../renderer/index.html'))
+  return win
+}
+
+/** Keep a preview on the paper's rendered files; send any other link to the browser. */
+function guardPreview(contents: WebContents): void {
+  const external = (url: string): boolean => {
+    if (url.startsWith('file:')) return false
+    if (/^https?:/.test(url)) void shell.openExternal(url)
+    return true
+  }
+  contents.setWindowOpenHandler(({ url }) => {
+    external(url)
+    return { action: 'deny' }
+  })
+  contents.on('will-navigate', (event, url) => {
+    if (external(url)) event.preventDefault()
+  })
+}
+
+function sessionOf(contents: WebContents): PaperSession {
+  const session = sessions.get(contents.id)
+  if (!session) throw new Error('No paper is open in this window.')
+  return session
+}
+
+// ---------------------------------------------------------------------------
+// The assistant
+// ---------------------------------------------------------------------------
+
+/** What the window calls each assistant, and the program that does its work. */
+const ASSISTANTS: Record<AssistantId, { name: string; engine: string }> = {
+  claude: { name: 'Claude', engine: 'Claude Code' },
+  chatgpt: { name: 'ChatGPT', engine: 'Codex' },
+  gemini: { name: 'Gemini', engine: 'Antigravity' },
+  local: { name: 'On this Mac', engine: 'Ollama' },
+}
+
+/** What has been learned about each assistant on this computer, by looking at it or by starting it. */
+const found: Record<AssistantId, Found> = { claude: {}, chatgpt: {}, gemini: {}, local: {} }
+const looking = new Map<AssistantId, Promise<void>>()
+
+let sdk: Promise<Sdk> | undefined
+
+/** The Claude Agent SDK, loaded when the first chat starts (it is an ES module, and a large one). */
+function loadSdk(): Promise<Sdk> {
+  sdk ??= (async () => {
+    const real = await import('@anthropic-ai/claude-agent-sdk')
+    if (!fakeClaude) return real
+    const fake = (await import(pathToFileURL(fakeClaude).href)) as Partial<Sdk>
+    return { ...real, ...fake } as Sdk
+  })()
+  return sdk
+}
+
+/** Claude Code's executable inside the packaged app, where it sits outside the archive so it can be run. */
+function bundledClaude(): string | undefined {
+  if (!app.isPackaged) return undefined
+  const file = path.join(
+    process.resourcesPath,
+    'app.asar.unpacked',
+    'node_modules',
+    '@anthropic-ai',
+    `claude-agent-sdk-${process.platform}-${process.arch}`,
+    'claude',
+  )
+  return existsSync(file) ? file : undefined
+}
+
+/** Whether the author's own Claude Code settings already load the scriptorium plugin. */
+function pluginEnabled(): boolean {
+  try {
+    const user = JSON.parse(readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8')) as {
+      enabledPlugins?: Record<string, unknown>
+    }
+    return Object.entries(user.enabledPlugins ?? {}).some(([name, on]) => /^scriptorium@/.test(name) && on !== false)
+  } catch {
+    return false
+  }
+}
+
+function endChat(id: number): void {
+  chats.get(id)?.close()
+  chats.delete(id)
+}
+
+function endAllChats(): void {
+  for (const id of [...chats.keys()]) endChat(id)
+}
+
+/** Ask the window something for one of an assistant's `app` tools, and wait (not for ever) for its answer. */
+function callWindow(contents: WebContents, name: AppToolName, args: Record<string, unknown>): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    if (contents.isDestroyed()) return reject(new Error('The window is closed.'))
+    const id = String(++toolCallSeq)
+    const timer = setTimeout(() => {
+      toolCalls.delete(id)
+      reject(new Error('The window did not answer.'))
+    }, 15_000)
+    toolCalls.set(id, {
+      resolve: (value) => (clearTimeout(timer), resolve(value)),
+      reject: (error) => (clearTimeout(timer), reject(error)),
+    })
+    contents.send('chat:tool', id, name, args)
+  })
+}
+
+/** How Claude signs in: as chosen, or (not chosen yet) with a saved key if there is one, otherwise Claude Code's own sign-in. */
+function claudeAuth(): ClaudeAuth {
+  return settings.get().claudeAuth ?? (keys.status().present ? 'key' : 'plan')
+}
+
+function chatStatus(contents: WebContents): ChatStatus {
+  const s = settings.get()
+  const repo = sessions.get(contents.id)?.repo
+  return {
+    current: s.assistant,
+    claudeAuth: claudeAuth(),
+    key: keys.status(),
+    assistants: ASSISTANT_IDS.map((id) => ({
+      id,
+      ...ASSISTANTS[id],
+      state: found[id].state ?? 'unknown',
+      account: found[id].account ?? null,
+      help: found[id].help ?? null,
+      models: found[id].models ?? [],
+      model: s.choices[id].model,
+      effort: s.choices[id].effort,
+      last: (repo && s.chats[repo]?.[id]) || null,
+    })),
+  }
+}
+
+/** Tell every window where the assistants stand now. */
+function pushStatus(): void {
+  for (const win of BrowserWindow.getAllWindows()) send(win.webContents, 'chat:status', chatStatus(win.webContents))
+}
+
+function learn(id: AssistantId, news: Found): void {
+  found[id] = { ...found[id], ...news }
+  pushStatus()
+}
+
+/** Look at an assistant without starting a chat: is its program here, who is signed in, which models are there. */
+function look(id: AssistantId, cwd: string): Promise<void> {
+  const under = looking.get(id)
+  if (under) return under
+  const job = (async (): Promise<void> => {
+    const e = await env
+    if (id === 'chatgpt') learn(id, await lookAtCodex(codexCommand, e, cwd))
+    else if (id === 'gemini') learn(id, await lookAtAcp(acpCommand, e, cwd, acpModelsCommand))
+    else if (id === 'local') {
+      const local = await lookAtOllama(ollamaUrl)
+      // the models are Ollama's; the hands that edit with them are Codex's
+      learn(id, local.state === 'ready' && !which(codexCommand.split(' ')[0], e) ? { ...local, state: 'missing', help: `Local models are run through Codex. ${CODEX_MISSING}` } : local)
+    }
+    // Claude says who is signed in only once its process is started: see chat:start
+  })()
+    .catch(() => {})
+    .finally(() => looking.delete(id))
+  looking.set(id, job)
+  return job
+}
+
+/** The window's chat, started if there is none: with the assistant, model and effort chosen, in the paper's folder. */
+async function chatFor(contents: WebContents, resume?: string): Promise<ChatSession> {
+  const existing = chats.get(contents.id)
+  if (existing && existing.phase !== 'off') return existing
+  const paper = sessionOf(contents)
+  const s = settings.get()
+  const id = s.assistant
+  const setup: ChatSetup = {
+    cwd: paper.repo,
+    env: await env,
+    model: s.choices[id].model,
+    effort: s.choices[id].effort,
+    resume,
+    emit: (event) => send(contents, 'chat:event', event),
+    callWindow: (name, args) => callWindow(contents, name, args),
+    onSession: (sessionId) => {
+      const now = settings.get().chats
+      settings.update({ chats: { ...now, [paper.repo]: { ...now[paper.repo], [id]: { sessionId, at: new Date().toISOString() } } } })
+      pushStatus()
+    },
+    onFound: (news) => learn(id, news),
+  }
+  let chat: ChatSession
+  if (id === 'claude') {
+    const apiKey = claudeAuth() === 'key' ? keys.read() : null
+    if (claudeAuth() === 'key' && !apiKey) throw new Error('Add your Anthropic API key in Settings first.')
+    chat = new ClaudeSession({
+      ...setup,
+      sdk: await loadSdk(),
+      apiKey,
+      executable: bundledClaude(),
+      plugin: !pluginEnabled() && paper.info.plugin_dir ? paper.info.plugin_dir : undefined,
+    })
+  } else if (id === 'chatgpt') chat = new CodexSession({ ...setup, command: codexCommand })
+  else if (id === 'local') {
+    // a local chat needs a model named: the one chosen, or the first Ollama has
+    if (!found.local.models) await look('local', paper.repo)
+    const model = setup.model ?? found.local.models?.[0]?.value ?? null
+    if (!model) throw new Error(found.local.help ?? 'There is no local model to talk to.')
+    chat = new CodexSession({ ...setup, model, effort: null, command: codexCommand, provider: 'ollama' })
+  } else chat = new AcpSession({ ...setup, command: acpCommand, engine: ASSISTANTS.gemini.engine })
+  chats.set(contents.id, chat)
+  chat.start()
+  return chat
+}
+
+async function openPaper(contents: WebContents, folder: string): Promise<PaperSession> {
+  const token = ++openSeq
+  opening.set(contents.id, token)
+  endChat(contents.id) // a chat is about one paper
+  sessions.get(contents.id)?.dispose()
+  sessions.delete(contents.id)
+  const session = await PaperSession.open(folder, settings.get().backendCommand, await env, shadowFor, {
+    info: (info) => send(contents, 'paper:info', info),
+    changes: (changes) => send(contents, 'fs:changed', changes),
+    renderState: (state) => send(contents, 'render:state', state),
+    renderLog: (key, text, fresh) => send(contents, 'render:log', key, text, fresh),
+    taskLog: (text, fresh) => send(contents, 'task:log', text, fresh),
+    backendLog: (text) => send(contents, 'backend:log', text),
+    backend: (status) => send(contents, 'backend:status', status),
+  })
+  if (contents.isDestroyed()) {
+    session.dispose()
+    throw new Error('The window was closed.')
+  }
+  // another paper was asked for in this window while this one was opening: that one is the window's
+  if (opening.get(contents.id) !== token) {
+    session.dispose()
+    throw new Error('Another paper was opened in this window.')
+  }
+  // a paper is open in one window at a time: two would render in one shadow
+  const other = BrowserWindow.getAllWindows().find((win) => win.webContents.id !== contents.id && sessions.get(win.webContents.id)?.repo === session.repo)
+  if (other) {
+    session.dispose()
+    bringForward(other)
+    throw new Error(`${session.info.name} is open in another window.`)
+  }
+  sessions.set(contents.id, session)
+  settings.addRecent(session.repo)
+  const win = BrowserWindow.fromWebContents(contents)
+  win?.setTitle(session.info.name)
+  win?.setRepresentedFilename(session.repo)
+  return session
+}
+
+const KINDS: readonly string[] = ['sign-in', 'offline', 'gone'] satisfies TroubleKind[]
+
+/** A call's outcome as a value, so the window learns what kind of trouble it was (an error crossing to it keeps only its text). */
+async function answer<T>(call: Promise<T>): Promise<BackendAnswer<T>> {
+  try {
+    return { ok: true, result: await call }
+  } catch (e) {
+    const kind = e instanceof RpcFailure && typeof e.data === 'string' && KINDS.includes(e.data) ? (e.data as TroubleKind) : null
+    return { ok: false, message: e instanceof Error ? e.message : String(e), kind }
+  }
+}
+
+function registerIpc(): void {
+  ipcMain.handle('app:initial', (event): InitialState => ({
+    paper: initialPaper.get(event.sender.id) ?? null,
+    previewPreload: pathToFileURL(previewPreload).href,
+    settings: settings.get(),
+  }))
+  ipcMain.handle('paper:pick', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Open Paper',
+      message: "Choose the paper's folder",
+      properties: ['openDirectory' as const],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('paper:open', async (event, folder: string) => {
+    if (typeof folder !== 'string' || !isFolder(folder)) throw new Error(`${folder} is not a folder.`)
+    const session = await openPaper(event.sender, folder)
+    return { info: session.info, backend: session.backend.status, renders: session.renderStates() }
+  })
+  ipcMain.handle('fs:read', (event, rel: string) => sessionOf(event.sender).read(rel))
+  ipcMain.handle('fs:write', (event, rel: string, text: string) => sessionOf(event.sender).write(rel, text))
+  ipcMain.handle('fs:image', (event, rel: string) => sessionOf(event.sender).image(rel))
+  // the picture a figure line places, small enough to sit under the line: a journal-size PNG is thousands of pixels wide
+  ipcMain.handle('fs:figure', async (event, written: string, file: string): Promise<{ path: string; url: string } | null> => {
+    const found = await sessionOf(event.sender).figureFile(String(written), String(file))
+    if (!found) return null
+    if (found.type === 'image/png' || found.type === 'image/jpeg') {
+      const picture = nativeImage.createFromPath(found.full)
+      if (!picture.isEmpty()) {
+        const small = picture.getSize().width > THUMB_WIDTH ? picture.resize({ width: THUMB_WIDTH, quality: 'good' }) : picture
+        return { path: found.path, url: small.toDataURL() }
+      }
+    }
+    return { path: found.path, url: await sessionOf(event.sender).image(found.path) }
+  })
+  ipcMain.handle('paper:refresh', async (event) => {
+    const session = sessionOf(event.sender)
+    await session.refreshInfo(true)
+    return session.info
+  })
+  // in a window opened not to disturb (a test's), the system's clipboard is the person's own: it is left alone
+  ipcMain.handle('clipboard:write', (_event, text: string) => {
+    if (quiet) (globalThis as { scriptoriumCopied?: string }).scriptoriumCopied = String(text)
+    else clipboard.writeText(String(text))
+  })
+  // a new paper: the backend is asked as a command each time, since no paper (and so no `serve`) is open for it
+  ipcMain.handle('new:offer', async () => {
+    // beside the paper worked on last, else in Documents
+    const last = settings.get().recent.find((p) => existsSync(path.dirname(p)))
+    return newPaper.offer(settings.get().backendCommand, await env, last ? path.dirname(last) : path.join(os.homedir(), 'Documents'))
+  })
+  ipcMain.handle('new:tree', async (_event, answers: NewPaperAnswers) => newPaper.tree(settings.get().backendCommand, await env, answers))
+  ipcMain.handle('new:check', (_event, parent: string, name: string) => newPaper.folderProblem(String(parent), String(name)))
+  ipcMain.handle('new:pick-parent', async (event, from: string) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Where to Put the Paper',
+      message: 'Choose the folder to make the paper’s folder in',
+      defaultPath: isFolder(from) ? from : undefined,
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('new:create', async (event, answers: NewPaperAnswers): Promise<NewPaperResult> => {
+    const id = event.sender.id
+    if (creations.has(id)) throw new Error('A paper is already being made in this window.')
+    const creation = newPaper.create(settings.get().backendCommand, await env, answers, (text) => send(event.sender, 'new:log', text))
+    creations.set(id, creation)
+    try {
+      return await creation.done
+    } finally {
+      creations.delete(id)
+    }
+  })
+  ipcMain.handle('new:stop', (event) => creations.get(event.sender.id)?.stop())
+  // a submission bundle: where to write it, what its manifest says, and showing it in Finder
+  ipcMain.handle('export:pick-folder', async (event, from: string) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Where to Write the Submission',
+      message: 'Choose a folder outside the paper’s own to write the submission in',
+      defaultPath: isFolder(from) ? from : isFolder(path.dirname(from)) ? path.dirname(from) : undefined,
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  // a journal to add: its definition file, or the folder of a Quarto format
+  ipcMain.handle('journal:pick', async (event, kind: 'file' | 'folder') => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options =
+      kind === 'file'
+        ? { title: 'Journal Definition', message: 'Choose a journal definition file (.toml)', properties: ['openFile' as const], filters: [{ name: 'Journal definition', extensions: ['toml'] }] }
+        : { title: 'Quarto Journal Format', message: 'Choose the folder that holds the Quarto format extension', properties: ['openDirectory' as const] }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('export:manifest', (_event, folder: string) => readFileSync(path.join(String(folder), 'MANIFEST.txt'), 'utf8'))
+  ipcMain.handle('shell:show', (_event, file: string) => {
+    // a test's window does not bring Finder to the front over whoever is at the computer
+    if (quiet) (globalThis as { scriptoriumShown?: string }).scriptoriumShown = String(file)
+    else shell.showItemInFolder(String(file))
+  })
+  ipcMain.handle('env:fix', (event, shown: string) => sessionOf(event.sender).runFix(String(shown)))
+  ipcMain.handle('env:pick', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Python Interpreter',
+      message: 'Choose a Python interpreter: the python or python3 inside an environment’s bin folder',
+      defaultPath: sessions.get(event.sender.id)?.repo,
+      // an environment's folder often starts with a dot (.venv), and its python is a link
+      properties: ['openFile' as const, 'showHiddenFiles' as const, 'noResolveAliases' as const, 'treatPackageAsDirectory' as const],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('render:request', (event, job: RenderJob) => sessionOf(event.sender).render(job))
+  ipcMain.handle('render:log', (event, key: string) => sessionOf(event.sender).renderLog(key))
+  ipcMain.handle('backend:call', (event, method: string, params: Record<string, unknown>) =>
+    sessionOf(event.sender).backend.call(method, params),
+  )
+  ipcMain.handle('backend:try', (event, method: string, params: Record<string, unknown>) =>
+    answer(sessionOf(event.sender).backend.call(method, params)),
+  )
+  ipcMain.handle('reply:view', (event, round: string) => answer(sessionOf(event.sender).replyView(round)))
+  ipcMain.handle('reply:diff', (event, round: string, rebuild: boolean) =>
+    answer(sessionOf(event.sender).replyDiff(round, !!rebuild)),
+  )
+  ipcMain.handle('google:pick-client', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'OAuth Client File',
+      message: 'Choose the OAuth client file you downloaded from Google Cloud Console',
+      properties: ['openFile' as const],
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('chat:status', (event) => chatStatus(event.sender))
+  // look at the assistants named (all of them, if none is): what is learned comes back as chat:status
+  ipcMain.handle('chat:look', async (event, ids?: AssistantId[]) => {
+    const cwd = sessions.get(event.sender.id)?.repo ?? os.homedir()
+    await Promise.all((ids?.length ? ids : ASSISTANT_IDS).filter((id) => ASSISTANT_IDS.includes(id)).map((id) => look(id, cwd)))
+  })
+  ipcMain.handle('chat:choose', (event, id: AssistantId) => {
+    if (!ASSISTANT_IDS.includes(id)) throw new Error('There is no such assistant.')
+    if (id !== settings.get().assistant) {
+      settings.update({ assistant: id })
+      endAllChats() // a chat is with one assistant
+      pushStatus()
+    }
+    return chatStatus(event.sender)
+  })
+  ipcMain.handle('chat:set-key', (event, key: string) => {
+    keys.set(String(key))
+    settings.update({ claudeAuth: 'key' })
+    found.claude = {}
+    endAllChats() // the next message starts a chat on the new key
+    pushStatus()
+    return chatStatus(event.sender)
+  })
+  ipcMain.handle('chat:clear-key', (event) => {
+    keys.clear()
+    found.claude = {}
+    endAllChats()
+    pushStatus()
+    return chatStatus(event.sender)
+  })
+  ipcMain.handle('chat:claude-auth', (event, auth: ClaudeAuth) => {
+    if (auth !== 'plan' && auth !== 'key') throw new Error('Claude signs in with a plan or with a key.')
+    if (auth !== claudeAuth()) {
+      settings.update({ claudeAuth: auth })
+      found.claude = {}
+      if (settings.get().assistant === 'claude') endAllChats()
+      pushStatus()
+    }
+    return chatStatus(event.sender)
+  })
+  // start the assistant's process ahead of the first message: it says who is signed in and which models there are,
+  // and the first answer is quicker. Nothing is sent to anyone by this.
+  ipcMain.handle('chat:start', async (event) => {
+    const id = settings.get().assistant
+    if (id === 'claude' && claudeAuth() === 'key' && !keys.read()) return
+    if (id !== 'claude') void look(id, sessionOf(event.sender).repo)
+    await chatFor(event.sender)
+  })
+  ipcMain.handle('chat:send', async (event, text: string) => {
+    void (await chatFor(event.sender)).send(String(text))
+  })
+  ipcMain.handle('chat:resume', async (event): Promise<ChatPast[]> => {
+    const status = chatStatus(event.sender)
+    const last = status.assistants.find((a) => a.id === status.current)?.last
+    if (!last) return []
+    endChat(event.sender.id)
+    const chat = await chatFor(event.sender, last.sessionId)
+    return chat.past().catch(() => [])
+  })
+  ipcMain.handle('chat:stop', (event) => chats.get(event.sender.id)?.interrupt())
+  ipcMain.handle('chat:new', (event) => endChat(event.sender.id))
+  ipcMain.handle('chat:model', async (event, model: string | null) => {
+    const s = settings.get()
+    const next = typeof model === 'string' && model ? model : null
+    settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], model: next } } })
+    pushStatus()
+    // a local chat is with one model from its first word: another model is another chat
+    if (s.assistant === 'local') endChat(event.sender.id)
+    else await chats.get(event.sender.id)?.setModel(next)
+  })
+  ipcMain.handle('chat:effort', async (event, effort: string | null) => {
+    const s = settings.get()
+    const next = typeof effort === 'string' && effort ? effort : null
+    settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], effort: next } } })
+    pushStatus()
+    await chats.get(event.sender.id)?.setEffort(next)
+  })
+  ipcMain.on('chat:answer', (event, id: string, answer: ChatAnswer) => chats.get(event.sender.id)?.answer(id, answer))
+  ipcMain.on('chat:tool-reply', (_event, id: string, ok: boolean, value: unknown) => {
+    const call = toolCalls.get(id)
+    toolCalls.delete(id)
+    if (ok) call?.resolve(value)
+    else call?.reject(new Error(String(value)))
+  })
+  ipcMain.handle('settings:get', () => settings.get())
+  // A window speaks only for the paper it has open: the rest of the `papers` it sends is its copy from
+  // when it started, and another window may have changed them since.
+  ipcMain.handle('settings:update', (event, change: Partial<Settings>) => {
+    if (!change?.papers) return settings.update(change)
+    const { papers, ...rest } = change
+    const repo = sessions.get(event.sender.id)?.repo
+    return settings.update(repo && papers[repo] ? { ...rest, papers: { [repo]: papers[repo] } } : rest)
+  })
+  ipcMain.on('window:dirty', (event, count: number) => {
+    dirty.set(event.sender.id, count)
+    BrowserWindow.fromWebContents(event.sender)?.setDocumentEdited(count > 0)
+  })
+  ipcMain.on('window:close', (event) => {
+    closing.add(event.sender.id)
+    BrowserWindow.fromWebContents(event.sender)?.close()
+  })
+  ipcMain.on('window:new', (_event, folder: string | null) => {
+    windowFor(folder && isFolder(folder) ? folder : null)
+  })
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', (_event, argv) => {
+    windowFor(paperFromArgs(argv))
+  })
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() === 'webview') guardPreview(contents)
+  })
+  app.on('open-file', (event, file) => {
+    event.preventDefault()
+    const folder = isFolder(file) ? file : path.dirname(file)
+    if (app.isReady()) windowFor(folder)
+    else process.env.SCRIPTORIUM_PAPER = folder
+  })
+  app.on('window-all-closed', () => {
+    app.quit()
+  })
+
+  void app.whenReady().then(() => {
+    // the packaged app carries its icon; run from the build folder, the Dock would show Electron's
+    if (!app.isPackaged) app.dock?.setIcon(path.join(__dirname, '../../resources/icon.png'))
+    settings = new SettingsStore(path.join(app.getPath('userData'), 'settings.json'))
+    // the API key: encrypted by the system's own store (or, when asked, kept in memory and never written)
+    keys = new KeyStore(keysInMemory ? null : path.join(app.getPath('userData'), 'anthropic.key'), {
+      available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (data) => safeStorage.decryptString(data),
+    })
+    env = resolveEnv()
+    registerIpc()
+    Menu.setApplicationMenu(buildMenu({ newWindow: () => createWindow(null), dev }))
+    const asked = process.env.SCRIPTORIUM_PAPER || paperFromArgs(process.argv)
+    const last = settings.get().recent.find((p) => existsSync(p)) ?? null
+    createWindow(asked && isFolder(asked) ? path.resolve(asked) : last)
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow(null)
+    })
+  })
+}

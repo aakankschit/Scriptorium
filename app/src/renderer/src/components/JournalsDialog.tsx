@@ -1,0 +1,313 @@
+import { useEffect, useRef, useState } from 'react'
+import type { JournalRow } from '@shared/types'
+import { addJournal, askToFetch, cancelFetch, closeJournals, keepSizes, pickJournalFile, removeJournal, toggleAdding, useJournal, type JournalsState } from '../journals'
+import { extensionKind, listed, originWords, searchAcs, sizeRows, sizesQuestion, standing } from '../lib/journals'
+import { homePath } from '../lib/newPaper'
+import { get, useStore } from '../store'
+import { useDialogFocus } from './dialogFocus'
+import { CloseIcon } from './icons'
+
+/** One journal: what it is, where it comes from, whether it can be typeset here, and what can be done with it. */
+function Journal({ journal, busy }: { journal: JournalRow; busy: string | null }) {
+  const [removing, setRemoving] = useState(false)
+  const stands = standing(journal)
+  const name = journal.short_name ?? journal.name
+  return (
+    <div className={'journal-row' + (journal.own ? ' own' : '')} data-key={journal.key}>
+      <div className="journal-what">
+        <div className="journal-name">
+          {name}
+          {journal.own && <span className="pick-state ready">this paper’s journal</span>}
+        </div>
+        <div className="journal-note">
+          {journal.name !== name ? `${journal.name} · ` : ''}
+          {journal.publisher ? `${journal.publisher} · ` : ''}
+          {originWords(journal)}
+        </div>
+        <div className={'journal-note' + (stands.ok ? '' : ' wrong')}>{stands.ok ? `Typeset here: ${stands.words}` : stands.words}</div>
+      </div>
+      <div className="journal-buttons">
+        {removing ? (
+          <>
+            <button className="chip-button primary" disabled={busy !== null} onClick={() => void removeJournal(journal.key)}>
+              Remove it
+            </button>
+            <button className="chip-button" onClick={() => setRemoving(false)}>
+              Keep
+            </button>
+          </>
+        ) : (
+          <>
+            {!journal.own && (
+              <button className="chip-button" disabled={busy !== null || !stands.ok} title="Make this the paper’s journal: one line of scriptorium.toml" onClick={() => void useJournal(journal.key, name)}>
+                {busy === journal.key ? 'Working…' : 'Use for this paper'}
+              </button>
+            )}
+            {journal.removable && (
+              <button className="chip-button" disabled={busy !== null} title="Take it out of your own journals. Papers that name it keep their settings." onClick={() => setRemoving(true)}>
+                Remove…
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** A question the window puts to the author is brought into view when it appears: the list above or
+ * below it may be longer than the window. */
+function useAsked(asked: boolean) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (asked) box.current?.scrollIntoView({ block: 'nearest' })
+  }, [asked])
+  return box
+}
+
+/** The paper's journal has just been changed, and its figure sizes are not the journal's (its own differ, or
+ * it has none and draws at the figure helpers' defaults): show where, and let the author choose. */
+function Sizes({ state }: { state: JournalsState }) {
+  const sizes = state.sizes
+  const box = useAsked(!!sizes)
+  if (!sizes) return null
+  const unset = sizesQuestion(sizes.use) === 'unset'
+  return (
+    <div className="journal-sizes" role="group" aria-label="Figure sizes" ref={box}>
+      <p>
+        <b>{sizes.name}</b> is now this paper’s journal.{' '}
+        {unset
+          ? 'The paper sets no figure sizes of its own, so its figures are drawn at the figure helpers’ defaults, not at this journal’s:'
+          : 'The paper’s figures are still drawn at the paper’s own sizes, which are not this journal’s:'}
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th />
+            <th>This paper</th>
+            <th>{sizes.name}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sizeRows(sizes.use).map((row) => (
+            <tr key={row.name}>
+              <td>{row.name}</td>
+              <td>{row.paper}</td>
+              <td>{row.journal}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="np-hint">
+        {unset ? 'Following the journal writes these sizes into scriptorium.toml.' : 'Following the journal rewrites those sizes in scriptorium.toml.'} Every figure is then drawn again at the new sizes at the next render.
+      </p>
+      <div className="env-run-buttons">
+        <button className="chip-button primary" disabled={state.busy !== null} onClick={() => void useJournal(sizes.key, sizes.name, true)}>
+          Make the figures follow the journal
+        </button>
+        <button className="chip-button" onClick={keepSizes}>
+          {unset ? 'Leave the figures as they are' : 'Keep the paper’s sizes'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+const WAYS = [
+  { id: 'acs', label: 'An ACS journal' },
+  { id: 'rsc', label: 'An RSC journal' },
+  { id: 'file', label: 'A definition file' },
+  { id: 'quarto', label: 'A Quarto journal format' },
+] as const
+
+/** An ACS journal, found by its name among those this Mac's achemso class knows. What is typed lives
+ * and dies with the panel: opened again, it starts empty. */
+function AcsWay({ state, busy }: { state: JournalsState; busy: boolean }) {
+  const [search, setSearch] = useState('')
+  if (!state.acs) return <p className="np-hint">Asking this Mac’s achemso class which journals it knows…</p>
+  if (state.acs.problem) return <p className="np-error">{state.acs.problem}</p>
+  return (
+    <>
+      <input className="np-input" name="acs-search" autoFocus value={search} placeholder={`Find one of ${state.acs.journals.length} journals by its name: “org lett”, “chem mater”…`} spellCheck={false} onChange={(e) => setSearch(e.target.value)} />
+      <div className="journal-acs" role="listbox" aria-label="ACS journals">
+        {searchAcs(state.acs.journals, search).map((j) => (
+          <button key={j.code} role="option" aria-selected={false} className="journal-acs-row" disabled={busy || !!j.key} onClick={() => void addJournal({ acs: j.code })}>
+            <span>{j.name}</span>
+            <span className="np-hint">{j.key ? 'already here' : 'Add'}</span>
+          </button>
+        ))}
+      </div>
+      <p className="np-hint">Set with ACS’s own achemso class, in the journal, submission and template layouts.</p>
+    </>
+  )
+}
+
+function RscWay({ busy }: { busy: boolean }) {
+  const [name, setName] = useState('')
+  const add = (): void => {
+    if (name.trim()) void addJournal({ rsc: name.trim() })
+  }
+  return (
+    <>
+      <span className="np-row">
+        <input className="np-input" name="rsc-name" autoFocus value={name} placeholder="The journal’s name, as it is written: Chemical Science" spellCheck={false} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <button className="button" disabled={busy || !name.trim()} onClick={add}>
+          Add
+        </button>
+      </span>
+      <p className="np-hint">Royal Society of Chemistry journals share one layout: the name is what changes on the page.</p>
+    </>
+  )
+}
+
+/** A Quarto journal format: a folder of this Mac is added as it is; one named as org/name would be
+ * downloaded, so the author is asked first and nothing is sent to the backend until they agree. */
+function QuartoWay({ state, busy }: { state: JournalsState; busy: boolean }) {
+  const [extension, setExtension] = useState('')
+  const [to, setTo] = useState('')
+  const kind = extensionKind(extension)
+  const ask = useAsked(!!state.fetchAsk)
+  const add = (): void => {
+    if (kind === 'github') askToFetch(extension, to.trim() || undefined)
+    else if (kind === 'folder') void addJournal({ extension: extension.trim(), ...(to.trim() ? { to: to.trim() } : {}) })
+  }
+  return (
+    <>
+      <span className="np-row">
+        <input className="np-input" name="extension" autoFocus value={extension} placeholder="A folder on this Mac, or org/name on GitHub" spellCheck={false} onChange={(e) => setExtension(e.target.value)} />
+        <button
+          className="button"
+          disabled={busy}
+          onClick={() =>
+            void window.api.pickJournal('folder').then((folder) => {
+              if (folder) setExtension(folder)
+            })
+          }
+        >
+          Choose…
+        </button>
+      </span>
+      <span className="np-row">
+        <input className="np-input" name="extension-to" value={to} placeholder="Its PDF format’s name, only if it has several: elsevier-pdf" spellCheck={false} onChange={(e) => setTo(e.target.value)} />
+        <button className="button" disabled={busy || !kind} onClick={add}>
+          Add
+        </button>
+      </span>
+      <p className="np-hint">A journal’s own Quarto format (an extension with a PDF format). One named as org/name is downloaded from GitHub, and you are asked first.</p>
+      {state.fetchAsk && (
+        <div className="journal-sizes" role="group" aria-label="Download the format" ref={ask}>
+          <p>
+            This downloads the Quarto extension <b>{state.fetchAsk.extension}</b> from GitHub (github.com/{state.fetchAsk.extension.split('@')[0]}), with <code>quarto add</code>, into your own journals. Nothing has
+            been downloaded yet.
+          </p>
+          <div className="env-run-buttons">
+            <button className="chip-button primary" disabled={busy} onClick={() => void addJournal({ ...state.fetchAsk!, fetch: true })}>
+              Download and add it
+            </button>
+            <button className="chip-button" onClick={cancelFetch}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** The four ways of adding a journal. Each is a panel of its own, there only while it is open. */
+function Adding({ state }: { state: JournalsState }) {
+  const busy = state.busy !== null
+  return (
+    <div className="journal-add">
+      <div className="segmented" role="tablist" aria-label="Add a journal">
+        {WAYS.map((way) => (
+          <button key={way.id} role="tab" aria-selected={state.adding === way.id} className={state.adding === way.id ? 'on' : ''} onClick={() => toggleAdding(way.id)}>
+            {way.label}
+          </button>
+        ))}
+      </div>
+      {state.adding && (
+        <div className="journal-way">
+          {state.adding === 'acs' && <AcsWay state={state} busy={busy} />}
+          {state.adding === 'rsc' && <RscWay busy={busy} />}
+          {state.adding === 'file' && (
+            <>
+              <button className="button" disabled={busy} onClick={() => void pickJournalFile()}>
+                Choose a .toml file…
+              </button>
+              <p className="np-hint">A journal definition written by hand: it builds on a publisher’s profile and says how the journal is typeset. It is copied into your own journals.</p>
+            </>
+          )}
+          {state.adding === 'quarto' && <QuartoWay state={state} busy={busy} />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Journals: every journal there is on this Mac, adding one, removing one of your own, and choosing the paper's. */
+export function JournalsDialog() {
+  const state = useStore((s) => s.journals)
+  const box = useDialogFocus(!!state)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || !get().journals) return
+      // the key is used up: the Export window this one may have been opened from stays open
+      e.preventDefault()
+      closeJournals()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+  if (!state) return null
+  return (
+    <div className="overlay journals-overlay" onMouseDown={(e) => e.target === e.currentTarget && closeJournals()}>
+      <div className="dialog wide journals" role="dialog" aria-label="Journals" tabIndex={-1} ref={box}>
+        <header className="dialog-head">
+          <span>Journals</span>
+          <span className="spacer" />
+          <button className="icon-button" aria-label="Close" onClick={closeJournals}>
+            <CloseIcon />
+          </button>
+        </header>
+        <div className="dialog-body">
+          {state.error && (
+            <p className="dialog-error journal-error" role="alert">
+              {state.error}
+            </p>
+          )}
+          {state.notes.length > 0 && (
+            <ul className="export-list journal-notes" role="status">
+              {state.notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          )}
+          <Sizes state={state} />
+          <h4 className="dialog-section">The journals on this Mac</h4>
+          {!state.list ? (
+            <p className="dialog-text">Asking the backend…</p>
+          ) : (
+            <>
+              {state.list.paper.problem && <p className="np-error">{state.list.paper.problem}</p>}
+              <div className="journal-list">
+                {listed(state.list.journals).map((journal) => (
+                  <Journal key={journal.key} journal={journal} busy={state.busy} />
+                ))}
+              </div>
+              <p className="np-hint journal-folder">Your own journals are kept in {homePath(state.list.folder)}. Making a journal the paper’s also decides the sizes its figures should be drawn at.</p>
+            </>
+          )}
+          <h4 className="dialog-section">Add a journal</h4>
+          <Adding state={state} />
+        </div>
+        <footer className="dialog-foot">
+          <span className="spacer" />
+          <button className="button primary" onClick={closeJournals}>
+            Done
+          </button>
+        </footer>
+      </div>
+    </div>
+  )
+}

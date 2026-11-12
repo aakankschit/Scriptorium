@@ -1,0 +1,32 @@
+$if(scriptorium-acs.article)$
+\maketitle
+$if(abstract)$
+\begin{abstract}
+$abstract$
+\end{abstract}
+$endif$
+$else$
+% No \maketitle: achemso runs it at \begin{document}.
+$if(scriptorium.toc-graphic)$
+% The graphic for the table of contents (`graphical-abstract` in the YAML).
+% achemso prints it in a 3.25 in by 1.75 in box on a page of its own at the end,
+% here under the label ACS's guidelines for the graphic ask for (the class's own
+% heading is "TOC Graphic").
+\renewcommand*{\tocentryname}{For Table of Contents Only}
+\begin{tocentry}
+\centering
+\includegraphics[width=\linewidth,height=1.75in,keepaspectratio]{$scriptorium.toc-graphic$}
+\end{tocentry}
+$endif$
+$if(scriptorium.two-column)$
+% The abstract is in the title block (title.tex). What achemso prints after an
+% abstract for the journals that ask for it (keywords, abbreviations) still follows.
+\makeatletter\acs@abstract@extras\makeatother
+$else$
+$if(abstract)$
+\begin{abstract}
+$abstract$
+\end{abstract}
+$endif$
+$endif$
+$endif$

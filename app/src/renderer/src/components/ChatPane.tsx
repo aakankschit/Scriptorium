@@ -1,0 +1,737 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import type { AssistantInfo, ChatAsk, ChatQuestion, ChatStatus, EditPreview } from '@shared/types'
+import {
+  answerAsk,
+  chooseAssistant,
+  currentContext,
+  lookAgain,
+  lookAround,
+  newChat,
+  removeKey,
+  resumeChat,
+  reviewProposal,
+  saveKey,
+  sendChat,
+  setChatEffort,
+  setChatModel,
+  setClaudeAuth,
+  stopChat,
+  warmChat,
+} from '../chat'
+import { currentAssistant, currentEffort, currentRow, effortName, effortNote, modelRows, pickerLabel, standing, usable } from '../lib/assistants'
+import { diffCount, diffLines, type DiffLine } from '../lib/diff'
+import { Markdown } from '../lib/markdown'
+import { when } from '../lib/replyStatus'
+import { contextLabel, money, toolName, toolSummary, type ChatItem } from '../lib/transcript'
+import { setLayout } from '../actions'
+import { set, useStore } from '../store'
+import { ChevronIcon, CloseIcon, GearIcon } from './icons'
+
+/** What the assistant in use is called: "Claude", "ChatGPT". */
+function useName(): string {
+  return useStore((s) => currentAssistant(s.assist)?.name ?? 'Claude')
+}
+
+// ---------------------------------------------------------------------------
+// What the assistant asks
+// ---------------------------------------------------------------------------
+
+function Line({ line }: { line: DiffLine }) {
+  return (
+    <div className={'diff-line ' + line.kind}>
+      <span className="diff-no">{line.no}</span>
+      <span className="diff-mark">{line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}</span>
+      <span className="diff-text">
+        {line.pieces ? line.pieces.map((piece, i) => (piece.changed ? <mark key={i}>{piece.text}</mark> : <span key={i}>{piece.text}</span>)) : line.text || ' '}
+      </span>
+    </div>
+  )
+}
+
+/** What an edit would change, as the lines taken out and put in. */
+function EditDiff({ edit, askId, index }: { edit: EditPreview; askId: string; index: number }) {
+  const hunks = useMemo(() => diffLines(edit.before, edit.after), [edit])
+  const count = diffCount(hunks)
+  return (
+    <div className="diff">
+      <div className="diff-head">
+        <button className="link" title="Show the edit in the editor, where it would land" onClick={() => reviewProposal(askId, index)}>
+          {edit.path}
+        </button>
+        <span className="diff-count">
+          {edit.created ? 'new file · ' : ''}+{count.added} −{count.removed}
+        </span>
+      </div>
+      {hunks.length === 0 && <div className="diff-none">No change to the text.</div>}
+      {hunks.map((hunk, i) => (
+        <div key={i} className="diff-hunk">
+          {hunk.lines.map((line, n) => (
+            <Line key={n} line={line} />
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** A tool the assistant wants to use: what it would do, and the author's say. */
+function ToolAsk({ id, ask }: { id: string; ask: Extract<ChatAsk, { kind: 'tool' }> }) {
+  const name = useName()
+  const [denying, setDenying] = useState(false)
+  const [why, setWhy] = useState('')
+  const isEdit = ask.tool === 'Edit' || ask.tool === 'Write'
+  const patch = typeof ask.input.diff === 'string' ? ask.input.diff : null
+  const command = typeof ask.input.command === 'string' ? ask.input.command : null
+  const about = typeof ask.input.description === 'string' ? ask.input.description : null
+  const deny = (): void => answerAsk(id, { deny: why }, why.trim() ? `${isEdit ? 'Rejected' : 'Denied'}: ${why.trim()}` : isEdit ? 'Rejected' : 'Denied')
+  return (
+    <div className="ask" role="group" aria-label={`${name} asks to use ${ask.tool}`}>
+      <div className="ask-title">
+        {ask.title ??
+          (isEdit
+            ? ask.tool === 'Write'
+              ? `${name} wants to write a file`
+              : ask.edits.length > 1
+                ? `${name} wants to make these edits`
+                : `${name} wants to make this edit`
+            : command
+              ? `${name} wants to run a command`
+              : `${name} wants to use ${toolName(ask.tool)}`)}
+      </div>
+      {ask.edits.length > 0 || patch ? (
+        <>
+          {ask.edits.map((edit, index) => (
+            <EditDiff key={edit.path} edit={edit} askId={id} index={index} />
+          ))}
+          {patch && <pre className="ask-command">{patch.slice(0, 6000)}</pre>}
+        </>
+      ) : command ? (
+        <>
+          {about && <div className="ask-about">{about}</div>}
+          <pre className="ask-command">{command}</pre>
+        </>
+      ) : (
+        <pre className="ask-command">{JSON.stringify(ask.input, null, 1).slice(0, 1500)}</pre>
+      )}
+      {denying ? (
+        <div className="ask-row">
+          <input
+            autoFocus
+            value={why}
+            placeholder={`Tell ${name} why, or what to do instead (optional)`}
+            onChange={(e) => setWhy(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && deny()}
+          />
+          <button className="chip-button primary" onClick={deny}>
+            {isEdit ? 'Reject' : 'Deny'}
+          </button>
+          <button className="chip-button" onClick={() => setDenying(false)}>
+            Back
+          </button>
+        </div>
+      ) : (
+        <div className="ask-row">
+          <button className="chip-button primary" onClick={() => answerAsk(id, { allow: 'once' }, isEdit ? 'Accepted' : 'Allowed once')}>
+            {isEdit ? 'Accept' : 'Allow once'}
+          </button>
+          {ask.canAlways && !isEdit && (
+            <button className="chip-button" title="Do not ask again for this kind of call, until this chat ends" onClick={() => answerAsk(id, { allow: 'always' }, 'Allowed for the rest of this chat')}>
+              Always in this chat
+            </button>
+          )}
+          <button className="chip-button" onClick={() => setDenying(true)}>
+            {isEdit ? 'Reject…' : 'Deny…'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Questions the assistant puts to the author, each with its choices and room for another answer. */
+function QuestionAsk({ id, questions }: { id: string; questions: ChatQuestion[] }) {
+  const [picked, setPicked] = useState<Record<string, string[]>>({})
+  const [other, setOther] = useState<Record<string, string>>({})
+  const value = (q: ChatQuestion): string => [...(picked[q.question] ?? []), ...(other[q.question]?.trim() ? [other[q.question].trim()] : [])].join(', ')
+  const ready = questions.every((q) => value(q))
+  const pick = (q: ChatQuestion, label: string): void => {
+    const have = picked[q.question] ?? []
+    const next = q.multiSelect ? (have.includes(label) ? have.filter((x) => x !== label) : [...have, label]) : have.includes(label) ? [] : [label]
+    setPicked({ ...picked, [q.question]: next })
+    if (!q.multiSelect) setOther({ ...other, [q.question]: '' })
+  }
+  const submit = (): void => {
+    const answers = Object.fromEntries(questions.map((q) => [q.question, value(q)]))
+    answerAsk(id, { answers }, questions.map((q) => value(q)).join(' · '))
+  }
+  return (
+    <div className="ask" role="group" aria-label="The assistant asks">
+      {questions.map((q) => (
+        <div key={q.question} className="question">
+          <div className="ask-title">
+            {q.header && <span className="badge quiet">{q.header}</span>} {q.question}
+          </div>
+          <div className="options">
+            {q.options.map((o) => {
+              const on = (picked[q.question] ?? []).includes(o.label)
+              return (
+                <button key={o.label} className={'option' + (on ? ' on' : '')} aria-pressed={on} onClick={() => pick(q, o.label)}>
+                  <span className="option-label">{o.label}</span>
+                  {o.description && <span className="option-about">{o.description}</span>}
+                </button>
+              )
+            })}
+          </div>
+          <input
+            className="question-other"
+            value={other[q.question] ?? ''}
+            placeholder={q.multiSelect ? 'Something else to add' : 'Or say something else'}
+            onChange={(e) => {
+              setOther({ ...other, [q.question]: e.target.value })
+              if (!q.multiSelect && e.target.value) setPicked({ ...picked, [q.question]: [] })
+            }}
+          />
+        </div>
+      ))}
+      <div className="ask-row">
+        <button className="chip-button primary" disabled={!ready} onClick={submit}>
+          Answer
+        </button>
+        <button className="chip-button" onClick={() => answerAsk(id, { deny: 'The author chose not to answer these questions.' }, 'Not answered')}>
+          Skip
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The chat
+// ---------------------------------------------------------------------------
+
+/** A tool the assistant used: one line, opening to what it gave back. */
+function ToolLine({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }) {
+  const [open, setOpen] = useState(false)
+  const summary = toolSummary(item.name, item.input)
+  return (
+    <div className={'tool ' + item.state}>
+      <button className="tool-line" aria-expanded={open} disabled={!item.result} onClick={() => setOpen(!open)}>
+        <ChevronIcon open={open} />
+        <span className="tool-name">{toolName(item.name)}</span>
+        <span className="tool-what">{summary}</span>
+        <span className="tool-state">{item.state === 'running' ? '…' : item.state === 'failed' ? 'failed' : ''}</span>
+      </button>
+      {open && item.result && <pre className="tool-result">{item.result}</pre>}
+    </div>
+  )
+}
+
+function Item({ item }: { item: ChatItem }) {
+  const name = useName()
+  switch (item.kind) {
+    case 'user':
+      return (
+        <div className={'said user' + (item.waiting ? ' waiting' : '')}>
+          <div className="said-text">{item.text}</div>
+          {(item.context || item.waiting) && (
+            <div className="said-foot">{[item.context, item.waiting ? `waiting for ${name} to finish` : null].filter(Boolean).join(' · ')}</div>
+          )}
+        </div>
+      )
+    case 'assistant':
+      return (
+        <div className={'said claude' + (item.streaming ? ' streaming' : '')}>
+          <Markdown text={item.text} />
+        </div>
+      )
+    case 'tool':
+      // its questions are shown as the card they come with, not as a tool it used
+      return item.name === 'AskUserQuestion' ? null : <ToolLine item={item} />
+    case 'note':
+      return (
+        <div className={'chat-note ' + item.tone} role={item.tone === 'error' ? 'alert' : 'status'}>
+          {item.text}
+        </div>
+      )
+    case 'ask':
+      if (item.state !== 'waiting') {
+        const what = item.ask.kind === 'question' ? item.ask.questions.map((q) => q.header || q.question).join(', ') : toolName(item.ask.tool) + ' ' + toolSummary(item.ask.tool, item.ask.input)
+        return (
+          <div className={'asked ' + item.state}>
+            <span className="asked-what">{what}</span>
+            <span className="asked-said">{item.state === 'withdrawn' ? 'Not answered: the turn ended' : item.said}</span>
+          </div>
+        )
+      }
+      return item.ask.kind === 'question' ? <QuestionAsk id={item.id} questions={item.ask.questions} /> : <ToolAsk id={item.id} ask={item.ask} />
+  }
+}
+
+function Transcript() {
+  const items = useStore((s) => s.chat.items)
+  const phase = useStore((s) => s.chat.phase)
+  const assistant = useStore((s) => currentAssistant(s.assist))
+  const name = assistant?.name ?? 'Claude'
+  const last = assistant?.last ?? null
+  const end = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const pinned = useRef(true)
+  // follow the newest words, unless the author has scrolled up to read
+  useEffect(() => {
+    if (pinned.current) end.current?.scrollIntoView({ block: 'end' })
+  }, [items])
+  const waiting = items.length > 0 && phase === 'running' && items[items.length - 1].kind === 'user'
+  return (
+    <div
+      className="chat-items"
+      ref={box}
+      onScroll={() => {
+        const el = box.current
+        if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+      }}
+    >
+      {items.length === 0 && (
+        <div className="empty chat-empty">
+          <p className="reply-start-title">Ask {name} about the paper.</p>
+          <p>
+            It works in the paper’s folder{assistant?.id === 'claude' ? ' with your skills and the scriptorium plugin' : ''}. It sees what you have
+            open, and every edit it proposes waits here for you to accept or reject.
+          </p>
+          <p>
+            On a comment card, <b>Ask {name}</b> starts a message about that comment and <b>Fix with {name}</b> hands it the comment to
+            resolve{assistant?.id === 'claude' ? ', through the review-walk skill' : ''}.
+          </p>
+          {last && (
+            <button className="button" onClick={() => void resumeChat()}>
+              Go on with the last chat ({when(last.at)})
+            </button>
+          )}
+        </div>
+      )}
+      {items.map((item) => (
+        <Item key={item.id} item={item} />
+      ))}
+      {(waiting || phase === 'starting') && <div className="chat-note info">{phase === 'starting' ? `Starting ${name}…` : `${name} is thinking…`}</div>}
+      <div ref={end} />
+    </div>
+  )
+}
+
+function Composer() {
+  const name = useName()
+  const draft = useStore((s) => s.chatDraft)
+  const phase = useStore((s) => s.chat.phase)
+  const queued = useStore((s) => s.chatQueue.length)
+  // what goes along with the message: read afresh whenever the cursor or the comment in hand changes
+  const cursor = useStore((s) => s.cursor)
+  const active = useStore((s) => s.active)
+  const comment = useStore((s) => s.chatComment ?? s.selectedComment)
+  const [withContext, setWithContext] = useState(true)
+  const context = useMemo(() => currentContext(), [cursor, active, comment, draft]) // eslint-disable-line react-hooks/exhaustive-deps
+  const label = contextLabel(context)
+  const busy = phase === 'running' || phase === 'starting'
+  const send = (): void => {
+    if (!draft.trim()) return
+    void sendChat(draft, withContext ? context : null)
+    set({ chatDraft: '' })
+    setWithContext(true)
+  }
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      send()
+    }
+  }
+  return (
+    <div className="chat-box">
+      {label && withContext && (
+        <div className="chat-context" title="Sent along with your message, so “this” and “here” mean something">
+          <span>{label}</span>
+          <button aria-label="Send without this context" onClick={() => setWithContext(false)}>
+            <CloseIcon />
+          </button>
+        </div>
+      )}
+      <textarea
+        value={draft}
+        rows={Math.min(8, Math.max(2, draft.split('\n').length))}
+        placeholder={busy ? `${name} is at work. A message sent now waits its turn.` : `Message ${name} (Enter to send, Shift+Enter for a new line)`}
+        onChange={(e) => set({ chatDraft: e.target.value })}
+        onFocus={warmChat}
+        onKeyDown={onKey}
+      />
+      <div className="chat-send">
+        {queued > 0 && <span className="chat-queued">{queued === 1 ? '1 message waiting' : `${queued} messages waiting`}</span>}
+        <span className="spacer" />
+        {busy && (
+          <button className="chip-button" onClick={stopChat}>
+            Stop
+          </button>
+        )}
+        <button className="chip-button primary" disabled={!draft.trim()} onClick={send}>
+          Send
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Who, on which model, thinking how hard
+// ---------------------------------------------------------------------------
+
+/** One assistant in the picker: who it is, what it runs on, and what to do if it is not set up. */
+function AssistantRow({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
+  const on = status.current === a.id
+  const ready = usable(status, a) && a.state !== 'unknown'
+  return (
+    <button className={'pick-row' + (on ? ' on' : '')} role="radio" aria-checked={on} data-assistant={a.id} onClick={() => void chooseAssistant(a.id)}>
+      <span className="pick-mark" aria-hidden />
+      <span className="pick-text">
+        <span className="pick-title">
+          {a.name}
+          <span className={'pick-state ' + (ready ? 'ready' : a.state === 'unknown' ? 'unknown' : 'off')}>
+            {ready ? 'ready' : a.state === 'unknown' && usable(status, a) ? 'not checked yet' : a.state === 'signed-out' ? 'not signed in' : 'not set up'}
+          </span>
+        </span>
+        <span className="pick-note">{standing(status, a, true)}</span>
+      </span>
+    </button>
+  )
+}
+
+/** The panel behind the picker's button: three choices, each said in a sentence. */
+function PickerPanel({ status, close }: { status: ChatStatus; close: () => void }) {
+  const a = currentAssistant(status)
+  const [older, setOlder] = useState(false)
+  const rows = useMemo(() => modelRows(a?.models ?? []), [a?.models])
+  const row = currentRow(rows, a?.model ?? null, a?.models)
+  const effort = currentEffort(row, a?.effort ?? null)
+  // the newest few are what is nearly always wanted; the rest are a click away, unless one of them is in use
+  const FEW = 5
+  const at = row ? rows.indexOf(row) : 0
+  const shown = older || rows.length <= FEW + 1 || at >= FEW ? rows : rows.slice(0, FEW)
+  const level = row?.efforts.find((e) => e.value === effort) ?? null
+  return (
+    <div className="picker-panel" role="dialog" aria-label="Assistant, model and effort" onKeyDown={(e) => e.key === 'Escape' && close()}>
+      <section>
+        <h4>Assistant</h4>
+        <p className="pick-about">Each runs through its maker’s own program on this Mac, on the plan you are signed in to there.</p>
+        <div role="radiogroup" aria-label="Assistant">
+          {status.assistants.map((x) => (
+            <AssistantRow key={x.id} status={status} a={x} />
+          ))}
+        </div>
+        <div className="pick-links">
+          <button className="link" onClick={() => void lookAgain()}>
+            Check again
+          </button>
+          <button className="link" onClick={() => (close(), set({ chatSettingsOpen: true }))}>
+            Sign-in and keys…
+          </button>
+        </div>
+      </section>
+      {a && rows.length > 0 && (
+        <section>
+          <h4>Model</h4>
+          <div role="radiogroup" aria-label="Model">
+            {shown.map((r) => (
+              <button key={r.value ?? ''} className={'pick-row' + (r === row ? ' on' : '')} role="radio" aria-checked={r === row} onClick={() => setChatModel(r.value)}>
+                <span className="pick-mark" aria-hidden />
+                <span className="pick-text">
+                  <span className="pick-title">{r.title}</span>
+                  {r.note && <span className="pick-note">{r.note}</span>}
+                </span>
+              </button>
+            ))}
+          </div>
+          {shown.length < rows.length && (
+            <div className="pick-links">
+              <button className="link" onClick={() => setOlder(true)}>
+                {rows.length - shown.length} more models
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+      {a && rows.length === 0 && usable(status, a) && (
+        <section>
+          <h4>Model</h4>
+          <p className="pick-about">{a.state === 'unknown' ? `Asking ${a.engine} which models it has…` : `${a.engine} chooses the model.`}</p>
+        </section>
+      )}
+      {row && row.efforts.length > 0 && (
+        <section>
+          <h4>Effort</h4>
+          <p className="pick-about">How long it thinks before it answers. More is slower and uses more of your plan.</p>
+          <div className="effort" role="radiogroup" aria-label="Effort">
+            {/* with no known default, "Auto" is the model's own choice */}
+            {!row.defaultEffort && (
+              <button role="radio" aria-checked={!effort} className={!effort ? 'on' : ''} onClick={() => setChatEffort(null)}>
+                Auto
+              </button>
+            )}
+            {row.efforts.map((e) => (
+              <button key={e.value} role="radio" aria-checked={effort === e.value} className={effort === e.value ? 'on' : ''} onClick={() => setChatEffort(e.value)}>
+                {effortName(e.value)}
+              </button>
+            ))}
+          </div>
+          <p className="pick-note effort-note">
+            {level ? effortNote(level) : 'The model’s own setting: it decides how long to think for each request.'}
+            {level && row.defaultEffort === level.value ? ' This is the model’s usual setting.' : ''}
+          </p>
+        </section>
+      )}
+    </div>
+  )
+}
+
+/** The button that says who is being talked to, and opens the choices. */
+function Picker() {
+  const status = useStore((s) => s.assist)
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const label = pickerLabel(status)
+  useEffect(() => {
+    if (!open) return
+    lookAround()
+    const away = (e: MouseEvent): void => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', away)
+    return () => document.removeEventListener('mousedown', away)
+  }, [open])
+  if (!status) return <span className="dock-status">Assistant</span>
+  return (
+    <div className="picker" ref={box}>
+      <button className="picker-button" aria-haspopup="dialog" aria-expanded={open} title="Choose the assistant, its model, and how hard it thinks" onClick={() => setOpen(!open)}>
+        <span className="picker-who">{label.who}</span>
+        {label.model && <span className="picker-what">{label.model}</span>}
+        {label.effort && <span className="picker-what">{label.effort} effort</span>}
+        <ChevronIcon open={open} />
+      </button>
+      {open && <PickerPanel status={status} close={() => setOpen(false)} />}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Sign-in
+// ---------------------------------------------------------------------------
+
+/** How each assistant signs in. Only Claude's key is ever given to the app; the rest is done in each maker's own program. */
+export function ChatSettings() {
+  const status = useStore((s) => s.assist)
+  const [key, setKey] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const close = (): void => set({ chatSettingsOpen: false })
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    const problem = await saveKey(key)
+    setBusy(false)
+    if (problem) setError(problem)
+    else close()
+  }
+  const claude = status?.assistants.find((a) => a.id === 'claude')
+  const byKey = status?.claudeAuth === 'key'
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="dialog" role="dialog" aria-label="Sign-in and keys" onKeyDown={(e) => e.key === 'Escape' && close()}>
+        <header className="dialog-head">
+          <span>Sign-in and keys</span>
+          <span className="spacer" />
+          <button className="icon-button" aria-label="Close" onClick={close}>
+            <CloseIcon />
+          </button>
+        </header>
+        <div className="dialog-body">
+          <h4 className="dialog-section">Claude</h4>
+          <div role="radiogroup" aria-label="How Claude signs in">
+            <button className={'pick-row' + (!byKey ? ' on' : '')} role="radio" aria-checked={!byKey} onClick={() => void setClaudeAuth('plan')}>
+              <span className="pick-mark" aria-hidden />
+              <span className="pick-text">
+                <span className="pick-title">Your Claude plan</span>
+                <span className="pick-note">
+                  Uses the sign-in Claude Code already has on this Mac, and counts against that plan’s limits. Scriptorium never sees the sign-in.
+                  {!byKey && claude?.state === 'ready' && claude.account ? ` Signed in: ${claude.account.replace(/^your /, '')}.` : ''}
+                  {!byKey && claude?.state === 'signed-out' ? ' Not signed in: open Terminal, run “claude”, and sign in.' : ''}
+                </span>
+              </span>
+            </button>
+            <button className={'pick-row' + (byKey ? ' on' : '')} role="radio" aria-checked={byKey} onClick={() => void setClaudeAuth('key')}>
+              <span className="pick-mark" aria-hidden />
+              <span className="pick-text">
+                <span className="pick-title">An Anthropic API key</span>
+                <span className="pick-note">
+                  Charged to your Anthropic account for what it uses. The key is encrypted with your Mac’s Keychain, kept on this computer only,
+                  and given to Claude’s own process and to nothing else.
+                </span>
+              </span>
+            </button>
+          </div>
+          {byKey && (
+            <>
+              {status?.key.present && (
+                <div className="access-row">
+                  <span>A key ending in {status.key.hint} is saved.</span>
+                  <button className="link" onClick={() => void removeKey()}>
+                    Remove it
+                  </button>
+                </div>
+              )}
+              <label className="field-label" htmlFor="claude-key">
+                {status?.key.present ? 'Replace it with another key' : 'API key'} (made at{' '}
+                <a href="https://console.anthropic.com/settings/keys" onClick={(e) => (e.preventDefault(), window.open('https://console.anthropic.com/settings/keys'))}>
+                  console.anthropic.com
+                </a>
+                )
+              </label>
+              <input
+                id="claude-key"
+                className="key-input"
+                type="password"
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                value={key}
+                placeholder="sk-ant-…"
+                onChange={(e) => (setKey(e.target.value), setError(null))}
+                onKeyDown={(e) => e.key === 'Enter' && key.trim() && void save()}
+              />
+              {error && (
+                <p className="dialog-error" role="alert">
+                  {error}
+                </p>
+              )}
+            </>
+          )}
+          <h4 className="dialog-section">The others</h4>
+          <p className="dialog-text">
+            ChatGPT, Gemini and local models sign in inside their own programs, in Terminal, and Scriptorium only starts those programs:
+          </p>
+          <ul className="dialog-list">
+            {status?.assistants
+              .filter((a) => a.id !== 'claude')
+              .map((a) => (
+                <li key={a.id}>
+                  <b>{a.name}</b>: {standing(status, a)}
+                </li>
+              ))}
+          </ul>
+        </div>
+        <footer className="dialog-foot">
+          <button className="button" onClick={() => void lookAgain()}>
+            Check again
+          </button>
+          <span className="spacer" />
+          <button className="button" onClick={close}>
+            {byKey && key ? 'Cancel' : 'Done'}
+          </button>
+          {byKey && (
+            <button className="button primary" disabled={busy || !key.trim()} onClick={() => void save()}>
+              Save the key
+            </button>
+          )}
+        </footer>
+      </div>
+    </div>
+  )
+}
+
+/** In place of the chat, when the assistant chosen cannot be talked to yet: what is missing, and the ways on. */
+function NotReady({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
+  const needsKey = a.id === 'claude' && status.claudeAuth === 'key'
+  return (
+    <div className="empty start-card">
+      <p className="reply-start-title">{needsKey ? 'Claude needs your Anthropic API key.' : `${a.name} is not set up on this Mac yet.`}</p>
+      <p>{needsKey ? 'It runs in this window on your own key, charged to your Anthropic account for what it uses. The key stays on this computer.' : standing(status, a)}</p>
+      {needsKey ? (
+        <>
+          <button className="button primary" onClick={() => set({ chatSettingsOpen: true })}>
+            Add the API key
+          </button>
+          <button className="button" onClick={() => void setClaudeAuth('plan')}>
+            Use my Claude plan instead
+          </button>
+        </>
+      ) : (
+        <button className="button primary" onClick={() => void lookAgain()}>
+          Check again
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function ChatPane() {
+  const status = useStore((s) => s.assist)
+  const cost = useStore((s) => s.chat.costUsd)
+  const turn = useStore((s) => s.chat.turnUsd)
+  const hasItems = useStore((s) => s.chat.items.length > 0)
+  const settingsOpen = useStore((s) => s.chatSettingsOpen)
+  const shown = useStore((s) => s.layout.chatOpen)
+  const a = currentAssistant(status)
+  // money is counted only where it is spent by the call: a chat on a plan has no price of its own
+  const priced = status?.current === 'claude' && status.claudeAuth === 'key'
+  const ready = !!status && !!a && usable(status, a)
+  // seeing the chat is reason enough to find out who is signed in and what models there are
+  useEffect(() => {
+    if (shown && ready) warmChat()
+  }, [shown, ready, status?.current, status?.claudeAuth])
+  return (
+    <section className="dock-page chat" aria-label={a?.name ?? 'Assistant'}>
+      <div className="dock-bar">
+        <Picker />
+        {priced && (
+          <span
+            className="dock-status chat-cost"
+            title={`What this chat has cost so far, as Claude Code estimates it${turn !== null && cost > 0 ? ` (the last turn: ${money(turn)})` : ''}. Your Anthropic account has the billed amount.`}
+          >
+            {hasItems || cost > 0 ? `${money(cost)} this chat` : ''}
+          </span>
+        )}
+        <span className="spacer" />
+        {hasItems && (
+          <button className="chip-button" onClick={() => void newChat()}>
+            New chat
+          </button>
+        )}
+        <button className="icon-button" title="Sign-in and keys" aria-label="Sign-in and keys" onClick={() => set({ chatSettingsOpen: true })}>
+          <GearIcon />
+        </button>
+      </div>
+      {status && a && !ready ? (
+        <NotReady status={status} a={a} />
+      ) : (
+        <>
+          <Transcript />
+          <Composer />
+        </>
+      )}
+      {settingsOpen && <ChatSettings />}
+    </section>
+  )
+}
+
+/** The assistant's pane, beside the paper and the reply: who is being talked to, whether they are
+ * at work or waiting for a say, and the chat. */
+export function AssistantPane() {
+  const who = useName()
+  const asking = useStore((s) => s.chat.items.some((item) => item.kind === 'ask' && item.state === 'waiting'))
+  const working = useStore((s) => s.chat.phase === 'running')
+  return (
+    <aside className="dock assistant" aria-label="Assistant">
+      <div className="assistant-head">
+        <span className="assistant-name">{who}</span>
+        {(asking || working) && <span className={'tab-dot' + (asking ? ' asking' : '')} title={asking ? `${who} is waiting for your say` : `${who} is at work`} />}
+        <span className="spacer" />
+        <button className="icon-button" title="Hide the assistant (⌥⌘K)" aria-label="Hide the assistant" onClick={() => setLayout({ chatOpen: false })}>
+          <CloseIcon />
+        </button>
+      </div>
+      <ChatPane />
+    </aside>
+  )
+}

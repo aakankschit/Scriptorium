@@ -1,0 +1,20 @@
+# Data and code availability {.unnumbered}
+
+TODO(draft) Repository URL and archived DOI (Zenodo), filled in at submission.
+
+# Author contributions {.unnumbered}
+
+TODO(draft) CRediT roles for each author.
+
+# Acknowledgements {.unnumbered}
+
+TODO(draft) Funding, compute, and the people who helped.
+
+# Conflicts of interest {.unnumbered}
+
+TODO(draft) State any, or "There are no conflicts to declare."
+
+# References {.unnumbered}
+
+::: {#refs}
+:::

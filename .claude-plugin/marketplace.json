@@ -1,0 +1,6 @@
+{
+  "name": "scriptorium",
+  "description": "Scriptorium: write Quarto manuscripts with figure code inline, send versions to coauthors, and work through their comments.",
+  "owner": { "name": "Aakankschit Nandkeolyar" },
+  "plugins": [{ "name": "scriptorium", "source": "./plugin" }]
+}

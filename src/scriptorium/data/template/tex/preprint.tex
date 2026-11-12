@@ -1,0 +1,97 @@
+% ==================================================================
+% Single-column preprint look, used for drafts, the copies sent to
+% coauthors, and first submission to journals that typeset at proof.
+% Times body, a Helvetica-like sans for headings, a ruled title block
+% (tex/before-body.tex) and slightly looser leading.
+% Rendered with LuaLaTeX (pdf-engine in _quarto.yml).
+% ==================================================================
+
+% --- Fonts: Times body; Helvetica-like sans for headings ------------
+% Quarto's LuaLaTeX template loads unicode-math (and so fontspec). The
+% Type 1 packages mathptmx and helvet have no shapes for it, so under
+% LuaLaTeX they fall back silently to Latin Modern Regular: no Times,
+% no sans, and no bold or italic anywhere. The TeX Gyre clones load
+% through fontspec instead. Math stays Latin Modern Math.
+\setmainfont{TeX Gyre Termes}
+\setsansfont{TeX Gyre Heros}[Scale=0.92]
+
+% --- Unicode in prose -----------------------------------------------
+% Greek letters and math symbols typed directly in prose are set in
+% the math font, so they match the $...$ equations. Add a line here
+% before using a new glyph in text.
+\usepackage{newunicodechar}
+\newunicodechar{α}{\ensuremath{\alpha}}
+\newunicodechar{β}{\ensuremath{\beta}}
+\newunicodechar{γ}{\ensuremath{\gamma}}
+\newunicodechar{δ}{\ensuremath{\delta}}
+\newunicodechar{ε}{\ensuremath{\epsilon}}
+\newunicodechar{λ}{\ensuremath{\lambda}}
+\newunicodechar{μ}{\ensuremath{\mu}}
+\newunicodechar{ρ}{\ensuremath{\rho}}
+\newunicodechar{σ}{\ensuremath{\sigma}}
+\newunicodechar{Δ}{\ensuremath{\Delta}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{±}{\ensuremath{\pm}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{≥}{\ensuremath{\geq}}
+\newunicodechar{≤}{\ensuremath{\leq}}
+\newunicodechar{≫}{\ensuremath{\gg}}
+\newunicodechar{≪}{\ensuremath{\ll}}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{·}{\ensuremath{\cdot}}
+\newunicodechar{√}{\ensuremath{\surd}}
+\newunicodechar{°}{\ensuremath{^\circ}}
+\newunicodechar{⁰}{\textsuperscript{0}}
+\newunicodechar{¹}{\textsuperscript{1}}
+\newunicodechar{²}{\textsuperscript{2}}
+\newunicodechar{³}{\textsuperscript{3}}
+\newunicodechar{⁴}{\textsuperscript{4}}
+\newunicodechar{⁵}{\textsuperscript{5}}
+\newunicodechar{⁶}{\textsuperscript{6}}
+\newunicodechar{⁷}{\textsuperscript{7}}
+\newunicodechar{⁸}{\textsuperscript{8}}
+\newunicodechar{⁹}{\textsuperscript{9}}
+\newunicodechar{½}{\ensuremath{\frac{1}{2}}}
+\newunicodechar{§}{\S}
+\newunicodechar{–}{\textendash}
+\newunicodechar{—}{\textemdash}
+
+% --- Typographic polish and slightly looser leading ------------------
+\usepackage{microtype}
+\usepackage{setspace}
+\setstretch{1.08}
+
+% --- Accent palette ---------------------------------------------------
+\usepackage{xcolor}
+\definecolor{accent}{HTML}{1F4E79}
+\definecolor{accentsoft}{HTML}{2E6DA4}
+\definecolor{rulegray}{HTML}{C2C8CF}
+
+% --- Section headings: sans, bold, accent; a thin rule under sections -
+\usepackage{titlesec}
+\titleformat{\section}
+  {\sffamily\large\bfseries\color{accent}}{\thesection}{0.6em}{}%
+  [{\vskip 2pt {\color{rulegray}\titlerule[0.7pt]}}]
+\titleformat{\subsection}
+  {\sffamily\normalsize\bfseries\color{accent}}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}
+  {\sffamily\normalsize\itshape\color{accentsoft}}{\thesubsubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.5\baselineskip}{0.45\baselineskip}
+\titlespacing*{\subsection}{0pt}{1.1\baselineskip}{0.3\baselineskip}
+
+% --- Tables: slightly airier rows -------------------------------------
+\renewcommand{\arraystretch}{1.15}
+
+% --- Captions: bold accent "Figure 1." label, small text -----------
+\usepackage{caption}
+\captionsetup{font=small,labelfont={bf,color=accent},labelsep=period}
+
+% --- Running header: the running head (set in tex/before-body.tex from
+% the document's `running-head`) on the left, the page on the right ---
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[R]{\footnotesize\sffamily\color{black!60}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}

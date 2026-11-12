@@ -1,0 +1,9 @@
+# Introduction {#sec-introduction}
+
+<!--
+  Open on a plain fact about the field, then the gap, narrowing to the problem
+  this paper solves, and end with an explicit "Here, we ...".
+  Write it last, with the conclusions, once the results are settled.
+-->
+
+TODO(draft) Expand from _outline.qmd.

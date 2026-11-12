@@ -1,0 +1,32 @@
+# Journal of Chemical Theory and Computation.
+#
+# A journal builds on its publisher's profile (`extends`): figure widths, dpi, the
+# figure format for submission, the graphical abstract's size, the citation style and
+# what the publisher asks of a submission all come from there. What is added here is
+# how the journal is typeset.
+#
+# The [format] values are achemso's own (achemso-jctcce.cfg, achemso v3.14 of
+# 2025-09-22): the journal's code, the kinds of manuscript it takes besides the
+# Supporting Information, and that its sections are numbered.
+#
+# `checked` is false because the journal's own part of ACS's author guidelines could
+# not be read: on 2026-11-12 ACS's page for the journal held the rules every ACS
+# journal shares (which the `acs` profile follows) and, where the journal's scope,
+# kinds of manuscript and editorial policies would be, only the template's
+# placeholders. When the page has them, they go into [journal_guidelines] as `read`
+# (the day) and `asks` (what a bundle's MANIFEST.txt then says), as in jcim.toml.
+extends = "acs"
+name = "Journal of Chemical Theory and Computation"
+short_name = "J. Chem. Theory Comput."
+publisher = "American Chemical Society"
+checked = false
+
+[format]
+kind = "achemso"
+code = "jctcce"
+manuscript_types = ["article"]
+number_sections = true
+
+[journal_guidelines]
+source = "https://researcher-resources.acs.org/publish/author_guidelines?coden=jctcgu"
+unread = "on 2026-11-12 ACS's page for the journal held the publisher's general rules and, where the journal's own would be, only the template's placeholders"

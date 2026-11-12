@@ -1,0 +1,52 @@
+title: Scriptorium ACS journals
+author: Scriptorium
+version: 0.1.0
+quarto-required: ">=1.4.0"
+contributes:
+  formats:
+    common:
+      # Which journal, which kind of manuscript and which layout: `scriptorium render`
+      # and `scriptorium export` (formats.py) set these in a metadata file, with what
+      # the shared filters need to know under `scriptorium:`. With `article: true` the
+      # achemso class gives way to the plain article of ACS's current template.
+      scriptorium-acs:
+        journal: jacsat
+        manuscript: article
+        layout: traditional
+      scriptorium:
+        two-column: false
+        column-cm: 8.46
+        # achemso's \cite is the command it moves to after the punctuation
+        plain-cite: cite
+      # achemso loads natbib and names its own bibliography style (achemso.bst), and
+      # warns if a document names another: Quarto must write neither.
+      cite-method: natbib
+      biblio-config: false
+      # pdfLaTeX, which achemso's own demonstration file is written for.
+      pdf-engine: pdflatex
+      # A missing LaTeX package is reported, never installed behind the author's back.
+      latex-auto-install: false
+      colorlinks: false
+      # Paragraphs as the class sets them (indented), not pandoc's spaced-out ones.
+      indent: true
+      fig-cap-location: bottom
+      tbl-cap-location: top
+      # A figure is written `![](figures/fig-x)`; pdfLaTeX takes the PDF.
+      default-image-extension: pdf
+      template-partials:
+        - partials/doc-class.tex
+        - partials/title.tex
+        - partials/before-body.tex
+        - partials/biblio.tex
+        - partials/after-body.tex
+      # early.lua, late.lua and glyphs.tex are shared with the other journal formats:
+      # formats.py puts them beside this file when it prepares a render.
+      include-in-header:
+        - glyphs.tex
+      filters:
+        - path: early.lua
+          at: pre-ast
+        - path: late.lua
+          at: post-render
+    pdf: default
+    latex: default

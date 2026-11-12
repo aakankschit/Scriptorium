@@ -1,0 +1,9 @@
+# No journal yet: a preprint-friendly default.
+name = "Generic preprint"
+checked = true
+
+figure.single_column_cm = 8.5
+figure.double_column_cm = 17.0
+figure.dpi = 300
+figure.submission_format = "png"
+figure.font_size_pt = 8

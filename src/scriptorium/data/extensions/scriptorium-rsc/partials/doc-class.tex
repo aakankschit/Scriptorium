@@ -1,0 +1,10 @@
+% Scriptorium's own layout in the manner of a Royal Society of Chemistry article.
+% Written from scratch: nothing of RSC's template is in it, and it loads only
+% packages every LaTeX has.
+$if(scriptorium.two-column)$
+\documentclass[a4paper,twoside,twocolumn,10pt]{article}
+$else$
+\documentclass[a4paper,$if(scriptorium-rsc.double-spaced)$12pt$else$11pt$endif$]{article}
+$endif$
+% Reference numbers as superscripts, sorted and run together ("1-3").
+\usepackage[super,sort&compress,comma]{natbib}

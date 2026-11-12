@@ -1,0 +1,8 @@
+# Discussion {#sec-discussion}
+
+<!--
+  What the results mean, how they compare with earlier work, and their limits.
+  Gather the limitations in one place, each with what mitigates it.
+-->
+
+TODO(draft) Expand from _outline.qmd.

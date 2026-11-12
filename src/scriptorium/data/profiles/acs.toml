@@ -1,0 +1,45 @@
+# American Chemical Society journals (e.g. J. Chem. Inf. Model., J. Med. Chem.).
+#
+# The numbers are ACS's own, read on 2026-11-12 in the author guidelines that every
+# ACS journal's page carries (Appendix 2, "Preparing Graphics"; the page gives
+# 2026-10-08 as its last update) and in ACS's "Guidelines for Table of
+# Contents/Abstract Graphics" of 2024-02-28:
+#   - a one-column graphic is up to 240 pt wide (3.33 in.), a two-column one between
+#     300 and 504 pt (4.167 to 7 in.), and none is deeper than 660 pt (9.167 in.)
+#     with its caption;
+#   - at least 300 dpi for colour, 600 for greyscale and 1200 for black-and-white line
+#     art. `figure.dpi` is what a figure cell exports at: enough for the first two,
+#     and line art in black and white is better sent as a vector PDF;
+#   - lettering no smaller than 4.5 pt as printed, in Helvetica or Arial;
+#   - the graphic for the table of contents fits 3.25 in. by 1.75 in.
+name = "American Chemical Society"
+csl = "american-chemical-society.csl"
+checked = true
+
+figure.single_column_cm = 8.46
+figure.double_column_cm = 17.78
+figure.dpi = 600
+figure.submission_format = "tiff"
+figure.font_size_pt = 7
+
+graphical_abstract.width_cm = 8.25
+graphical_abstract.height_cm = 4.45
+
+# What a bundle's MANIFEST.txt says the publisher asks for, in ACS's terms.
+# `zip = "latex"` puts in the .zip only the LaTeX file and what it reads (ACS's
+# "Manuscript File"; the PDFs are uploaded beside it), and `figures_as` is every
+# format ACS takes a separately uploaded graphic in. (A new paper's copy of this
+# profile stops above this comment: what a publisher asks for is read from here.)
+[guidelines]
+read = "2026-11-12"
+source = "https://researcher-resources.acs.org/publish/author_guidelines"
+zip = "latex"
+figures_as = ["tiff", "pdf"]
+asks = [
+  "For a manuscript in LaTeX, two uploads: as the Manuscript File, a ZIP archive of the .tex file and every file it reads (the .bib and the graphics); as the Manuscript PDF File, your own PDF of it, which LaTeX authors must send.",
+  "The Supporting Information as a file of its own, uploaded with the manuscript. The manuscript describes each such file before its acknowledgments, under the label Supporting Information (\"1H NMR spectra for all compounds (PDF)\", say).",
+  "For a first submission (ACS's Fast Format): figures and tables set in the text where they are discussed, and complete references with their titles, in any style. Separate graphics, as PDF or TIFF, can follow at revision if they are asked for.",
+  "Graphics one column (up to 240 pt, 3.33 in.) or two columns (300 to 504 pt, 4.167 to 7 in.) wide and no deeper than 660 pt (9.167 in.) with the caption; at least 300 dpi for colour, 600 for greyscale and 1200 for black-and-white line art; lettering no smaller than 4.5 pt.",
+  "A graphic for the table of contents with every manuscript: within 3.25 in. by 1.75 in., on the manuscript's last page under the label \"For Table of Contents Only\".",
+  "A cover letter with every submission.",
+]

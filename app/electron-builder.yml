@@ -1,0 +1,24 @@
+appId: org.scriptorium.app
+productName: Scriptorium
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - out/**
+  - package.json
+# Claude Code's own executable (it comes with the Agent SDK, one package per platform) is started
+# as a process, which a file inside the app's archive cannot be: it is kept beside the archive.
+asarUnpack:
+  - node_modules/@anthropic-ai/claude-agent-sdk-*/**
+mac:
+  icon: resources/icon.icns
+  category: public.app-category.productivity
+  target:
+    - target: dir
+      arch: arm64
+  # signed for this machine only (ad hoc): no Apple developer certificate is involved
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+dmg:
+  sign: false

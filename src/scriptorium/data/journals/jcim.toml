@@ -1,0 +1,35 @@
+# Journal of Chemical Information and Modeling.
+#
+# A journal builds on its publisher's profile (`extends`): figure widths, dpi, the
+# figure format for submission, the graphical abstract's size, the citation style and
+# what the publisher asks of a submission all come from there. What is added here is
+# how the journal is typeset, and what the journal asks for besides.
+#
+# The [format] values are achemso's own (achemso-jcisd8.cfg, achemso v3.14 of
+# 2025-09-22): the journal's code, the kinds of manuscript the class sets for it
+# besides the Supporting Information, and that its sections carry no numbers. (The
+# journal also takes Letters, Reviews, Perspectives, Viewpoints, Comments and
+# Application Notes; the class sets each as an article.)
+#
+# [journal_guidelines] is the journal's own part of ACS's author guidelines, read on
+# 2026-11-12 (the page gives 2026-10-08 as its last update).
+extends = "acs"
+name = "Journal of Chemical Information and Modeling"
+short_name = "J. Chem. Inf. Model."
+publisher = "American Chemical Society"
+checked = true
+
+[format]
+kind = "achemso"
+code = "jcisd8"
+manuscript_types = ["article"]
+number_sections = false
+
+[journal_guidelines]
+read = "2026-11-12"
+source = "https://researcher-resources.acs.org/publish/author_guidelines?coden=jcisd8"
+asks = [
+  "A Data Availability Statement at submission, saying where the data behind the article's conclusions can be had (ACS Research Data Policy Level 2), and what the journal's editorial on data and software availability requires (doi.org/10.1021/acs.jcim.0c01389).",
+  "A title of preferably 12 words or fewer, and an abstract of 3 to 4 sentences.",
+  "No limit on length is given for an Article. A Letter is at most four journal pages (about 3500 words with references and graphics) with an abstract of at most 75 words; an Application Note at most 4000 words.",
+]

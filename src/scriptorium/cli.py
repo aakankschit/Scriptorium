@@ -1,0 +1,273 @@
+"""The `scriptorium` command: one entry point over the paper, figure and review tools.
+
+Each subcommand hands its arguments to the module that implements it, so
+`scriptorium <command> -h` shows that command's own options.
+"""
+
+from __future__ import annotations
+
+import sys
+from typing import Callable
+
+from . import __version__
+
+USAGE = f"""\
+scriptorium {__version__}: write a Quarto manuscript with its figure code inline,
+send versions to coauthors, and work through their comments.
+
+usage: scriptorium <command> [options]      (run from the paper's folder)
+
+Paper setup
+  new PATH             scaffold a new paper repository from the template
+  update               merge template changes into this paper, keeping your edits
+  init                 set an existing paper up: scriptorium.toml, code/figlib.py
+  doctor               check the env, caching, figure cells, Git LFS and secrets
+  env                  the Python that runs the paper's cells: what it is and what it lacks
+                       (env list: the others on this computer; env use uv|conda:NAME|PATH)
+  preview              quarto preview that also re-renders when a section is saved
+  config               print the paper's merged settings
+  serve                answer the desktop app over JSON-RPC on stdin/stdout
+
+Figures
+  fig list QMD         list a file's code cells
+  fig run QMD LABEL    run one figure cell and write a preview PNG (about a second)
+  fig diff OLD NEW     does a ported figure reproduce the original?
+  fig check            after a render: references, images, renumbering, sizes
+
+Sending versions
+  send --to WJ,DM      stamp, tag and record a version, with a diff for each against
+                       what they last read; kept in reviews/sent/. --formats docx,gdoc
+                       adds Word copies and a Google Doc for each; --share shares them
+  status               who was sent which version, and whose comments are back
+  diff --for WJ        latexdiff PDF (manuscript and SI) since what WJ last read
+  diff --since REF     ... since any send, tag or commit
+
+Journal formats
+  formats              what this paper can be rendered as: its own PDF, and each journal's
+                       (--journals: the journals themselves, with name and publisher)
+  render --format jctc the paper as a journal sets it (--layout submission for the manuscript
+                       layout, --layout template for ACS's plain-article template, --tex
+                       for the LaTeX), written to .scriptorium/formats/
+  export --journal jctc --out DIR
+                       the files a journal is sent, in a folder outside the repository: one
+                       .tex, its figures, the .bib and .bbl, the PDF they give, the SI as a
+                       PDF and a manifest; compiled on its own first, and zipped
+  template             a publisher's own template, which Scriptorium does not ship: RSC's,
+                       whose logo and journal name can head a Digital Discovery page
+                       (optional; the layout needs none of it)
+  template NAME PATH   keep a copy of one you downloaded (a folder or the .zip)
+  journal              the journals there are: those that ship, your own, the paper's
+  journal acs          every ACS journal your achemso class knows, with its code
+  journal add --acs CODE | --rsc NAME | --file X.toml | --extension FOLDER
+                       add a journal to your own folder (~/.config/scriptorium/journals):
+                       an ACS or RSC journal by name, a definition you wrote, or any
+                       journal's Quarto format extension (--extension org/name --fetch
+                       downloads one from GitHub with `quarto add`)
+  journal remove KEY   take one of yours out again
+  journal use KEY      make a journal this paper's (`journal = "KEY"` in scriptorium.toml;
+                       --figure-sizes writes its figure sizes there too)
+
+Review rounds
+  intake PDF --from WJ number, crop and anchor a coauthor's annotated PDF
+  intake A.docx B.docx --from WJ    ... or the Word files they sent back (comments, tracked changes)
+  intake --gdoc --from WJ           ... or the Google Docs sent to them
+  locate               move every anchor to where its sentence sits now
+  diff ROUND           latexdiff PDF since the version the reviewer read, IDs in the margin
+  respond ROUND        the comment/response table (response.md and .docx), the diff with
+                       IDs in the margin, and the replied PDF. A send (respond 2026-11-05)
+                       gives one table of everyone's comments on that version
+  reply-pdf ROUND      the reviewer's PDF with each comment numbered and answered
+  ledger CMD           summary | list | show | set | link | anchor | groups | view | letter | migrate
+
+Google Docs (one way: the ledger stays the record)
+  google login         sign in once per computer; Scriptorium sees only the files it makes
+  publish ROUND        the response table as a Google Doc, updated in place on each
+                       publish, with the diff PDF beside it; --share gives the reviewer access
+  google check         test that a Doc can be updated in place, with a throwaway Doc
+
+Run `scriptorium <command> -h` for a command's options.
+"""
+
+REVIEW_GLOBALS = ("--reviews-dir", "--root")
+LEDGER_GLOBALS = ("--reviews-dir",)
+
+
+def hoist(argv: list[str], options: tuple[str, ...]) -> tuple[list[str], list[str]]:
+    """Split out the parent-level options (`--reviews-dir X`, `--root=X`) wherever they
+    appear, so they can go before the subcommand the module parser expects."""
+    front, rest = [], []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        name = arg.split("=", 1)[0]
+        if name in options and ("=" in arg or i + 1 < len(argv)):
+            take = 1 if "=" in arg else 2
+            front += argv[i:i + take]
+            i += take
+        else:
+            rest.append(arg)
+            i += 1
+    return front, rest
+
+
+def _kit(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import kit
+        return kit.main([sub, *argv], prog="scriptorium")
+    return run
+
+
+def _review(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import review
+        front, rest = hoist(argv, REVIEW_GLOBALS)
+        return review.main([*front, sub, *rest], prog="scriptorium")
+    return run
+
+
+def _ledger(argv: list[str]) -> int:
+    from . import ledger
+    front, rest = hoist(argv, LEDGER_GLOBALS)
+    return ledger.main([*front, *rest], prog="scriptorium ledger")
+
+
+def _sends(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import sends
+        front, rest = hoist(argv, REVIEW_GLOBALS)
+        return sends.main([*front, sub, *rest], prog="scriptorium")
+    return run
+
+
+def _respond(argv: list[str]) -> int:
+    from . import respond
+    front, rest = hoist(argv, REVIEW_GLOBALS)
+    return respond.main([*front, "respond", *rest], prog="scriptorium")
+
+
+def _gdocs(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import gdocs
+        front, rest = hoist(argv, REVIEW_GLOBALS)
+        return gdocs.main([*front, sub, *rest], prog="scriptorium")
+    return run
+
+
+def _scaffold(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import scaffold
+        return scaffold.main([sub, *argv], prog="scriptorium")
+    return run
+
+
+def _journal(argv: list[str]) -> int:
+    from . import journals
+    return journals.main(argv, prog="scriptorium journal")
+
+
+def _formats(sub: str) -> Callable[[list[str]], int]:
+    def run(argv: list[str]) -> int:
+        from . import formats
+        return formats.main([sub, *argv], prog="scriptorium")
+    return run
+
+
+def _doctor(argv: list[str]) -> int:
+    from . import doctor
+    return doctor.main(argv, prog="scriptorium doctor")
+
+
+def _config(argv: list[str]) -> int:
+    from . import config
+    return config.main(argv)
+
+
+def _env(argv: list[str]) -> int:
+    from . import pyenv
+    return pyenv.main(argv, prog="scriptorium env")
+
+
+FIG_USAGE = """\
+usage: scriptorium fig <list|run|diff|check> ...
+
+  fig list QMD                    list a file's code cells
+  fig run QMD LABEL [--dpi N]     run one figure cell, write .scriptorium/preview/LABEL.png
+  fig diff OLD NEW [--out PNG]    compare a figure with the one it should reproduce
+  fig check [--pdf] [--tex]       check a rendered manuscript's figures
+"""
+
+
+def _fig(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(FIG_USAGE, end="")
+        return 0
+    sub, rest = argv[0], argv[1:]
+    if sub == "list":
+        from . import run_cell
+        return run_cell.main([*rest, "--list"], prog="scriptorium fig list")
+    if sub == "run":
+        from . import run_cell
+        return run_cell.main(rest, prog="scriptorium fig run")
+    if sub == "diff":
+        from . import figdiff
+        return figdiff.main(rest, prog="scriptorium fig diff")
+    if sub == "check":
+        from . import figcheck
+        return figcheck.main(rest, prog="scriptorium fig check")
+    print(f"scriptorium fig: unknown command {sub!r}\n\n{FIG_USAGE}", end="", file=sys.stderr)
+    return 2
+
+
+def _serve(argv: list[str]) -> int:
+    from . import server
+    return server.main(argv, prog="scriptorium serve")
+
+
+COMMANDS: dict[str, Callable[[list[str]], int]] = {
+    "new": _scaffold("new"),
+    "update": _scaffold("update"),
+    "init": _kit("init"),
+    "doctor": _doctor,
+    "env": _env,
+    "preview": _kit("preview"),
+    "send": _sends("send"),
+    "status": _sends("status"),
+    "config": _config,
+    "serve": _serve,
+    "fig": _fig,
+    "formats": _formats("formats"),
+    "render": _formats("render"),
+    "export": _formats("export"),
+    "template": _formats("template"),
+    "journal": _journal,
+    "intake": _review("intake"),
+    "locate": _review("locate"),
+    "diff": _review("diff"),
+    "reply-pdf": _review("reply-pdf"),
+    "respond": _respond,
+    "publish": _gdocs("publish"),
+    "google": _gdocs("google"),
+    "ledger": _ledger,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(USAGE, end="")
+        return 0
+    if argv[0] in ("-V", "--version"):
+        print(f"scriptorium {__version__}")
+        return 0
+    cmd = COMMANDS.get(argv[0])
+    if cmd is None:
+        print(f"scriptorium: unknown command {argv[0]!r}\n\n{USAGE}", end="", file=sys.stderr)
+        return 2
+    try:
+        return int(cmd(argv[1:]) or 0)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,47 @@
+% ==================================================================
+% Title block for the preprint build, filled from the front matter and
+% _authors.yml. It replaces Quarto's default, which flattens authors to
+% a bare list of names, and prints:
+%   - the running head in the page header (`running-head` in the YAML)
+%   - the title
+%   - authors with superscript affiliation numbers, a dagger for equal
+%     contributors and * for the corresponding author
+%   - a shared first-authorship note, when the YAML sets `equal-note`
+%   - the numbered affiliations, correspondence email(s) and the date
+%   - the abstract
+% ==================================================================
+$if(running-head)$
+\fancyhead[L]{\footnotesize\sffamily\color{black!60}$running-head$}
+$endif$
+\begin{center}
+{\sffamily\bfseries\color{accent}\LARGE $title$\par}
+\vskip 0.85em
+$if(by-author)$
+{\large%
+$for(by-author)$$by-author.name.literal$\textsuperscript{$for(by-author.affiliations)$$by-author.affiliations.number$$sep$,$endfor$$if(by-author.attributes.equal-contributor)$,\,\dag$endif$$if(by-author.attributes.corresponding)$,\,*$endif$}$sep$,\enspace $endfor$\par}
+$endif$
+\vskip 0.35em
+$if(equal-note)$
+{\small\textsuperscript{\dag}\,$equal-note$\par}
+$endif$
+\vskip 0.5em
+$if(by-affiliation)$
+{\small\itshape%
+$for(by-affiliation)$\textsuperscript{$by-affiliation.number$}$by-affiliation.name$$sep$;\enspace $endfor$\par}
+$endif$
+\vskip 0.35em
+{\small\textsuperscript{*}\,Correspondence:\ %
+$for(by-author)$$if(by-author.attributes.corresponding)$\href{mailto:$by-author.email$}{$by-author.email$}\quad $endif$$endfor$\par}
+\vskip 0.25em
+{\small\color{black!55}$date$\par}
+\end{center}
+\vskip 0.5em
+{\color{rulegray}\hrule height 0.8pt}
+\vskip 0.85em
+$if(abstract)$
+\noindent{\sffamily\bfseries\color{accent}Abstract}\par\vskip 0.25em
+\noindent{\small $abstract$\par}
+\vskip 0.6em
+{\color{rulegray}\hrule height 0.4pt}
+\vskip 0.9em
+$endif$

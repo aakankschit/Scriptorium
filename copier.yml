@@ -1,0 +1,14 @@
+# Scriptorium's paper template, for Copier. `scriptorium new` and `scriptorium update`
+# use this file when the template comes from this git repository, so updates can be
+# merged from its history. The template itself and its questions live in the package:
+# src/scriptorium/data/template/ and src/scriptorium/data/questions.yml.
+---
+!include src/scriptorium/data/questions.yml
+---
+_subdirectory: src/scriptorium/data/template
+
+# Where the template's [% include %]s find the package's own data files.
+data_prefix:
+  type: str
+  default: src/scriptorium/data/
+  when: false

@@ -1,0 +1,49 @@
+# Results {#sec-results}
+
+<!--
+  The setup cell below makes the figure helpers (load, size, export) available to
+  every figure cell in this file. Copy it to the top of any section that draws a
+  figure. It has no label, because labels must be unique across all sections.
+-->
+
+```{python}
+#| include: false
+import sys, pathlib
+_here = pathlib.Path.cwd()
+_repo = next((p for p in (_here, *_here.parents) if (p / "scriptorium.toml").exists()), _here)
+sys.path.insert(0, str(_repo / "code"))
+from figlib import *
+```
+
+<!--
+  An example figure, to show the pattern; replace it with your own.
+  The cell draws from a small table in data/processed/ (heavy computation belongs
+  in code/pipeline/), and export() writes figures/fig-example.pdf and .png at the
+  journal's column width. The `![](figures/fig-example)` line places the exported
+  file, so the PDF shows exactly what you would submit.
+  Preview just this figure in about a second:
+      scriptorium fig run sections/_results.qmd fig-example
+-->
+
+Both groups approach a plateau, and group A reaches a higher one (@fig-example).
+
+::: {#fig-example}
+```{python}
+#| output: false
+df = load("summary")
+fig, ax = plt.subplots(figsize=size("single", aspect=0.7))
+for group, g in df.groupby("group"):
+    ax.plot(g["x"], g["y"], marker="o", markersize=3, label=f"Group {group}")
+ax.set_xlabel("Budget")
+ax.set_ylabel("Recovered fraction")
+ax.legend(frameon=False)
+export(fig, "fig-example")
+```
+
+![](figures/fig-example)
+
+**An example figure drawn by a code cell.**
+Each line is one group; replace this with your own figure.
+:::
+
+TODO(draft) Expand from _outline.qmd.

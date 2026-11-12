@@ -1,0 +1,37 @@
+# [[ title ]]
+
+Manuscript source[% if journal_name or journal_full_name %], for [[ journal_name or journal_full_name ]][% endif %]. Written in Quarto with the figure code inline, and managed with Scriptorium.
+
+## Set up
+
+You need [uv](https://docs.astral.sh/uv/), [Quarto](https://quarto.org), a LaTeX install with LuaLaTeX (for example `quarto install tinytex`), and [Git LFS](https://git-lfs.com).
+
+```bash
+git lfs install      # once per machine
+uv sync              # this paper's Python environment
+```
+
+## Build
+
+```bash
+uv run quarto render manuscript.qmd --to pdf     # -> _output/manuscript.pdf
+[% if include_si %]
+uv run quarto render SI.qmd --to pdf             # -> _output/SI.pdf
+[% endif %]
+```
+
+## Where things are
+
+| Path | What it is |
+|---|---|
+| `sections/` | The prose, one file per section, with each figure's code next to it |
+| `manuscript.qmd` | Front matter and the list of sections |
+[% if include_si %]
+| `SI.qmd`, `sections/si/` | Supporting Information |
+[% endif %]
+| `_authors.yml` | Authors and affiliations |
+| `data/processed/` | The tables the figures are drawn from |
+| `code/pipeline/` | The computation that produces those tables |
+| `figures/` | Figure files written by the cells |
+| `reviews/` | Versions sent to coauthors and their comments |
+| `STATUS.md` | Progress and decisions |

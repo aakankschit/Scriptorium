@@ -1,0 +1,10 @@
+# Methods
+
+Each library was scored exhaustively so that every product has a known ground-truth score.
+The evaluation budget is the number of products a method may score before it stops.
+Both methods spend the same budget on every library, so differences in recovery come from which products they choose.
+A warmup phase scores a small random sample before the adaptive search begins.
+
+Scores of the products chosen by each method are compared in @fig-scatter.
+
+![**Scores of the chosen products.** Each point is one library; the line marks equal scores.](figures/scatter.png){#fig-scatter}

@@ -1,0 +1,22 @@
+---
+title: [[ ("Supporting Information: " ~ title) | to_json(ensure_ascii=False) ]]
+running-head: "Supporting Information"
+date: today
+format:
+  pdf:
+    include-in-header:
+      - tex/preprint.tex
+      - tex/si.tex
+---
+
+<!--
+  Supporting Information. Sections, figures and tables are numbered S1, S2, ...
+  (tex/si.tex). Its partials live in sections/si/, like the manuscript's.
+-->
+
+{{< include sections/si/_si-methods.qmd >}}
+
+# References {.unnumbered}
+
+::: {#refs}
+:::

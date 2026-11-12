@@ -1,0 +1,56 @@
+title: Scriptorium RSC-style journals
+author: Scriptorium
+version: 0.2.0
+quarto-required: ">=1.4.0"
+contributes:
+  formats:
+    common:
+      # Scriptorium's own layout in the manner of a Royal Society of Chemistry article.
+      # None of RSC's template is here and nothing has to be installed: the partials
+      # load only packages every LaTeX has, and the reference style (rsc/rsc.bst) comes
+      # with this folder. `scriptorium render` and `scriptorium export` (formats.py) say
+      # which layout, the page's sizes and where the files are, in a metadata file.
+      scriptorium:
+        two-column: true
+        column-cm: 8.3
+        # with natmove (title.tex), \cite goes after the punctuation that follows it
+        plain-cite: cite
+      scriptorium-rsc:
+        style: rsc
+      # natbib is loaded in doc-class.tex and the style is named in biblio.tex:
+      # Quarto must write neither.
+      cite-method: natbib
+      biblio-config: false
+      pdf-engine: pdflatex
+      # A missing LaTeX package is reported, never installed behind the author's back.
+      latex-auto-install: false
+      colorlinks: false
+      # Paragraphs indented, as journals set them, not pandoc's spaced-out ones.
+      indent: true
+      # (font expansion stops pdfLaTeX on a bitmap font, should one be used after all)
+      microtypeoptions:
+        - expansion=false
+      # RSC writes "Fig. 1", in captions and in the text.
+      crossref:
+        fig-prefix: Fig.
+        fig-title: Fig.
+      # A figure is written `![](figures/fig-x)`; pdfLaTeX takes the PDF.
+      default-image-extension: pdf
+      template-partials:
+        - partials/doc-class.tex
+        - partials/title.tex
+        - partials/before-body.tex
+        - partials/biblio.tex
+      # early.lua, late.lua and glyphs.tex are shared with the other journal formats:
+      # formats.py puts them beside this file when it prepares a render.
+      include-in-header:
+        - glyphs.tex
+      filters:
+        - path: early.lua
+          at: pre-ast
+        - path: late.lua
+          at: post-render
+        - path: rsc.lua
+          at: post-render
+    pdf: default
+    latex: default

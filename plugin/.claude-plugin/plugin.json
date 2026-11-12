@@ -1,0 +1,9 @@
+{
+  "name": "scriptorium",
+  "version": "0.1.0",
+  "description": "Claude Code's side of Scriptorium: work through coauthors' comments (PDF, Word, Google Docs) with agents that anchor, triage and draft, send versions, build the reply, and keep figures as cells. Needs the scriptorium CLI.",
+  "author": {
+    "name": "Aakankschit Nandkeolyar"
+  },
+  "types": "./types/index.d.ts"
+}
