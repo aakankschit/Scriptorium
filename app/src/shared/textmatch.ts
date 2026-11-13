@@ -88,6 +88,7 @@ export function sourceChunks(line: string, frontMatter = false): string[] {
     .replace(/\[[^\]]*@[^\]]*\]/g, BREAK) // bracketed citations
     .replace(/\[([^\]]+)\]\([^)]*\)(\{[^}]*\})?/g, '$1') // links
     .replace(/\[([^\]]+)\]\{[^}]*\}/g, '$1') // spans
+    .replace(/-?@\{[^{}]*\}/g, BREAK) // citations of a key in braces, as bare ones
     .replace(/-?@[\w][\w:.#$%&+?<>~/-]*/g, BREAK) // bare citations and cross-references
     .replace(/\{[^}]*\}/g, BREAK) // attributes
     .replace(/<[^>]+>/g, BREAK) // html

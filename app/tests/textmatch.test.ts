@@ -49,6 +49,13 @@ describe('sourceChunks', () => {
     ])
   })
 
+  it('cuts a citation of a key in braces as it cuts a bare one', () => {
+    expect(sourceChunks('Thompson sampling was shown by @{smith:2021:J.Chem.} to search over reagents.')).toEqual(
+      sourceChunks('Thompson sampling was shown by @smith2021 to search over reagents.'),
+    )
+    expect(sourceChunks('As -@{o’brien 2020} found, recovery rose as the window widened.')).toEqual(['found, recovery rose as the window widened.'])
+  })
+
   it('leaves a dollar amount alone', () => {
     expect(sourceChunks('It costs $5 per query and $10 per library to run.')).toEqual([
       'it costs $5 per query and $10 per library to run.',

@@ -23,6 +23,10 @@ from scriptorium.project import walk_includes
 
 TESTS = Path(__file__).resolve().parent
 FIXTURE = TESTS / "fixture-paper"
+# Zotero, for every test, is nowhere: port 9 refuses. The real Zotero of this computer
+# (port 23119) is never asked; a test that wants one points this at tests/fakezotero.py.
+NO_ZOTERO = "http://127.0.0.1:9"
+os.environ["SCRIPTORIUM_ZOTERO"] = NO_ZOTERO
 CLI = [sys.executable, "-m", "scriptorium"]
 KERNEL_IMPORTS = "import matplotlib, pandas, jupyter_cache, nbclient, yaml, tomllib"
 
@@ -37,6 +41,13 @@ def _kernel_python() -> str | None:
         if subprocess.run([py, "-c", KERNEL_IMPORTS], capture_output=True).returncode == 0:
             return py
     return None
+
+
+@pytest.fixture(autouse=True)
+def no_zotero(monkeypatch) -> None:
+    """Every test starts with Zotero nowhere (subprocess servers inherit it), whatever
+    an earlier test pointed it at."""
+    monkeypatch.setenv("SCRIPTORIUM_ZOTERO", NO_ZOTERO)
 
 
 @pytest.fixture(scope="session")

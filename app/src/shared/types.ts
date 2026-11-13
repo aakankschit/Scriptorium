@@ -450,8 +450,123 @@ export type ShareRole = (typeof SHARE_ROLES)[number]
 /** Trouble the app deals with itself: signing in again, waiting for the network, a Doc deleted in Drive. */
 export type TroubleKind = 'sign-in' | 'offline' | 'gone'
 
-/** What a backend call came to, for callers that act on the kind of failure. */
-export type BackendAnswer<T> = { ok: true; result: T } | { ok: false; message: string; kind: TroubleKind | null }
+/** Why Zotero could not be read: not open, its local API switched off, too old, or something else. */
+export type ZoteroTrouble = 'closed' | 'off' | 'old' | 'error'
+
+/** What a backend call came to, for callers that act on the kind of failure. `code` is the JSON-RPC
+ * error's code (-32601: the backend has no such method, being older than the app); `zotero` says why
+ * Zotero could not be read, when that was the trouble. */
+export type BackendAnswer<T> =
+  | { ok: true; result: T }
+  | { ok: false; message: string; kind: TroubleKind | null; code?: number | null; zotero?: ZoteroTrouble | null }
+
+// ---------------------------------------------------------------------------
+// References, and the Zotero app on this computer
+// ---------------------------------------------------------------------------
+
+/** One entry of the paper's .bib files, as `refs.list` reads it. */
+export interface RefEntry {
+  key: string
+  type: string
+  title: string
+  /** `Smith`, `Smith and Jones`, `Smith et al.`, or "". */
+  authors: string
+  year: string
+  /** The journal, book or publisher. */
+  container: string
+  doi: string
+  /** 1-based line of the entry's `@`. */
+  line: number
+  /** The .bib file, from the paper's folder. */
+  file: string
+}
+
+/** The paper's Zotero settings (`[zotero]` in scriptorium.toml), each null when not set. */
+export interface ZoteroLink {
+  library: string | null
+  collection: string | null
+  exporter: string | null
+}
+
+/** The answer of `refs.list`: the paper's references, read from its files only. */
+export interface RefIndex {
+  files: string[]
+  /** Where references taken from Zotero are written; null when the paper names no bibliography. */
+  target: string | null
+  entries: RefEntry[]
+  duplicates: string[]
+  problems: string[]
+  link: ZoteroLink
+}
+
+export interface ZoteroLibrary {
+  /** `user` or `group:<id>`. */
+  id: string
+  name: string
+}
+
+/** The answer of `zotero.status`. */
+export interface ZoteroStatus {
+  state: 'ok' | ZoteroTrouble
+  message: string | null
+  version: string | null
+  better_bibtex: string | null
+  libraries: ZoteroLibrary[]
+  link: ZoteroLink
+  /** The exporter the paper's entries are written with, or would be; null when it cannot be told. */
+  exporter: string | null
+}
+
+/** A row of `zotero.search`. */
+export interface ZoteroItem {
+  library: string
+  /** Zotero's own key of the item. */
+  item: string
+  /** The citation key Zotero keeps for it, if any. */
+  key: string | null
+  type: string
+  title: string
+  creators: string
+  year: string
+  container: string
+  doi: string
+  library_name: string
+  in_paper: boolean
+}
+
+/** A collection of a library, as `zotero.collections` lists it. */
+export interface ZoteroCollection {
+  key: string
+  name: string
+  parent: string | null
+  items: number
+}
+
+/** The answer of `refs.add`. */
+export interface RefsAdded {
+  file: string
+  added: string[]
+  present: string[]
+  conflicts: { key: string; why: string }[]
+  failed: { wanted: unknown; why: string }[]
+  /** The key to cite for each thing asked for, in order; null where it was not added. */
+  keys: (string | null)[]
+  exporter: string
+  note: string | null
+}
+
+/** The answer of `refs.refresh`. */
+export interface RefsRefreshed {
+  file: string
+  updated: string[]
+  added: string[]
+  unchanged: number
+  unknown: string[]
+  conflicts: { key: string; why: string }[]
+  failed: { key: string | null; library: string; item: string | null; why: string }[]
+  exporter: string
+  skipped: string | null
+}
 
 // ---------------------------------------------------------------------------
 // The assistant in the window
@@ -845,6 +960,9 @@ export type MenuAction =
   | 'show-python'
   | 'show-checks'
   | 'save-all-and-close'
+  | 'insert-citation'
+  | 'show-references'
+  | 'refresh-references'
 
 /** One key for each thing rendered: a document in a format, and for a PDF set as a journal, in which. */
 export const renderKey = (job: RenderJob): string =>

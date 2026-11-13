@@ -17,7 +17,9 @@ const app = await _electron.launch({
   args: exe ? [paper] : [appDir, paper],
   cwd: appDir,
   // DEBUG_BARE_ENV: the little an app started from Finder gets, to check that it finds its tools itself
-  env: { ...(process.env.DEBUG_BARE_ENV ? bare : process.env), SCRIPTORIUM_USER_DATA: data, SCRIPTORIUM_CACHE: path.join(data, 'cache'), SCRIPTORIUM_NO_FOCUS: '1' },
+  env: { ...(process.env.DEBUG_BARE_ENV ? bare : process.env), SCRIPTORIUM_USER_DATA: data, SCRIPTORIUM_CACHE: path.join(data, 'cache'), SCRIPTORIUM_NO_FOCUS: '1',
+    // never the Zotero of whoever is at this computer, unless one is named
+    SCRIPTORIUM_ZOTERO: process.env.SCRIPTORIUM_ZOTERO ?? 'http://127.0.0.1:9' },
 })
 app.process().stderr.on('data', (d) => process.stdout.write('[main] ' + d))
 if (process.env.DEBUG_DARK) await app.evaluate(({ nativeTheme }) => (nativeTheme.themeSource = 'dark'))

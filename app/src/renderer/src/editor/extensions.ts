@@ -31,6 +31,7 @@ import {
 } from '@codemirror/view'
 import { Tag, tags as t } from '@lezer/highlight'
 import type { MarkdownConfig } from '@lezer/markdown'
+import { citationExtension, type CitationSource } from './citations'
 import { figureExtension, type FigureSource } from './figures'
 
 const mathTag = Tag.define()
@@ -138,6 +139,11 @@ const theme = EditorView.theme({
   '.cm-cursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '1.5px' },
   '.cm-mono-line': { fontFamily: 'var(--font-mono)', fontSize: '12.5px', backgroundColor: 'var(--code-bg)' },
   '.cm-cite': { color: 'var(--syn-cite)' },
+  '.cm-cite-unknown': {
+    textDecoration: 'underline wavy var(--busy)',
+    textDecorationSkipInk: 'none',
+    textUnderlineOffset: '3px',
+  },
   '.cm-include': { color: 'var(--syn-link)' },
   '.cm-flash': { animation: 'cm-flash 1.6s ease-out' },
   '.cm-comment-line': { boxShadow: 'inset 3px 0 0 var(--comment-edge)', backgroundColor: 'var(--comment-line)' },
@@ -208,8 +214,10 @@ const monoBlocks = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations },
 )
 
+// as Pandoc reads a citation (lib/citations.ts): `@{key}`, or a bare key by its grammar, which may start
+// with a digit or `_` and does not take in punctuation that ends it
 const citeMatcher = new MatchDecorator({
-  regexp: /(?<![\w.])@[A-Za-z][\w:.-]*[\w]/g,
+  regexp: /(?<![\w.])@(?:\{[^{}\n]+\}|[A-Za-z0-9_](?:[A-Za-z0-9_]|[:.#$%&\-+?<>~/](?=[A-Za-z0-9_]))*)/g,
   decoration: Decoration.mark({ class: 'cm-cite' }),
 })
 const includeMatcher = new MatchDecorator({
@@ -288,8 +296,9 @@ export interface BufferHooks {
   onLayout: () => void
 }
 
-/** `figures` gives a Quarto file its Run buttons, cell outputs and figure pictures. */
-export function bufferExtensions(path: string, hooks: BufferHooks, figures?: FigureSource): Extension {
+/** `figures` gives a Quarto file its Run buttons, cell outputs and figure pictures; `citations`
+ * gives a Markdown or Quarto file its list of references after `@`, and marks keys it lacks. */
+export function bufferExtensions(path: string, hooks: BufferHooks, figures?: FigureSource, citations?: CitationSource): Extension {
   return [
     lineNumbers(),
     highlightActiveLineGutter(),
@@ -313,6 +322,7 @@ export function bufferExtensions(path: string, hooks: BufferHooks, figures?: Fig
     flashField,
     commentField,
     figures && /\.(qmd|md|markdown)$/i.test(path) ? figureExtension(figures) : [],
+    citations && /\.(qmd|md|markdown)$/i.test(path) ? citationExtension(citations) : [],
     theme,
     keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, indentWithTab]),
     EditorView.updateListener.of((update) => {

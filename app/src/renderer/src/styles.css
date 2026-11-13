@@ -3184,3 +3184,194 @@ section[aria-label='Preview'] > .dock-bar {
   flex: 0 100 auto;
   min-width: 0;
 }
+
+/* --- references and Zotero ---------------------------------------------------- */
+
+.status-refs[data-tone='warn'] .status-refs-unknown {
+  color: var(--warn-text);
+}
+.status-refs:hover {
+  color: var(--text);
+}
+.cite-palette {
+  width: min(640px, 86vw);
+  max-height: 70vh;
+}
+.cite-palette ul {
+  flex: 1;
+}
+.palette li.cite-group {
+  padding: 8px 10px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.palette li.cite-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  white-space: normal;
+}
+.cite-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.cite-credit {
+  font-weight: 550;
+  white-space: nowrap;
+}
+.cite-library,
+.cite-picked-mark {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.cite-key {
+  margin-left: auto;
+  font: 11.5px var(--font-mono);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cite-title {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.cite-container {
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.palette li.cite-row.chosen {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.palette li.cite-row.picked .cite-library,
+.palette li.cite-row.picked .cite-picked-mark,
+.palette li.cite-row.picked .cite-key,
+.palette li.cite-row.picked .cite-container {
+  color: var(--accent-text);
+}
+.cite-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.cite-chip {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.cite-chips-note {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.cite-foot {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
+  font-size: 12px;
+  color: var(--text-dim);
+  user-select: text;
+}
+.cite-foot p {
+  margin: 0;
+}
+.cite-errors {
+  flex-direction: column;
+  gap: 2px;
+  color: var(--danger);
+}
+.cite-zotero span {
+  flex: 1;
+}
+.refs-files {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+.refs-files li {
+  padding: 2px 0;
+}
+.refs-files code {
+  font: 12px var(--font-mono);
+  user-select: text;
+}
+.refs-count {
+  color: var(--text-dim);
+}
+.refs-zotero .field-row select {
+  min-width: 220px;
+}
+.refs-about {
+  margin: 10px 0 0;
+}
+.refs-refreshed {
+  margin-top: 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.refs-sentence {
+  font-weight: 550;
+}
+.refs-quiet {
+  margin: 14px 0 0;
+  color: var(--text-faint);
+}
+.cm-tooltip.cm-tooltip-hover {
+  max-width: 420px;
+}
+.cm-cite-hover {
+  padding: 6px 9px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.cm-cite-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.cm-cite-credit {
+  font-weight: 600;
+}
+.cm-cite-container {
+  font-style: italic;
+  color: var(--text-dim);
+}
+.cm-cite-missing {
+  color: var(--warn-text);
+}
+.cm-cite-find {
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.cm-cite-find:hover {
+  background: var(--bg-hover);
+}

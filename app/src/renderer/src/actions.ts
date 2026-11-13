@@ -9,6 +9,7 @@ import { listenToExport, loadFormats, openExport } from './formats'
 import { listenToNewPaper, openNewPaper } from './newPaper'
 import { checkPaperSoon, environmentDescribed, loadEnvironment, lookOnReturn, openChecks, openPython } from './python'
 import { buildDiff, resetReply, showReply, updateNow } from './reply'
+import { listenToReferences, openCitePalette, openReferences, refreshFromZotero, reloadRefsSoon, resetReferences } from './references'
 import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate } from './reviews'
 import { allFiles, DEFAULT_LAYOUT, documentOf, get, previewJob, set } from './store'
 import { unwrapped } from './lib/errors'
@@ -63,6 +64,7 @@ export async function boot(): Promise<void> {
     onWindowFocus(lookOnReturn),
     listenToNewPaper(),
     listenToExport(),
+    ...listenToReferences(),
   ]
   if (initial.paper) await openPaper(initial.paper)
   else set({ phase: 'welcome' })
@@ -146,6 +148,7 @@ export async function openPaper(folder: string): Promise<void> {
       commentFilter: { round: null, status: 'open' },
     })
     resetReply()
+    resetReferences()
     loadEnvironment(info)
     void loadFormats()
     void loadChat()
@@ -272,6 +275,8 @@ async function onChanges(changes: FileChange[]): Promise<void> {
   const changed: string[] = []
   const reviewsDir = get().info?.reviews_dir
   if (reviewsDir && changes.some((c) => isLedgerFile(c.path, reviewsDir))) reloadReviewsSoon()
+  // the paper's references: a .bib, or the settings that name the .bib files (whether or not they are open here)
+  if (changes.some((c) => /\.bib$/i.test(c.path) || /(^|\/)_quarto\.ya?ml$/.test(c.path))) reloadRefsSoon()
   for (const change of changes) {
     const tracked = change.path in get().texts || editor.has(change.path)
     if (!tracked) continue
@@ -296,6 +301,12 @@ async function onChanges(changes: FileChange[]): Promise<void> {
     else editor.replaceFromDisk(change.path, text)
   }
   if (changed.length) sourcesChanged(changed)
+}
+
+/** Take in files the backend has just written, without waiting for the watcher to say so (it says so
+ * later, and finds nothing new then). */
+export function filesChanged(changes: FileChange[]): Promise<void> {
+  return onChanges(changes)
 }
 
 /** Take the version on disk of a file that changed there while it was being edited. */
@@ -468,6 +479,15 @@ async function onMenu(action: MenuAction): Promise<void> {
       break
     case 'show-checks':
       if (phase === 'ready') openChecks()
+      break
+    case 'insert-citation':
+      if (phase === 'ready') openCitePalette()
+      break
+    case 'show-references':
+      if (phase === 'ready') openReferences()
+      break
+    case 'refresh-references':
+      if (phase === 'ready') await refreshFromZotero()
       break
   }
 }

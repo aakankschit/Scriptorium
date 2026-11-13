@@ -70,6 +70,14 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
       ],
     },
     {
+      label: 'References',
+      submenu: [
+        { label: 'Insert Citation…', accelerator: 'CmdOrCtrl+Shift+C', click: send('insert-citation') },
+        { label: 'References and Zotero…', click: send('show-references') },
+        { label: 'Refresh from Zotero', click: send('refresh-references') },
+      ],
+    },
+    {
       label: 'Assistant',
       submenu: [
         { label: 'Show or Hide Assistant', accelerator: 'Alt+Cmd+K', click: send('toggle-chat') },

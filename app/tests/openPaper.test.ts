@@ -32,6 +32,15 @@ vi.mock('../src/renderer/src/python', () => ({
   openPython: vi.fn(),
 }))
 vi.mock('../src/renderer/src/reply', () => ({ buildDiff: vi.fn(), resetReply: vi.fn(), showReply: vi.fn(), updateNow: vi.fn() }))
+const references = vi.hoisted(() => ({
+  listenToReferences: vi.fn(() => []),
+  openCitePalette: vi.fn(),
+  openReferences: vi.fn(),
+  refreshFromZotero: vi.fn(),
+  reloadRefsSoon: vi.fn(),
+  resetReferences: vi.fn(),
+}))
+vi.mock('../src/renderer/src/references', () => references)
 vi.mock('../src/renderer/src/reviews', () => ({ isLedgerFile: vi.fn(), loadReviews: vi.fn(), locateComments: vi.fn(), reloadReviewsSoon: vi.fn(), scheduleRelocate: vi.fn() }))
 
 import { openPaper } from '../src/renderer/src/actions'
@@ -53,6 +62,8 @@ describe('opening another paper', () => {
     api.openPaper.mockResolvedValue({ info: OTHER, backend: { state: 'ready' }, renders: [] })
     await openPaper(OTHER.repo)
     expect(get()).toMatchObject({ phase: 'ready', info: OTHER, journals: null, exporting: null })
+    // and reads this paper's references afresh (Zotero is not asked)
+    expect(references.resetReferences).toHaveBeenCalled()
   })
 
   it('shows the last paper asked for when an earlier opening was overtaken, and not that one’s failure', async () => {
