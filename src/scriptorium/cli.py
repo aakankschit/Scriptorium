@@ -67,6 +67,15 @@ Journal formats
   journal use KEY      make a journal this paper's (`journal = "KEY"` in scriptorium.toml;
                        --figure-sizes writes its figure sizes there too)
 
+References
+  refs list            the entries of the paper's .bib files
+  refs status          whether the Zotero app on this computer can be read, and its libraries
+  refs search WORDS... search Zotero (every word: title, creators, year, citation key)
+  refs add THING...    add references from Zotero: a citation key, or library/item
+  refs refresh         bring the paper's .bib up to date with Zotero (nothing is deleted)
+  refs link --library L [--collection C] | --none
+                       the library searched first, and a collection refresh adds
+
 Review rounds
   intake PDF --from WJ number, crop and anchor a coauthor's annotated PDF
   intake A.docx B.docx --from WJ    ... or the Word files they sent back (comments, tracked changes)
@@ -218,6 +227,11 @@ def _fig(argv: list[str]) -> int:
     return 2
 
 
+def _refs(argv: list[str]) -> int:
+    from . import refs
+    return refs.main(argv, prog="scriptorium refs")
+
+
 def _serve(argv: list[str]) -> int:
     from . import server
     return server.main(argv, prog="scriptorium serve")
@@ -240,6 +254,7 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "export": _formats("export"),
     "template": _formats("template"),
     "journal": _journal,
+    "refs": _refs,
     "intake": _review("intake"),
     "locate": _review("locate"),
     "diff": _review("diff"),

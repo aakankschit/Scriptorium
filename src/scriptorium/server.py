@@ -361,6 +361,98 @@ def journal_use(p: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# References, and the Zotero app on this computer
+# ---------------------------------------------------------------------------
+
+@method("refs.list")
+def refs_list(_: dict) -> dict:
+    """The paper's references as its .bib files have them: `files`, `target` (where
+    references are added), `entries`, `duplicates`, `problems`, and `link`, the Zotero
+    library and collection the paper is linked to. Zotero is not asked."""
+    from . import refs
+    cfg = settings()
+    return {**refs.index(cfg), "link": refs.link_of(cfg)}
+
+
+@method("zotero.status", slow=True, locked=False)
+def zotero_status(_: dict) -> dict:
+    """Whether Zotero can be read (`state`: ok, closed, off, old, error, with a
+    `message` to show), its version, Better BibTeX's, its libraries; the paper's
+    `link`, and its `exporter` (what it would be when the paper has none yet)."""
+    from . import refs, zotero
+    cfg = settings()
+    st = zotero.Zotero().status()
+    own = refs.link_of(cfg)
+    exporter = own["exporter"] or (None if st["state"] != "ok" else
+                                   "better-bibtex" if st["better_bibtex"] else "zotero")
+    return {**st, "link": own, "exporter": exporter}
+
+
+@method("zotero.search", slow=True, locked=False)
+def zotero_search(p: dict) -> list[dict]:
+    """Zotero's items for `q` (every word in the title, creators, year or citation key),
+    from each library in turn, the linked one first (or only `library`); at most `limit`
+    (25). Each has `library_name`, and `in_paper`: its key is one of the paper's."""
+    from . import refs, zotero
+    q = _one(p, "q", str)
+    library = p.get("library")
+    if library is not None and not isinstance(library, str):
+        raise SystemExit("error: library is \"user\" or \"group:<id>\", or nothing for all")
+    limit = p.get("limit", 25)
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise SystemExit("error: limit is a whole number above 0")
+    cfg = settings()
+    zot = zotero.Zotero()
+    rows = zot.search(q, library or None, limit, first=refs.link_of(cfg)["library"])
+    if not rows:
+        return []
+    names = {lib["id"]: lib["name"] for lib in zot.libraries()}
+    mine = {e["key"].lower() for e in refs.index(cfg)["entries"]}
+    return [{**it, "library_name": names.get(it["library"], it["library"]),
+             "in_paper": bool(it["key"]) and it["key"].lower() in mine} for it in rows]
+
+
+@method("zotero.collections", slow=True, locked=False)
+def zotero_collections(p: dict) -> list[dict]:
+    """Every collection of `library`: its `key`, `name`, `parent` (a key, or null at the
+    top) and how many `items` it holds."""
+    from . import zotero
+    return zotero.Zotero().collections(_one(p, "library", str))
+
+
+@method("refs.add", slow=True, locked=False)
+def refs_add(p: dict) -> dict:
+    """Add `items` from Zotero to the paper's .bib: each a citation key, "<library>/<item>"
+    or {library, item}. The answer says what was `added`, what was `present` already,
+    the `conflicts` (the file has another work under that key: its entry stays) and what
+    `failed`, with `keys`, the key to cite for each item asked for (null when it was not
+    added). Zotero is asked without holding up the paper; only the file's read, merge and
+    write wait their turn."""
+    from . import refs
+    return refs.add(settings(), _one(p, "items", list), lock=WORK_LOCK)
+
+
+@method("refs.refresh", slow=True, locked=False)
+def refs_refresh(_: dict) -> dict:
+    """Bring the paper's .bib up to date with Zotero: `updated`, `added` (the linked
+    collection's), how many `unchanged`, the keys Zotero has not (`unknown`), `conflicts`,
+    `failed`, and `skipped`, why part of it was not done. Nothing is deleted."""
+    from . import refs
+    return refs.refresh(settings(), lock=WORK_LOCK)
+
+
+@method("zotero.link", slow=True, locked=False)
+def zotero_link(p: dict) -> dict:
+    """Link the paper to `library` ("user" or "group:<id>"; null unlinks) and optionally
+    its `collection`, once Zotero has said both are there. Returns the link as it now is."""
+    from . import refs
+    library, collection = p.get("library"), p.get("collection")
+    if library is not None and not isinstance(library, str) or collection is not None and not isinstance(collection, str):
+        raise SystemExit("error: library and collection are strings, or null")
+    return refs.link(settings(), library or None, collection or None, lock=WORK_LOCK)
+
+
+# ---------------------------------------------------------------------------
 # The review ledger
 # ---------------------------------------------------------------------------
 

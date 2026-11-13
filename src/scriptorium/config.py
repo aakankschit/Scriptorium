@@ -31,12 +31,19 @@ which match the layout `scriptorium new` scaffolds.
 
     [journal_profile]                # written by `scriptorium init`; overrides the named profile
     ...
+
+    [zotero]                         # references from the Zotero app on this computer (refs.py)
+    library = "group:123456"         # "user" for My Library; searched first, and where Refresh looks first
+    collection = "ABCD2345"          # optional: Refresh adds this collection's items
+    exporter = "better-bibtex"       # or "zotero"; written the first time references are taken from Zotero
 """
 
 from __future__ import annotations
 
 import copy
+import json
 import os
+import re
 import tomllib
 from pathlib import Path
 
@@ -65,6 +72,9 @@ DEFAULTS: dict = {
         "max_cell_seconds": 10,
     },
     "coauthors": {},
+    # references from the Zotero app on this computer (refs.py): the library searched
+    # first ("user" or "group:<id>"), a collection Refresh adds, and how entries are exported
+    "zotero": {"library": None, "collection": None, "exporter": None},
 }
 
 
@@ -221,7 +231,165 @@ def load(start: Path | None = None, strict: bool = True) -> dict:
     return cfg
 
 
+# ---------------------------------------------------------------------------
+# Writing one table of the settings file
+# ---------------------------------------------------------------------------
+
+_KEY_PART = r"""(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')"""
+_DOTTED = _KEY_PART + r"(?:\s*\.\s*" + _KEY_PART + r")*"
+TABLE_LINE = re.compile(r"^\s*\[\s*(" + _DOTTED + r")\s*\]\s*(?:#.*)?$")
+KEY_VALUE_LINE = re.compile(r"^(\s*(" + _DOTTED + r")\s*=\s*)")
+BARE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _key_parts(dotted: str) -> list[str]:
+    """A dotted TOML key (`a."b c".d`), each part without its quotes."""
+    parts = []
+    for m in re.finditer(_KEY_PART, dotted):
+        p = m.group()
+        parts.append(json.loads(p) if p.startswith('"') else p[1:-1] if p.startswith("'") else p)
+    return parts
+
+
+def _comment_at(line: str, i: int) -> int | None:
+    """Where the comment of a one-line TOML statement starts, looking from `i` (None: it has none)."""
+    while i < len(line):
+        if line.startswith(('"""', "'''"), i):
+            end = line.find(line[i:i + 3], i + 3)
+            i = len(line) if end < 0 else end + 3
+            continue
+        ch = line[i]
+        if ch == "#":
+            return i
+        if ch in "\"'":
+            i += 1
+            while i < len(line) and line[i] != ch:
+                i += 2 if ch == '"' and line[i] == "\\" else 1
+        i += 1
+    return None
+
+
+def edit_table(text: str, table: str, values: dict[str, str | None]) -> str:
+    """`text` (a settings file) with the table `[table]` holding each key of `values`:
+    a string is written `key = "value"`, None takes the key out. Every other line stays
+    byte for byte as it was, comments included; a table that is not there yet is added
+    at the end, and one left with no keys loses its header too. The standard library
+    reads TOML but cannot write it, so this is an edit of the text (as
+    pyenv.edit_python_key's is), checked by reading both versions: anything but those
+    keys differing is refused. Text that is not TOML is refused before anything."""
+    try:
+        before = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise SystemExit(f"error: the settings file does not parse ({e}); fix it first") from e
+    if not BARE_NAME.fullmatch(table):
+        raise SystemExit(f"error: {table!r} is not a table name this can write")
+    for k, v in values.items():
+        if not isinstance(k, str) or not BARE_NAME.fullmatch(k):
+            raise SystemExit(f"error: {k!r} is not a key name this can write")
+        if v is not None and not isinstance(v, str):
+            raise SystemExit(f"error: the value of {k} is a string, or nothing to take it out")
+    if table in before and not isinstance(before[table], dict):
+        raise SystemExit(f"error: `{table}` in the settings file is not a table; change it by hand")
+    from .pyenv import _scan   # the same reading of multi-line strings and arrays as edit_python_key's
+
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = re.findall(r"[^\n]*\n|[^\n]+$", text)
+    headers: list[tuple[int, list[str] | None]] = []    # (line, the table's name; None for [[...]])
+    keys: list[tuple[int, int, list[str], int]] = []    # (first line, last line, key, the header above or -1)
+    state: list = [None, 0]
+    current, i = -1, 0
+    while i < len(lines):
+        body = lines[i].rstrip("\r\n")
+        if state == [None, 0]:
+            if body.lstrip().startswith("["):
+                m = TABLE_LINE.match(body) if not body.lstrip().startswith("[[") else None
+                headers.append((i, _key_parts(m.group(1)) if m else None))
+                current = i
+            else:
+                km = KEY_VALUE_LINE.match(body)
+                if km:
+                    end = i
+                    _scan(body, state)
+                    while state != [None, 0] and end + 1 < len(lines):
+                        end += 1
+                        _scan(lines[end].rstrip("\r\n"), state)
+                    keys.append((i, end, _key_parts(km.group(2)), current))
+                    i = end + 1
+                    continue
+        _scan(body, state)
+        i += 1
+
+    def quoted(v: str) -> str:
+        return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+    own = next((h for h, parts in headers if parts == [table]), None)
+    old = before.get(table) or {}
+    replace: dict[int, str] = {}     # line -> its new text ("" takes it out)
+    insert: list[str] = []           # new key lines, for the end of the table
+    if own is None:
+        insert = [f"{k} = {quoted(v)}{eol}" for k, v in values.items() if v is not None]
+        if not insert:
+            return text
+        base = list(lines)
+        while base and not base[-1].strip():
+            base.pop()
+        if base and not base[-1].endswith("\n"):
+            base[-1] += eol
+        out = "".join(base) + (eol if base else "") + f"[{table}]{eol}" + "".join(insert)
+    else:
+        mine = [(s, e, parts) for s, e, parts, h in keys if h == own]
+        removed = False
+        for k, v in values.items():
+            at = next(((s, e) for s, e, parts in mine if parts == [k]), None)
+            if at is None:
+                if v is not None:
+                    insert.append(f"{k} = {quoted(v)}{eol}")
+                continue
+            s, e = at
+            if v is None:
+                for n in range(s, e + 1):
+                    replace[n] = ""
+                removed = True
+            elif old.get(k) != v:
+                first = lines[s].rstrip("\r\n")
+                prefix = KEY_VALUE_LINE.match(first).group(1)
+                ending = lines[e][len(lines[e].rstrip("\r\n")):] or eol
+                comment = _comment_at(first, len(prefix)) if s == e else None
+                tail = first[len(first[:comment].rstrip()):] if comment is not None else ""
+                replace[s] = prefix + quoted(v) + tail + ending
+                for n in range(s + 1, e + 1):
+                    replace[n] = ""
+        left = [x for x in mine if replace.get(x[0]) != ""]
+        if removed and not left and not insert:
+            replace[own] = ""
+        after_line = max([e for s, e, _ in left] or [own])
+        out_lines = []
+        for n, line in enumerate(lines):
+            out_lines.append(replace.get(n, line))
+            if n == after_line and insert:
+                if not out_lines[-1].endswith("\n"):
+                    out_lines[-1] += eol
+                out_lines += insert
+        out = "".join(out_lines)
+    if out == text:
+        return text
+    want = dict(old)
+    for k, v in values.items():
+        if v is None:
+            want.pop(k, None)
+        else:
+            want[k] = v
+    try:
+        after = tomllib.loads(out)
+    except tomllib.TOMLDecodeError:
+        after = None
+    if after is None or (after.get(table) or {}) != want or \
+            {k: v for k, v in after.items() if k != table} != {k: v for k, v in before.items() if k != table}:
+        raise SystemExit(f"error: could not change [{table}] in the settings file without touching something else; "
+                         "change it by hand")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
-    import json
     print(json.dumps(load(), indent=1))
     return 0
