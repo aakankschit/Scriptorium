@@ -11,6 +11,7 @@ import { ExportDialog } from './ExportDialog'
 import { JournalsDialog } from './JournalsDialog'
 import { CloseIcon } from './icons'
 import { ChecksDialog, DoctorStatusItem, EnvStatusItem, PythonDialog } from './PythonPanel'
+import { ReferencesDialog, ReferencesStatusItem } from './ReferencesDialog'
 
 function RenderStatus() {
   const format = useStore((s) => s.previewFormat)
@@ -102,6 +103,7 @@ export function StatusBar() {
   const tone = useStore((s) => s.noticeTone)
   const envOpen = useStore((s) => s.envOpen)
   const checksOpen = useStore((s) => s.checksOpen)
+  const referencesOpen = useStore((s) => s.references !== null)
   return (
     <>
       <footer className="statusbar">
@@ -114,6 +116,7 @@ export function StatusBar() {
         <span className="spacer" />
         <ChatStatusItem />
         <ReplyStatusItem />
+        <ReferencesStatusItem />
         <DoctorStatusItem />
         <EnvStatusItem />
         <BackendStatusItem />
@@ -128,6 +131,7 @@ export function StatusBar() {
       <JournalsDialog />
       {envOpen && <PythonDialog />}
       {checksOpen && <ChecksDialog />}
+      {referencesOpen && <ReferencesDialog />}
     </>
   )
 }

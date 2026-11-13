@@ -3,6 +3,7 @@ import { boot, openPaper, pickPaper, setLayout } from './actions'
 import logo from './assets/icon.png'
 import { toggleChat } from './chat'
 import { AssistantPane } from './components/ChatPane'
+import { CitePalette } from './components/CitePalette'
 import { CommentMargin } from './components/CommentMargin'
 import { Dock } from './components/Dock'
 import { EditorPane } from './components/EditorPane'
@@ -167,6 +168,7 @@ export function App() {
   const phase = useStore((s) => s.phase)
   const layout = useStore((s) => s.layout)
   const quickOpen = useStore((s) => s.quickOpen)
+  const citing = useStore((s) => s.cite !== null)
   const hasRounds = useStore((s) => s.rounds.length > 0)
 
   useEffect(() => {
@@ -217,6 +219,7 @@ export function App() {
           </main>
           <StatusBar />
           {quickOpen && <QuickOpen />}
+          {citing && <CitePalette />}
         </>
       )}
       <NewPaper />

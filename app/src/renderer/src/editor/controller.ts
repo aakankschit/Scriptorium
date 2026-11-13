@@ -3,6 +3,8 @@
 
 import { EditorSelection, EditorState, type StateEffect, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
+import { insertCitation } from '../lib/citations'
+import { countUnknown, refreshCitations, type CitationSource } from './citations'
 import { bufferExtensions, flashLine, proposalExtensions, setCommentMarks, type CommentMark } from './extensions'
 import { refreshFigures, type FigureSource } from './figures'
 
@@ -34,10 +36,61 @@ export class EditorController {
   private proposalListeners = new Set<Listener<string | null>>()
   /** Where each file's buffer reads its cell runs and figure pictures from. */
   private figureSource: ((path: string) => FigureSource) | null = null
+  /** Where Markdown buffers read the paper's references. */
+  private citationSource: CitationSource | null = null
 
   /** Name where buffers get what their figure cells show. It applies to files loaded from then on. */
   setFigureSource(source: (path: string) => FigureSource): void {
     this.figureSource = source
+  }
+
+  /** Name where buffers get the paper's references. It applies to files loaded from then on. */
+  setCitationSource(source: CitationSource): void {
+    this.citationSource = source
+  }
+
+  /** The paper's references have changed: mark the citations of the showing file again. A buffer that
+   * is not showing is marked again when it is next shown. */
+  refreshCitations(): void {
+    if (this.view && this.current && !this.proposal) this.view.dispatch({ effects: refreshCitations.of(null) })
+  }
+
+  /** How many citations of a file the paper's references do not have, spelled so; null for a file
+   * that is not open. */
+  unknownCitations(path: string): number | null {
+    const state = this.state(path)
+    if (!state || !/\.(qmd|md|markdown)$/i.test(path)) return null
+    return countUnknown(state, this.citationSource?.keys() ?? null)
+  }
+
+  /** Whether the showing file is Markdown or Quarto that can be typed in now (not a proposed edit). */
+  canCite(path: string | null): boolean {
+    return !!path && path === this.current && !!this.view && !this.proposal && /\.(qmd|md|markdown)$/i.test(path)
+  }
+
+  /** The text from `from` to `to` of the showing file, or null when nothing is showing. */
+  slice(from: number, to: number): string | null {
+    if (!this.view || this.proposal) return null
+    const doc = this.view.state.doc
+    return from >= 0 && to <= doc.length && from <= to ? doc.sliceString(from, to) : null
+  }
+
+  /** Cite `keys` in the showing file, as one edit that can be undone, the cursor after it: in place of
+   * `replace` (a citation being typed, or a key to replace), else where the cursor is. False when there
+   * is no file to write in. A key that cannot be cited throws, and nothing is written. The keyboard is
+   * left where it is: the palette that asked may stay open. */
+  cite(path: string, keys: string[], replace?: { from: number; to: number }): boolean {
+    const view = this.view
+    if (!view || path !== this.current || this.proposal) return false
+    const state = view.state
+    const change = insertCitation(state.doc.toString(), state.selection.main.head, keys, replace)
+    view.dispatch({
+      changes: change,
+      selection: EditorSelection.cursor(change.from + change.insert.length),
+      scrollIntoView: true,
+      userEvent: 'input.complete',
+    })
+    return true
   }
 
   /** What a file's figure cells show has changed (a run ended, a picture came): draw them again.
@@ -105,7 +158,7 @@ export class EditorController {
     if (this.view && back && this.current === path) {
       this.view.setState(back)
       const scroll = this.scrolls.get(path)
-      this.view.dispatch({ effects: scroll ? [scroll, refreshFigures.of(null)] : refreshFigures.of(null) })
+      this.view.dispatch({ effects: scroll ? [scroll, refreshFigures.of(null), refreshCitations.of(null)] : [refreshFigures.of(null), refreshCitations.of(null)] })
     }
     this.proposalListeners.forEach((fn) => fn(null))
     this.emitCursor()
@@ -178,6 +231,7 @@ export class EditorController {
           onLayout: () => this.emitLayout(),
         },
         this.figureSource?.(path),
+        this.citationSource ?? undefined,
       ),
     })
     this.buffers.set(path, state)
@@ -198,7 +252,7 @@ export class EditorController {
       this.view.setState(next)
       const scroll = this.scrolls.get(path)
       // what the figure cells show may have changed while the buffer was put away
-      this.view.dispatch({ effects: [scroll ?? EditorView.scrollIntoView(next.selection.main.head, { y: 'start' }), refreshFigures.of(null)] })
+      this.view.dispatch({ effects: [scroll ?? EditorView.scrollIntoView(next.selection.main.head, { y: 'start' }), refreshFigures.of(null), refreshCitations.of(null)] })
     }
     this.emitCursor()
     this.emitLayout()

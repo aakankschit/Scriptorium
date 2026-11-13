@@ -20,6 +20,7 @@ import {
   type RenderJob,
   type Settings,
   type TroubleKind,
+  type ZoteroTrouble,
 } from '@shared/types'
 import { AcpSession, lookAtAcp } from './acp'
 import type { ChatSession, ChatSetup, Found } from './assistant'
@@ -467,14 +468,18 @@ async function openPaper(contents: WebContents, folder: string): Promise<PaperSe
 }
 
 const KINDS: readonly string[] = ['sign-in', 'offline', 'gone'] satisfies TroubleKind[]
+const ZOTERO_KINDS: readonly string[] = ['closed', 'off', 'old', 'error'] satisfies ZoteroTrouble[]
 
 /** A call's outcome as a value, so the window learns what kind of trouble it was (an error crossing to it keeps only its text). */
 async function answer<T>(call: Promise<T>): Promise<BackendAnswer<T>> {
   try {
     return { ok: true, result: await call }
   } catch (e) {
-    const kind = e instanceof RpcFailure && typeof e.data === 'string' && KINDS.includes(e.data) ? (e.data as TroubleKind) : null
-    return { ok: false, message: e instanceof Error ? e.message : String(e), kind }
+    const data = e instanceof RpcFailure && typeof e.data === 'string' ? e.data : null
+    const kind = data && KINDS.includes(data) ? (data as TroubleKind) : null
+    const zotero = data && ZOTERO_KINDS.includes(data) ? (data as ZoteroTrouble) : null
+    const code = e instanceof RpcFailure ? e.code : null
+    return { ok: false, message: e instanceof Error ? e.message : String(e), kind, code, zotero }
   }
 }
 

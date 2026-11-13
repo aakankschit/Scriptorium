@@ -3,6 +3,7 @@ import { EMPTY_CHAT, type ChatState } from './lib/transcript'
 import type { ExportState } from './formats'
 import type { JournalsState } from './journals'
 import type { NewPaperState } from './newPaper'
+import type { CiteState, ReferencesState } from './references'
 import type {
   BackendStatus,
   ChatStatus,
@@ -14,6 +15,7 @@ import type {
   PaperFormat,
   PaperInfo,
   PythonEnv,
+  RefIndex,
   RenderJob,
   RenderFormat,
   RenderState,
@@ -24,6 +26,7 @@ import type {
   ReviewRound,
   Settings,
   TroubleKind,
+  ZoteroStatus,
 } from '@shared/types'
 
 export type Phase = 'loading' | 'welcome' | 'opening' | 'ready'
@@ -127,6 +130,22 @@ export interface AppState {
   doctorChecking: boolean
   /** The list of doctor's findings is showing. */
   checksOpen: boolean
+  /** The paper's references as its .bib files have them (`refs.list`); null until read, or when they
+   * could not be. Zotero has no part in it. */
+  refs: RefIndex | null
+  /** The backend has no `refs.list`: it is older than the app. Said only in the palette and the dialog. */
+  refsOld: boolean
+  /** Why the references could not be read, when they could not. */
+  refsError: string | null
+  /** Where Zotero stands (`zotero.status`); null until the palette or the References dialog has asked. */
+  zotero: ZoteroStatus | null
+  zoteroChecking: boolean
+  /** How many citations of the active file the paper's references do not have, spelled so. */
+  citeUnknown: number
+  /** The citation palette, while it is open. */
+  cite: CiteState | null
+  /** The References dialog, while it is open. */
+  references: ReferencesState | null
   /** An edit Claude has asked to make, shown in the editor in place of the file: which ask, which file. */
   proposal: { askId: string; path: string } | null
   quickOpen: boolean
@@ -239,6 +258,14 @@ export const useStore = create<AppState>(() => ({
   doctor: null,
   doctorChecking: false,
   checksOpen: false,
+  refs: null,
+  refsOld: false,
+  refsError: null,
+  zotero: null,
+  zoteroChecking: false,
+  citeUnknown: 0,
+  cite: null,
+  references: null,
   proposal: null,
   quickOpen: false,
   layout: DEFAULT_LAYOUT,

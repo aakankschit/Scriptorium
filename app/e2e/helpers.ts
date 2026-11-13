@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -225,8 +225,32 @@ export function gitStatus(repo: string): string {
   return git(repo, 'status', '--porcelain')
 }
 
+/** The backend of this checkout. The `scriptorium` on the PATH may be another checkout's, without what is tested here. */
+export const BACKEND_COMMAND = `uv run --project "${REPO_DIR}" scriptorium`
+/** Where no Zotero answers: every launch without the stand-in points the backend here, never at the real one (port 23119). */
+export const NO_ZOTERO = 'http://127.0.0.1:9'
+
+/** What the stand-in for Zotero holds (tests/fakezotero.py): made-up libraries, items and collections. */
+export interface ZoteroState {
+  mode?: 'ok' | 'off'
+  version?: string
+  better_bibtex?: string | null
+  groups?: { id: number; name: string }[]
+  items?: Record<string, unknown>[]
+  collections?: { library: string; key: string; name: string; parent: string | null }[]
+}
+
+export interface ZoteroStandIn {
+  url: string
+  /** Its state file, read again on every request; `<state>.log` has the requests, one JSON line each. */
+  state: string
+  process: ChildProcess
+}
+
 export interface Running {
   app: ElectronApplication
+  /** The stand-in for Zotero, when the app was launched with one. */
+  zotero: ZoteroStandIn | null
   page: Page
   userData: string
   /** The folder the stand-in for Google reads and writes, when the app was launched with one. */
@@ -266,6 +290,9 @@ export interface LaunchOptions {
   formats?: boolean
   /** The conda program the backend finds (from `makeConda`). Without one, it finds a conda that has no environments. */
   conda?: string
+  /** Run a stand-in for Zotero (tests/fakezotero.py) holding this, and point the backend at it. Without it, the
+   * backend is pointed where nothing answers: Zotero is "not open". No test reaches the real Zotero. */
+  zotero?: ZoteroState
 }
 
 /** What the stand-in for Google holds: its files with their text, who they are shared with, how many uploads it took. */
@@ -337,9 +364,74 @@ function emptyConda(dir: string): string {
   return conda
 }
 
+/** Start the stand-in for Zotero on `state` (written to a file in `dir`), and wait for the address it serves on. */
+async function startZotero(dir: string, state: ZoteroState): Promise<ZoteroStandIn> {
+  mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, 'state.json')
+  writeFileSync(file, JSON.stringify(state))
+  // in a process group of its own, so that stopping it stops the Python under `uv run` too
+  const child = spawn('uv', ['run', '--project', REPO_DIR, 'python', path.join(REPO_DIR, 'tests', 'fakezotero.py'), '--state', file], {
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const url = await new Promise<string>((resolve, reject) => {
+    let out = ''
+    let err = ''
+    const timer = setTimeout(() => reject(new Error(`the stand-in for Zotero did not start: ${err}`)), 30_000)
+    child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
+      out += chunk
+      const line = out.split('\n').find((l) => l.trim().startsWith('{'))
+      if (!line) return
+      clearTimeout(timer)
+      resolve(JSON.parse(line).url)
+    })
+    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => (err += chunk))
+    child.on('exit', (code) => {
+      clearTimeout(timer)
+      reject(new Error(`the stand-in for Zotero stopped (exit ${code}): ${err}`))
+    })
+  })
+  child.removeAllListeners('exit')
+  return { url, state: file, process: child }
+}
+
+function stopZotero(zotero: ZoteroStandIn | null): void {
+  const pid = zotero?.process.pid
+  if (!pid || zotero.process.exitCode !== null) return
+  try {
+    process.kill(-pid, 'SIGTERM')
+  } catch {
+    // gone already
+  }
+}
+
+/** The requests the stand-in for Zotero has had, in order. */
+export function zoteroRequests(running: Running): { method: string; path: string; body: string }[] {
+  const log = running.zotero ? running.zotero.state + '.log' : ''
+  if (!log || !existsSync(log)) return []
+  return readFileSync(log, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+}
+
+/** Give the stand-in for Zotero what it holds from its next request on. */
+export function setZotero(running: Running, state: ZoteroState): void {
+  if (!running.zotero) throw new Error('this app was launched without the stand-in for Zotero')
+  writeFileSync(running.zotero.state, JSON.stringify(state))
+}
+
 export async function launch(paper: string | null, userData?: string, options: LaunchOptions = {}): Promise<Running> {
   const data = userData ?? mkdtempSync(path.join(os.tmpdir(), 'scriptorium-data-'))
   const { SCRIPTORIUM_PAPER: _paper, ELECTRON_RENDERER_URL: _url, ...env } = process.env as Record<string, string>
+  // the backend is this checkout's, unless a stand-in names its own (or a test has set a command of its own).
+  // The live check with the real Google ('real') keeps the installed backend, signed in as it is.
+  if (!options.google && !options.formats) {
+    const settings = path.join(data, 'settings.json')
+    const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
+    if (!saved.backendCommand || saved.backendCommand === 'scriptorium') writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: BACKEND_COMMAND }))
+  }
+  const zotero = options.zotero ? await startZotero(path.join(data, 'zotero'), options.zotero) : null
   const google = path.join(data, 'google')
   mkdirSync(google, { recursive: true })
   if (options.google && options.google !== 'real') {
@@ -387,29 +479,39 @@ export async function launch(paper: string | null, userData?: string, options: L
   }
   // SCRIPTORIUM_PACKAGED names a built app's executable, to run the same tests on the build that is handed over
   const built = process.env.SCRIPTORIUM_PACKAGED
-  const app = await _electron.launch({
-    ...(built ? { executablePath: built, args: paper ? [paper] : [] } : { args: [APP_DIR, ...(paper ? [paper] : [])] }),
-    cwd: APP_DIR,
-    env: {
-      ...env,
-      ...fake,
-      SCRIPTORIUM_USER_DATA: data,
-      SCRIPTORIUM_CACHE: path.join(data, 'cache'),
-      SCRIPTORIUM_NO_FOCUS: '1',
-      SCRIPTORIUM_FAKE_FORMATS: formats,
-      // git as the tests' own author: a paper made in a test is committed without the identity of whoever is at this computer
-      GIT_CONFIG_GLOBAL: testGitConfig(data),
-      // no test runs the real conda or lists the environments of whoever is at this computer
-      SCRIPTORIUM_CONDA: options.conda ?? emptyConda(data),
-      // no test sees the real sign-in to Google: without the stand-in, nobody is signed in
-      ...(options.google === 'real' ? {} : { SCRIPTORIUM_CONFIG_DIR: path.join(google, 'config'), SCRIPTORIUM_FAKE_GOOGLE: google }),
-    },
-  })
+  let app: ElectronApplication
+  try {
+    app = await _electron.launch({
+      ...(built ? { executablePath: built, args: paper ? [paper] : [] } : { args: [APP_DIR, ...(paper ? [paper] : [])] }),
+      cwd: APP_DIR,
+      env: {
+        ...env,
+        ...fake,
+        SCRIPTORIUM_USER_DATA: data,
+        SCRIPTORIUM_CACHE: path.join(data, 'cache'),
+        SCRIPTORIUM_NO_FOCUS: '1',
+        SCRIPTORIUM_FAKE_FORMATS: formats,
+        // git as the tests' own author: a paper made in a test is committed without the identity of whoever is at this computer
+        GIT_CONFIG_GLOBAL: testGitConfig(data),
+        // no test runs the real conda or lists the environments of whoever is at this computer
+        SCRIPTORIUM_CONDA: options.conda ?? emptyConda(data),
+        // no test sees the real sign-in to Google: without the stand-in, nobody is signed in
+        ...(options.google === 'real' ? {} : { SCRIPTORIUM_CONFIG_DIR: path.join(google, 'config'), SCRIPTORIUM_FAKE_GOOGLE: google }),
+        // no test reaches the Zotero of whoever is at this computer: the stand-in, or nothing
+        SCRIPTORIUM_ZOTERO: zotero?.url ?? NO_ZOTERO,
+      },
+    })
+  } catch (e) {
+    stopZotero(zotero)
+    throw e
+  }
+  // the stand-in goes when the app does, however it ends
+  app.on('close', () => stopZotero(zotero))
   const page = await app.firstWindow()
   // SCRIPTORIUM_THEME=dark runs the tests with the window in its dark theme, to look at their pictures in it
   const theme = process.env.SCRIPTORIUM_THEME
   if (theme === 'dark' || theme === 'light') await page.emulateMedia({ colorScheme: theme })
-  return { app, page, userData: data, google, claude, agents, formats }
+  return { app, zotero, page, userData: data, google, claude, agents, formats }
 }
 
 /** Save a picture of the window as the compositor draws it, when SCRIPTORIUM_SHOTS names a folder. */
@@ -427,6 +529,7 @@ export async function shot(running: Running, name: string): Promise<void> {
 export async function quit(running: Running): Promise<void> {
   await running.app.evaluate(({ app }) => app.exit(0)).catch(() => {})
   await running.app.close().catch(() => {})
+  stopZotero(running.zotero)
 }
 
 /** Choose a menu command, as its keyboard shortcut would. */
