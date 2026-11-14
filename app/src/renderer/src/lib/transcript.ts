@@ -2,7 +2,7 @@
  * used, and what it asked the author. Events from the main process are folded
  * into it one at a time. */
 
-import type { ChatAsk, ChatEvent, ChatPast, ChatPhase } from '@shared/types'
+import type { ChatAsk, ChatEvent, ChatPast, ChatPhase, TurnDone } from '@shared/types'
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string; context: string | null; waiting: boolean }
@@ -10,6 +10,8 @@ export type ChatItem =
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; state: 'running' | 'done' | 'failed'; result: string | null }
   | { kind: 'ask'; id: string; ask: ChatAsk; state: 'waiting' | 'allowed' | 'denied' | 'answered' | 'withdrawn'; said: string | null }
   | { kind: 'note'; id: string; tone: 'info' | 'error'; text: string }
+  /** What a turn changed in the paper's files, to look at or take back. `undone` names the files put back. */
+  | { kind: 'turn'; id: string; turn: TurnDone; undone: string[] | null }
 
 export interface ChatState {
   phase: ChatPhase
@@ -160,7 +162,18 @@ export function applyEvent(state: ChatState, event: ChatEvent): ChatState {
       if (event.stopped) return push(next, { kind: 'note', tone: 'info', text: 'Stopped.' })
       return event.ok || !event.error ? next : push(next, { kind: 'note', tone: 'error', text: event.error })
     }
+    case 'turn':
+      return push(state, { kind: 'turn', id: 'turn' + event.turn.turn, turn: event.turn, undone: null })
   }
+}
+
+/** A turn's changes were taken back: its card says which files. */
+export function turnUndone(state: ChatState, turn: string, files: string[]): ChatState {
+  return change(
+    state,
+    (item) => item.kind === 'turn' && item.turn.turn === turn,
+    (item) => (item.kind === 'turn' ? { ...item, undone: [...(item.undone ?? []), ...files] } : item),
+  )
 }
 
 /** What the author has in front of them, for Claude to read "this" and "here" by. */

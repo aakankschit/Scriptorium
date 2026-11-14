@@ -48,6 +48,11 @@ const READ_ONLY = [
   'Bash(scriptorium ledger show:*)',
   'Bash(scriptorium ledger list:*)',
   'Bash(scriptorium ledger summary:*)',
+  'Bash(scriptorium history status:*)',
+  'Bash(scriptorium history turns:*)',
+  'Bash(scriptorium history list:*)',
+  'Bash(scriptorium history changed:*)',
+  'Bash(scriptorium history show:*)',
 ]
 
 

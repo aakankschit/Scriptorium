@@ -1,3 +1,4 @@
+import { CommentChanges, StandingBadge } from './HistoryParts'
 import { askAssistant, fixWithAssistant } from '../chat'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { COMMENT_STATUSES, type CommentPlace, type ReviewComment } from '@shared/types'
@@ -167,6 +168,7 @@ function Card({ comment, place, selected, style, measure, onZoom }: CardProps) {
         </span>
         {comment.kind && <span className="card-kind">{comment.kind}</span>}
         {place?.state === 'gone' && <span className="card-kind">text removed</span>}
+        <StandingBadge id={comment.id} />
         <span className="spacer" />
         {selected && (
           <button className="card-close" aria-label="Collapse" title="Collapse" onClick={() => selectComment(null)}>
@@ -193,6 +195,7 @@ function Card({ comment, place, selected, style, measure, onZoom }: CardProps) {
             </div>
           )}
           <Links comment={comment} />
+          <CommentChanges comment={comment} />
           <Response comment={comment} />
           <Actions comment={comment} />
           <footer className="card-foot">

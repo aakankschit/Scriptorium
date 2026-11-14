@@ -5,7 +5,7 @@ import { EditorSelection, EditorState, type StateEffect, type Text } from '@code
 import { EditorView } from '@codemirror/view'
 import { insertCitation } from '../lib/citations'
 import { countUnknown, refreshCitations, type CitationSource } from './citations'
-import { bufferExtensions, flashLine, proposalExtensions, setCommentMarks, type CommentMark } from './extensions'
+import { bufferExtensions, compareCompartment, compareExtension, flashLine, proposalExtensions, setCommentMarks, type CommentMark } from './extensions'
 import { refreshFigures, type FigureSource } from './figures'
 
 export interface CursorInfo {
@@ -34,6 +34,8 @@ export class EditorController {
   /** The file whose proposed edit the view shows in place of its buffer, if any. */
   private proposal: string | null = null
   private proposalListeners = new Set<Listener<string | null>>()
+  /** The files whose buffers are compared with another version. */
+  private compared = new Map<string, boolean>()
   /** Where each file's buffer reads its cell runs and figure pictures from. */
   private figureSource: ((path: string) => FigureSource) | null = null
   /** Where Markdown buffers read the paper's references. */
@@ -165,6 +167,23 @@ export class EditorController {
     this.emitLayout()
   }
 
+  /** Compare a file's buffer, as it is typed in, with `original` (an earlier version of the file);
+   * null shows the file plain again. */
+  compare(path: string, original: string | null): void {
+    const state = this.state(path)
+    if (!state) return
+    const effects = compareCompartment.reconfigure(original === null ? [] : compareExtension(original))
+    if (path === this.current && this.view && !this.proposal) this.view.dispatch({ effects })
+    else this.buffers.set(path, state.update({ effects }).state)
+    this.compared.set(path, original !== null)
+    if (path === this.current) this.emitLayout()
+  }
+
+  /** Whether a file's buffer is being compared with another version. */
+  comparing(path: string): boolean {
+    return this.compared.get(path) === true
+  }
+
   /** Put the editor in `parent`. */
   attach(parent: HTMLElement): void {
     this.detach()
@@ -263,6 +282,7 @@ export class EditorController {
     this.buffers.delete(path)
     this.saved.delete(path)
     this.scrolls.delete(path)
+    this.compared.delete(path)
     if (this.current === path) {
       this.current = null
       this.view?.setState(EditorState.create({ doc: '' }))

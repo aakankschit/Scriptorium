@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
   AppToolName,
+  ChatAbout,
   AssistantId,
   BackendAnswer,
   BackendStatus,
@@ -91,7 +92,8 @@ const api = {
   chatSetKey: (key: string): Promise<ChatStatus> => ipcRenderer.invoke('chat:set-key', key),
   chatClearKey: (): Promise<ChatStatus> => ipcRenderer.invoke('chat:clear-key'),
   chatStart: (): Promise<void> => ipcRenderer.invoke('chat:start'),
-  chatSend: (text: string): Promise<void> => ipcRenderer.invoke('chat:send', text),
+  /** `about` goes with the checkpoint taken before the message: the comment it was started from, and its words. */
+  chatSend: (text: string, about?: ChatAbout): Promise<void> => ipcRenderer.invoke('chat:send', text, about),
   chatResume: (): Promise<ChatPast[]> => ipcRenderer.invoke('chat:resume'),
   chatStop: (): Promise<void> => ipcRenderer.invoke('chat:stop'),
   chatNew: (): Promise<void> => ipcRenderer.invoke('chat:new'),

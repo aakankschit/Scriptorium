@@ -1,3 +1,4 @@
+import { Overlaps } from './HistoryParts'
 import { useMemo, useState, type ReactNode } from 'react'
 import { currentDocument, openFile } from '../actions'
 import { revealComment, setCommentFilter } from '../reviews'
@@ -154,6 +155,7 @@ function Reviews() {
           </span>
         </button>
       ))}
+      <Overlaps />
       {listed.map(({ comment, place }) => (
         <button
           key={comment.id}

@@ -1,3 +1,4 @@
+import { CompareBanner } from './HistoryParts'
 import { useEffect, useRef } from 'react'
 import { frontMatterEnd, sourceChunks } from '@shared/textmatch'
 import { closeFile, keepMine, openFile, reloadFromDisk } from '../actions'
@@ -120,6 +121,7 @@ export function EditorPane() {
       <Tabs />
       {active && conflict && <Conflict path={active} />}
       {proposal && proposal.path === active && <Proposal askId={proposal.askId} path={proposal.path} />}
+      {active && !(proposal && proposal.path === active) && <CompareBanner path={active} />}
       <div className="editor-host" ref={host} style={{ display: active ? undefined : 'none' }} />
       {!active && <div className="empty">Choose a file in the sidebar, or press ⌘P.</div>}
     </div>

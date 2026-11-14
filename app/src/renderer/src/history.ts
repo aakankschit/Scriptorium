@@ -1,0 +1,289 @@
+/** The paper's history in the window: what has changed since the last commit, a file compared
+ * with an earlier version of itself, a turn of the assistant's looked at and taken back, and
+ * what was changed for each review comment (does it stand, what replaced it).
+ *
+ * Nothing here commits, stages or stashes. Checkpoints are the backend's, kept where the
+ * author's own git state does not see them. */
+
+import type {
+  ChangeCandidate,
+  ChangeState,
+  EditPreview,
+  HistoryStatus,
+  Overlap,
+  RestoreResult,
+  ReviewComment,
+  Touched,
+  TurnDone,
+  UndoResult,
+} from '@shared/types'
+import { filesChanged, notify, openFile, saveAll } from './actions'
+import { editor } from './editor/controller'
+import { unwrapped } from './lib/errors'
+import { turnUndone } from './lib/transcript'
+import { loadReviews } from './reviews'
+import { allFiles, get, set } from './store'
+
+const api = window.api
+let timer: ReturnType<typeof setTimeout> | undefined
+/** Counts the refreshes asked for: an answer that a later one has overtaken is not shown. */
+let seq = 0
+
+function message(e: unknown): string {
+  return unwrapped(e instanceof Error ? e.message : String(e))
+}
+
+/** The text of files with edits that are not saved, for answers that should follow the editor. */
+function buffers(): Record<string, string> {
+  const { drafts, dirty } = get()
+  return Object.fromEntries(Object.entries(drafts).filter(([path]) => dirty[path]))
+}
+
+export function resetHistory(): void {
+  clearTimeout(timer)
+  seq++
+  set({ history: null, changeStates: {}, overlaps: [], compare: null, touched: {}, applying: null, undoing: null, changesOpen: false, turns: [] })
+}
+
+/** A paper was opened: from here on, what changes in it can be tied to a comment. */
+export async function loadHistory(): Promise<void> {
+  resetHistory()
+  try {
+    await api.backendTry('changes.begin')
+    await refreshHistory()
+  } catch {
+    // history is an extra: a paper opens without it
+  }
+}
+
+/** Ask again where the paper stands: against its last commit, and each comment's change against the text. */
+export async function refreshHistory(): Promise<void> {
+  const mine = ++seq
+  const unsaved = buffers()
+  const [status, states, overlaps] = await Promise.all([
+    api.backendTry<HistoryStatus>('history.status'),
+    api.backendTry<Record<string, ChangeState>>('changes.states', { buffers: unsaved }),
+    api.backendTry<Overlap[]>('changes.overlaps', { buffers: unsaved }),
+  ])
+  if (mine !== seq) return
+  set((s) => ({
+    history: status.ok ? status.result : s.history,
+    changeStates: states.ok ? states.result : s.changeStates,
+    overlaps: overlaps.ok ? overlaps.result : s.overlaps,
+  }))
+}
+
+export function refreshHistorySoon(delay = 600): void {
+  clearTimeout(timer)
+  timer = setTimeout(() => void refreshHistory().catch(() => {}), delay)
+}
+
+// ---------------------------------------------------------------------------
+// A file compared with an earlier version of itself
+// ---------------------------------------------------------------------------
+
+async function compareFile(path: string, rev: string): Promise<void> {
+  if (!editor.has(path)) return
+  const was = await api.backendTry<{ text: string | null }>('history.text', { rev, path })
+  if (get().compare?.rev !== rev || !editor.has(path)) return
+  // a file that was not there then is all new: compared with nothing
+  if (was.ok) editor.compare(path, was.result.text ?? '')
+}
+
+/** Compare every open file, as it is typed in, with the paper at `rev` (a commit, a tag, a checkpoint). */
+export async function compareWith(rev: string, label: string): Promise<void> {
+  set({ compare: { rev, label } })
+  await Promise.all(editor.paths().map((path) => compareFile(path, rev)))
+}
+
+/** A file was opened while a comparison is on: it is compared too. */
+export function compareOpened(path: string): void {
+  const now = get().compare
+  if (now && !editor.comparing(path)) void compareFile(path, now.rev)
+}
+
+export function endCompare(): void {
+  set({ compare: null })
+  for (const path of editor.paths()) editor.compare(path, null)
+}
+
+/** Show or stop showing what has changed since the last commit. */
+export function toggleCompareWithLast(): void {
+  if (get().compare) endCompare()
+  else if (get().history?.head) void compareWith('HEAD', 'the last commit')
+  else notify(get().history?.why ?? 'This paper has no commit to compare with yet.', 'info')
+}
+
+/** The first of a turn's files that the paper lists: the one worth showing. */
+function firstSource(turn: TurnDone): string | null {
+  const known = new Set(allFiles(get().info))
+  return turn.files.find((f) => f.state !== 'deleted' && known.has(f.path))?.path ?? null
+}
+
+/** Look at what a turn changed: the files compared with how they were before it. */
+export async function reviewTurn(turn: TurnDone): Promise<void> {
+  const path = firstSource(turn)
+  if (path) await openFile(path)
+  await compareWith(turn.before, 'before this turn')
+  if (!path) notify('None of the files this turn changed is one of the paper’s sources, so there is nothing to show in the editor.', 'info')
+}
+
+// ---------------------------------------------------------------------------
+// Taking back
+// ---------------------------------------------------------------------------
+
+/** Read again, from disk, files the backend has just written or removed. */
+async function reread(written: string[], removed: string[] = []): Promise<void> {
+  await filesChanged([...written.map((path) => ({ path, exists: true })), ...removed.map((path) => ({ path, exists: false }))])
+}
+
+/** Ask what taking a turn back would do, file by file, and show it for the author to confirm. */
+export async function planUndo(turn: TurnDone): Promise<void> {
+  if (!(await saveAll())) return // what is typed is part of "now": a file edited since the turn is left alone
+  const plan = await api.backendTry<UndoResult>('history.undo', { before: turn.before, after: turn.after, dry_run: true })
+  if (!plan.ok) return notify('Could not work out what to take back: ' + plan.message)
+  set({ undoing: { turn, plan: plan.result, busy: false } })
+}
+
+export function cancelUndo(): void {
+  set({ undoing: null })
+}
+
+/** Take the turn back: each file it changed is put as it was, unless it was changed again since. */
+export async function confirmUndo(): Promise<void> {
+  const now = get().undoing
+  if (!now || now.busy) return
+  set({ undoing: { ...now, busy: true } })
+  const { turn } = now
+  const done = await api.backendTry<UndoResult>('history.undo', { before: turn.before, after: turn.after, turn: turn.turn })
+  set({ undoing: null })
+  if (!done.ok) return notify('The turn could not be taken back: ' + done.message)
+  const { reverted, conflicts } = done.result
+  const gone = turn.files.filter((f) => f.state === 'added' && reverted.includes(f.path)).map((f) => f.path)
+  await reread(
+    reverted.filter((path) => !gone.includes(path)),
+    gone,
+  )
+  set((s) => ({ chat: turnUndone(s.chat, turn.turn, reverted), turns: s.turns.filter((t) => t.turn !== turn.turn || conflicts.length > 0) }))
+  if (get().compare?.rev === turn.before) endCompare()
+  await loadReviews()
+  await refreshHistory()
+  if (conflicts.length) {
+    notify(`${count(reverted.length, 'file')} put back. Left as ${conflicts.length === 1 ? 'it is' : 'they are'}, because changed since the turn: ${conflicts.join(', ')}.`, 'info')
+  } else notify(`${count(reverted.length, 'file')} put back as before the turn.`, 'info')
+}
+
+function count(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
+/** Put one file back as it was at `rev`. The paper as it is now is kept in a checkpoint first. */
+export async function restoreFile(path: string, rev: string, label: string): Promise<void> {
+  if (!(await saveAll())) return
+  const done = await api.backendTry<RestoreResult>('history.restore', { rev, paths: [path] })
+  if (!done.ok) return notify(`Could not restore ${path}: ${done.message}`)
+  await reread(done.result.restored, done.result.deleted)
+  await refreshHistory()
+  const any = done.result.restored.length + done.result.deleted.length
+  notify(any ? `${path} is as it was at ${label}.` : `${path} is already as it was at ${label}.`, 'info')
+}
+
+// ---------------------------------------------------------------------------
+// What was changed for each comment
+// ---------------------------------------------------------------------------
+
+/** An edit is waiting for the author's say: find the comments whose changes it would rewrite. */
+export async function checkTouched(askId: string, edits: EditPreview[], forComment: string | null): Promise<void> {
+  const found: Touched[] = []
+  for (const edit of edits) {
+    if (edit.created) continue
+    const hit = await api.backendTry<Touched[]>('changes.touching', { file: edit.path, before: edit.before, after: edit.after, comment: forComment })
+    if (hit.ok) for (const t of hit.result) if (!found.some((f) => f.id === t.id)) found.push(t)
+  }
+  if (found.length) set((s) => ({ touched: { ...s.touched, [askId]: found } }))
+}
+
+/** Set a comment's status. Marking it applied first offers the changes not yet tied to a comment,
+ * so that the ones made for this comment are recorded as its own. Returns false when it is waiting
+ * for that choice (the status is set when the choice is made). */
+export async function beforeApplied(comment: ReviewComment): Promise<boolean> {
+  if (!get().history?.ok) return true
+  if (!(await saveAll())) return true
+  const found = await api.backendTry<ChangeCandidate[]>('changes.candidates', { comment: comment.id })
+  if (!found.ok || !found.result.length) return true
+  const near = found.result.some((c) => c.near)
+  set({
+    applying: {
+      comment: comment.id,
+      candidates: found.result,
+      // the changes in the comment's own paragraph are ticked to begin with; with none there, none is
+      picked: Object.fromEntries(found.result.map((c) => [c.key, near && c.near])),
+      busy: false,
+    },
+  })
+  return false
+}
+
+export function pickCandidate(key: string, on: boolean): void {
+  set((s) => (s.applying ? { applying: { ...s.applying, picked: { ...s.applying.picked, [key]: on } } } : {}))
+}
+
+export function cancelApplied(): void {
+  set({ applying: null })
+}
+
+/** Tie the ticked changes to the comment and mark it applied. With `rest` "dismiss", the changes left
+ * unticked are not offered again. */
+export async function confirmApplied(setStatus: (id: string) => Promise<void>, rest: 'keep' | 'dismiss' = 'keep'): Promise<void> {
+  const now = get().applying
+  if (!now || now.busy) return
+  set({ applying: { ...now, busy: true } })
+  const keys = now.candidates.filter((c) => now.picked[c.key]).map((c) => c.key)
+  try {
+    if (keys.length) await api.backendCall('changes.attribute', { comment: now.comment, keys })
+    if (rest === 'dismiss') await api.backendCall('changes.dismiss')
+    await setStatus(now.comment)
+  } catch (e) {
+    notify(`Could not record the changes for ${now.comment}: ${message(e)}`)
+  }
+  set({ applying: null })
+  await loadReviews()
+  await refreshHistory()
+}
+
+/** Drop one recorded change from a comment: it was not made for it. */
+export async function forgetChange(comment: string, record: string): Promise<void> {
+  const done = await api.backendTry('changes.forget', { comment, record })
+  if (!done.ok) return notify(`Could not change ${comment}: ${done.message}`)
+  await loadReviews()
+  await refreshHistory()
+}
+
+/** The sentence that says a comment's change was revised again, and for which comment: for its response. */
+export async function noteFor(comment: string): Promise<string> {
+  const got = await api.backendTry<{ note: string }>('changes.note', { comment, buffers: buffers() })
+  return got.ok ? got.result.note : ''
+}
+
+/** What `history.turns` gives for one turn. */
+interface TurnRow {
+  turn: string
+  before: string
+  after: string | null
+  time: string
+  meta: { comment?: string | null; assistant?: string }
+  files: TurnDone['files']
+}
+
+export function showChanges(open = true): void {
+  set({ changesOpen: open })
+  if (!open) return
+  void refreshHistory()
+  void api.backendTry<TurnRow[]>('history.turns', { limit: 12 }).then((got) => {
+    if (!got.ok) return
+    const turns = got.result
+      .filter((t) => t.after && t.files.length)
+      .map((t): TurnDone => ({ turn: t.turn, before: t.before, after: t.after!, files: t.files, comment: t.meta.comment ?? null, recorded: 0 }))
+    set({ turns })
+  })
+}

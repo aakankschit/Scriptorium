@@ -6,12 +6,17 @@ import type { NewPaperState } from './newPaper'
 import type { CiteState, ReferencesState } from './references'
 import type {
   BackendStatus,
+  ChangeCandidate,
+  ChangeState,
+  ChatAbout,
   ChatStatus,
   CommentPlace,
   DoctorReport,
   EnvList,
   GoogleStatus,
+  HistoryStatus,
   Layout,
+  Overlap,
   PaperFormat,
   PaperInfo,
   PythonEnv,
@@ -25,7 +30,10 @@ import type {
   ReviewComment,
   ReviewRound,
   Settings,
+  Touched,
   TroubleKind,
+  TurnDone,
+  UndoResult,
   ZoteroStatus,
 } from '@shared/types'
 
@@ -94,7 +102,7 @@ export interface AppState {
   /** The chat with the assistant about this paper. */
   chat: ChatState
   /** Messages typed while Claude was at work, sent one by one as its turns end. */
-  chatQueue: string[]
+  chatQueue: { text: string; about: ChatAbout }[]
   /** What is in the message box. */
   chatDraft: string
   /** The review comment the next message is about, when a card's button asked for that. */
@@ -148,6 +156,24 @@ export interface AppState {
   references: ReferencesState | null
   /** An edit Claude has asked to make, shown in the editor in place of the file: which ask, which file. */
   proposal: { askId: string; path: string } | null
+  /** Where the paper stands against its last commit; null until the backend has said. */
+  history: HistoryStatus | null
+  /** For each comment with a recorded change: whether it still stands, and what replaced it. */
+  changeStates: Record<string, ChangeState>
+  /** The passages more than one comment has to do with. */
+  overlaps: Overlap[]
+  /** The version the editor compares every file with, and how to name it; null shows the files plain. */
+  compare: { rev: string; label: string } | null
+  /** For an edit the assistant is asking to make: the comments whose changes it would rewrite. */
+  touched: Record<string, Touched[]>
+  /** A comment is being marked applied: the changes it can be tied to, and which are ticked. */
+  applying: { comment: string; candidates: ChangeCandidate[]; picked: Record<string, boolean>; busy: boolean } | null
+  /** A turn is about to be taken back: what would happen to each file. */
+  undoing: { turn: TurnDone; plan: UndoResult; busy: boolean } | null
+  /** The list of what has changed since the last commit is showing. */
+  changesOpen: boolean
+  /** The assistant's latest turns that changed files, as the paper's checkpoints have them: a turn stays undoable after its chat is gone. */
+  turns: TurnDone[]
   quickOpen: boolean
   layout: Layout
   notice: string | null
@@ -267,6 +293,15 @@ export const useStore = create<AppState>(() => ({
   cite: null,
   references: null,
   proposal: null,
+  history: null,
+  changeStates: {},
+  overlaps: [],
+  compare: null,
+  touched: {},
+  applying: null,
+  undoing: null,
+  changesOpen: false,
+  turns: [],
   quickOpen: false,
   layout: DEFAULT_LAYOUT,
   notice: null,

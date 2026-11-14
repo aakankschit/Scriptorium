@@ -202,6 +202,11 @@ describe('what every assistant is started with', () => {
     expect(appPrompt(false)).toMatch(/never edit the Google Doc/)
     expect(appPrompt(false)).toMatch(/\{python\} cells/)
     expect(appPrompt(false)).toMatch(/scriptorium fig run FILE LABEL/)
+    // every assistant is told how to take changes back, and which git commands never to use for it
+    for (const tools of [true, false]) {
+      expect(appPrompt(tools)).toMatch(/scriptorium history undo/)
+      expect(appPrompt(tools)).toMatch(/Never use git checkout, git restore, git reset, git stash or git clean/)
+    }
   })
 
   it('lets through, unasked, only commands that plainly read', () => {
@@ -214,6 +219,13 @@ describe('what every assistant is started with', () => {
     // looking at the figure cells and at the paper's Python is free; running a cell or choosing a Python is asked about
     for (const ok of ['scriptorium fig list sections/_results.qmd', 'scriptorium env', 'scriptorium env list', 'scriptorium env --json', "zsh -lc 'scriptorium env list --json'"]) {
       expect(readOnlyCommand(ok), ok).toBe(true)
+    }
+    // looking at the paper's history is free; taking changes back writes files, and is asked about
+    for (const ok of ['scriptorium history status', 'scriptorium history turns --json', 'scriptorium history changed HEAD', 'scriptorium history show HEAD sections/_results.qmd']) {
+      expect(readOnlyCommand(ok), ok).toBe(true)
+    }
+    for (const no of ['scriptorium history undo', 'scriptorium history undo --dry-run', 'scriptorium history restore HEAD -- a.qmd', 'scriptorium history checkpoint']) {
+      expect(readOnlyCommand(no), no).toBe(false)
     }
     for (const no of ['scriptorium fig run sections/_results.qmd fig-demo', 'scriptorium env use conda:TACTICS', 'scriptorium env use ""', 'scriptorium env; rm x', 'scriptorium fig']) {
       expect(readOnlyCommand(no), no).toBe(false)

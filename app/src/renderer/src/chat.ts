@@ -1,13 +1,14 @@
 /** The assistant in the window: choosing who it is, sending it messages, answering
  * what it asks, and doing for it what its `app` tools ask of the window. */
 
-import type { AppToolName, AssistantId, AssistantInfo, ChatAnswer, ChatEvent, ClaudeAuth, EditPreview } from '@shared/types'
+import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, ChatEvent, ClaudeAuth, EditPreview } from '@shared/types'
 import { notify, openFile, requestRender, saveAll, setLayout } from './actions'
 import { editor } from './editor/controller'
 import { currentAssistant, currentEffort, currentRow, draftMessage, fixMessage, modelRows, usable } from './lib/assistants'
 import { diffLines } from './lib/diff'
 import { addUser, answered, applyEvent, contextLabel, EMPTY_CHAT, withContext, withPast, type ChatContext, type ChatState } from './lib/transcript'
-import { revealComment } from './reviews'
+import { checkTouched, refreshHistory } from './history'
+import { loadReviews, revealComment } from './reviews'
 import { allFiles, get, set } from './store'
 import { unwrapped } from './lib/errors'
 
@@ -160,6 +161,11 @@ export function hideProposal(): void {
 
 function onEvent(event: ChatEvent): void {
   chat((c) => applyEvent(c, event))
+  if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.edits.length) void checkTouched('ask' + event.id, event.ask.edits, turnComment)
+  if (event.type === 'turn') {
+    void loadReviews() // what the turn changed for its comment is in the ledger now
+    void refreshHistory()
+  }
   if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.edits[0]) void showProposal('ask' + event.id, event.ask.edits[0])
   if (event.type === 'ask-closed') endProposal('ask' + event.id)
   if (event.type === 'result' || (event.type === 'phase' && event.phase === 'off')) endProposal()
@@ -184,8 +190,10 @@ export function currentContext(): ChatContext {
   }
 }
 
-/** Say something to the assistant. While it is at work, the message waits its turn. */
-export async function sendChat(text: string, context: ChatContext | null = currentContext()): Promise<void> {
+/** Say something to the assistant. While it is at work, the message waits its turn. `forComment` is the
+ * review comment the message was started from (a card's button): what the turn changes in the text is
+ * recorded as made for it. A comment that is merely selected is context, and claims nothing. */
+export async function sendChat(text: string, context: ChatContext | null = currentContext(), forComment: string | null = get().chatComment): Promise<void> {
   const clean = text.trim()
   if (!clean) return
   showChat()
@@ -200,14 +208,19 @@ export async function sendChat(text: string, context: ChatContext | null = curre
   const full = withContext(clean, context)
   chat((x) => addUser(x, clean, context ? contextLabel(context) : null, busy))
   set({ chatComment: null })
-  if (busy) set((s) => ({ chatQueue: [...s.chatQueue, full] }))
-  else await deliver(full)
+  const about: ChatAbout = { comment: forComment, prompt: clean }
+  if (busy) set((s) => ({ chatQueue: [...s.chatQueue, { text: full, about }] }))
+  else await deliver(full, about)
 }
 
-async function deliver(full: string): Promise<void> {
+/** The comment the turn under way was started from, if it was started from one. */
+let turnComment: string | null = null
+
+async function deliver(full: string, about: ChatAbout): Promise<void> {
+  turnComment = about.comment
   await saveAll() // the assistant reads the files: what is on screen should be what is on disk
   try {
-    await api.chatSend(full)
+    await api.chatSend(full, about)
   } catch (e) {
     chat((c) => applyEvent(c, { type: 'phase', phase: 'off', error: message(e) }))
     dropQueue()
@@ -218,7 +231,7 @@ async function sendNext(): Promise<void> {
   const { chat: c, chatQueue } = get()
   if (c.phase !== 'idle' || !chatQueue.length) return
   set({ chatQueue: chatQueue.slice(1) })
-  await deliver(chatQueue[0])
+  await deliver(chatQueue[0].text, chatQueue[0].about)
 }
 
 /** Messages that were waiting will not be sent: take them out of the chat too. */
@@ -303,17 +316,17 @@ export function askAssistant(commentId: string): void {
 /** Hand a review comment to the assistant to resolve: Claude through its review-walk skill, the others by the steps. */
 export function fixWithAssistant(commentId: string): void {
   const at = editor.cursor()
-  void sendChat(fixMessage(get().assist?.current ?? 'claude', commentId), {
-    file: at?.path ?? get().active,
-    line: null,
-    selection: null,
-    comment: commentId,
-  })
+  void sendChat(
+    fixMessage(get().assist?.current ?? 'claude', commentId),
+    { file: at?.path ?? get().active, line: null, selection: null, comment: commentId },
+    commentId,
+  )
 }
 
 /** Ask the assistant to propose the response to a review comment. It is recorded only when the author agrees. */
 export function draftWithAssistant(commentId: string): void {
-  void sendChat(draftMessage(commentId), { file: get().active, line: null, selection: null, comment: commentId })
+  // a response is being drafted, not the text changed: nothing of this turn is the comment's change
+  void sendChat(draftMessage(commentId), { file: get().active, line: null, selection: null, comment: commentId }, null)
 }
 
 // ---------------------------------------------------------------------------

@@ -15,7 +15,7 @@ import {
   syntaxTree,
 } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
+import { Compartment, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
 import {
   Decoration,
   drawSelection,
@@ -31,6 +31,7 @@ import {
 } from '@codemirror/view'
 import { Tag, tags as t } from '@lezer/highlight'
 import type { MarkdownConfig } from '@lezer/markdown'
+import { lineFirstDiff } from '../lib/lineDiff'
 import { citationExtension, type CitationSource } from './citations'
 import { figureExtension, type FigureSource } from './figures'
 
@@ -289,6 +290,37 @@ const commentField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 })
 
+/** Where a buffer's comparison with another version of its file goes, when one is on. */
+export const compareCompartment = new Compartment()
+
+/** A file compared, as it is typed in, with `original` (an earlier version of it): what was there
+ * is shown struck above what replaced it, with a button that puts it back. */
+export function compareExtension(original: string): Extension {
+  return unifiedMergeView({
+    original,
+    highlightChanges: true,
+    gutter: true,
+    syntaxHighlightDeletions: false,
+    diffConfig: { override: lineFirstDiff },
+    mergeControls: (type, action) => {
+      const button = document.createElement('button')
+      if (type === 'accept') {
+        // "accept" would make the change part of what is compared with: there is nothing to accept here
+        button.hidden = true
+        return button
+      }
+      button.className = 'cm-put-back'
+      button.textContent = 'Put back'
+      button.title = 'Put back what was here'
+      button.onmousedown = (event) => {
+        event.preventDefault()
+        action(event)
+      }
+      return button
+    },
+  })
+}
+
 export interface BufferHooks {
   onDocChange: () => void
   onSelection: () => void
@@ -321,6 +353,7 @@ export function bufferExtensions(path: string, hooks: BufferHooks, figures?: Fig
     matchPlugin(includeMatcher),
     flashField,
     commentField,
+    compareCompartment.of([]),
     figures && /\.(qmd|md|markdown)$/i.test(path) ? figureExtension(figures) : [],
     citations && /\.(qmd|md|markdown)$/i.test(path) ? citationExtension(citations) : [],
     theme,
@@ -349,7 +382,7 @@ export function proposalExtensions(path: string, before: string, onLayout: () =>
     theme,
     EditorState.readOnly.of(true),
     EditorView.editable.of(false),
-    unifiedMergeView({ original: before, mergeControls: false, highlightChanges: true, gutter: true }),
+    unifiedMergeView({ original: before, mergeControls: false, highlightChanges: true, gutter: true, diffConfig: { override: lineFirstDiff } }),
     EditorView.updateListener.of((update) => {
       if (update.geometryChanged || update.heightChanged || update.viewportChanged) onLayout()
     }),

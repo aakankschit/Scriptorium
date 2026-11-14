@@ -94,6 +94,13 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
         { label: 'Record Where Comments Are Now', click: send('locate-comments') },
       ],
     },
+    {
+      label: 'History',
+      submenu: [
+        { label: 'Compare with the Last Commit', accelerator: 'CmdOrCtrl+Shift+D', click: send('compare-last') },
+        { label: 'Show Changes…', click: send('show-changes') },
+      ],
+    },
     { role: 'windowMenu' },
   ]
   return Menu.buildFromTemplate(template)
