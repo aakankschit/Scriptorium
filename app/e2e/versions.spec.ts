@@ -138,6 +138,25 @@ test.describe('Versions: saved when asked, named, pushed, compared and restored'
     await expect(page.locator('.statusbar [data-item="changes"]')).toHaveText('No changes')
   })
 
+  test('in a long file the bars follow the typing once it pauses', async () => {
+    const paper = paperWithIdentity()
+    const long = Array.from({ length: 900 }, (_, i) => `Sentence ${i + 1} of a long results section, long enough to need a pause.`).join('\n\n')
+    writeFileSync(path.join(paper, 'sections/_results.qmd'), `# 2. Results\n\n${long}\n`)
+    git(paper, 'commit', '-qam', 'A long section')
+    edit(paper, 'sections/_results.qmd', 'Sentence 2 of', 'Sentence two of')
+    running = await launch(paper)
+    page = running.page
+    await page.locator('.file-row', { hasText: '_results.qmd' }).click()
+    const bar = page.locator('.cm-change-bars .cm-change-bar')
+    await expect(bar).toHaveCount(1)
+    // a line typed at the top: the bars move with it once typing pauses
+    await page.locator('.cm-content').click()
+    await page.keyboard.press('Meta+ArrowUp')
+    await page.keyboard.type('A line put in.\n')
+    await expect(bar).toHaveCount(2)
+    await expect(page.locator('.cm-change-bar[data-kind="added"]')).toHaveCount(1)
+  })
+
   test('the paper is compared with an earlier version, and put back as it was', async () => {
     const paper = paperWithIdentity()
     const draft = git(paper, 'rev-parse', 'HEAD')

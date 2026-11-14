@@ -5,13 +5,20 @@
  * in both is one character to the comparison). */
 
 import { Compartment, RangeSet, StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
-import { Decoration, EditorView, GutterMarker, WidgetType, gutter, type DecorationSet } from '@codemirror/view'
+import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutter, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { lineChunks, type LineChunk } from '../lib/lineDiff'
 
 export const changeBarsCompartment = new Compartment()
 
 /** Open (or, with null, close) what was there for the stretch of changed lines that starts at line `from` (0-based). */
 const openChunk = StateEffect.define<number | null>()
+/** The comparison made again, after a pause in typing. */
+const setChunks = StateEffect.define<LineChunk[]>()
+
+/** Up to this size a file is compared again on every keystroke; above it, once typing pauses (a long file
+ * that differs a lot from its last version takes some milliseconds to compare, too long for each key). */
+const AT_ONCE = 40_000
+const PAUSE = 250
 
 interface Bars {
   original: string
@@ -141,11 +148,31 @@ function barsField(original: string): StateField<Bars> {
     create: (state) => ({ original, chunks: lineChunks(original, state.doc.toString()), open: null }),
     update(value, tr) {
       let next = value
-      if (tr.docChanged) next = { ...next, chunks: lineChunks(next.original, tr.newDoc.toString()), open: null }
-      for (const e of tr.effects) if (e.is(openChunk)) next = { ...next, open: e.value }
+      if (tr.docChanged) next = { ...next, chunks: tr.newDoc.length <= AT_ONCE ? lineChunks(next.original, tr.newDoc.toString()) : next.chunks, open: null }
+      for (const e of tr.effects) {
+        if (e.is(openChunk)) next = { ...next, open: e.value }
+        if (e.is(setChunks)) next = { ...next, chunks: e.value }
+      }
       return next
     },
     provide: (field) => [
+      ViewPlugin.fromClass(
+        class {
+          timer: ReturnType<typeof setTimeout> | undefined
+          constructor(readonly view: EditorView) {}
+          update(update: ViewUpdate): void {
+            if (!update.docChanged || update.state.doc.length <= AT_ONCE) return
+            clearTimeout(this.timer)
+            this.timer = setTimeout(() => {
+              const { original } = this.view.state.field(field)
+              this.view.dispatch({ effects: setChunks.of(lineChunks(original, this.view.state.doc.toString())) })
+            }, PAUSE)
+          }
+          destroy(): void {
+            clearTimeout(this.timer)
+          }
+        },
+      ),
       EditorView.decorations.compute([field], (state) => decorations(state, state.field(field))),
       gutter({
         class: 'cm-change-bars',
