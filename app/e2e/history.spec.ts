@@ -50,7 +50,7 @@ test.describe('History: what a turn changed, and what was changed for each comme
   test('a turn’s changes are listed under it, compared with before it, and taken back', async () => {
     await open()
     const head = git(paper, 'rev-parse', 'HEAD')
-    await expect(page.locator('.statusbar .status-button', { hasText: 'No changes' })).toBeVisible()
+    await expect(page.locator('.statusbar [data-item="changes"]', { hasText: 'No changes' })).toBeVisible()
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
     await send('edit sections/_results.qmd: every library => all six libraries')
     await ask().getByRole('button', { name: 'Accept' }).click()
@@ -60,7 +60,7 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await expect(turn.locator('.hist-file')).toContainText('sections/_results.qmd')
     await expect(turn.locator('.hist-file')).toContainText('+1 −1')
     expect(results()).toContain('all six libraries')
-    await expect(page.locator('.statusbar .status-button')).toHaveText('1 file changed')
+    await expect(page.locator('.statusbar [data-item="changes"]')).toHaveText('1 file changed')
 
     // Review: the file as it is, compared with how it was before the turn; one change can be put back
     await turn.getByRole('button', { name: 'Review' }).click()
@@ -83,7 +83,7 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await expect(turn.locator('.turn-undone')).toContainText('sections/_results.qmd')
     expect(results()).toContain('every library')
     await expect(page.locator('.cm-content')).toContainText('The advantage held on every library in the panel.')
-    await expect(page.locator('.statusbar .status-button')).toHaveText('No changes')
+    await expect(page.locator('.statusbar [data-item="changes"]')).toHaveText('No changes')
     await expect(turn.getByRole('button', { name: 'Undo' })).toHaveCount(0)
 
     // the author's own git state never noticed any of it
@@ -109,7 +109,7 @@ test.describe('History: what a turn changed, and what was changed for each comme
     expect(results()).toContain('all six libraries') // an edit like any other: on disk once it is saved
     await menu(running.app, 'save')
     await expect.poll(results).toContain('every library')
-    await expect(page.locator('.statusbar .status-button')).toHaveText('No changes')
+    await expect(page.locator('.statusbar [data-item="changes"]')).toHaveText('No changes')
   })
 
   test('a change made for one comment and then replaced for another is shown on both, in the reply, and before it happens', async () => {
@@ -172,7 +172,7 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await menu(running.app, 'save')
     await expect.poll(results).toContain('Hand-made sentence')
     // the section, and the ledger's two files now that WJ1.01 is applied
-    await expect(page.locator('.statusbar .status-button')).toHaveText('3 files changed')
+    await expect(page.locator('.statusbar [data-item="changes"]')).toHaveText('3 files changed')
 
     await page.locator('.comment-row', { hasText: 'WJ1.03' }).click()
     await card('WJ1.03').getByRole('button', { name: 'Applied', exact: true }).click()
@@ -214,7 +214,7 @@ test.describe('History: what a turn changed, and what was changed for each comme
       expect(results()).toContain('all six libraries')
 
       // the turn is in the paper's own record too: the Changes list offers it after the chat is gone
-      await page.locator('.statusbar .status-button').click()
+      await page.locator('.statusbar [data-item="changes"]').click()
       const changes = page.getByRole('dialog', { name: 'Changes' })
       await expect(changes.locator('.turn-row')).toHaveCount(1)
       await expect(changes.locator('.turn-row')).toContainText('sections/_results.qmd')

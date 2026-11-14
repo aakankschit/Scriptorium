@@ -60,3 +60,44 @@ export function lineFirstDiff(a: string, b: string): readonly Change[] {
   }
   return out
 }
+
+/** Lines that differ between two texts: each stretch as line numbers from 0, `to` not included. A
+ * stretch with nothing on one side is lines added (`fromA === toA`) or taken out (`fromB === toB`). */
+export interface LineChunk {
+  fromA: number
+  toA: number
+  fromB: number
+  toB: number
+}
+
+export function lineChunks(a: string, b: string): LineChunk[] {
+  if (a === b) return []
+  // a file that was empty (or not there): every line is added
+  if (a === '') return [{ fromA: 0, toA: 0, fromB: 0, toB: b.split('\n').length }]
+  const la = a.split('\n')
+  const lb = b.split('\n')
+  const names = new Map<string, number>()
+  const encode = (lines: string[]): string | null => {
+    let out = ''
+    for (const line of lines) {
+      let n = names.get(line)
+      if (n === undefined) names.set(line, (n = names.size))
+      const code = n + 0x20
+      if (code >= 0xd800) return null
+      out += String.fromCharCode(code)
+    }
+    return out
+  }
+  const ea = encode(la)
+  const eb = encode(lb)
+  if (ea === null || eb === null) {
+    // too many different lines to name: one stretch from the first line that differs to the last
+    let start = 0
+    while (start < la.length && start < lb.length && la[start] === lb[start]) start++
+    let ea2 = la.length
+    let eb2 = lb.length
+    while (ea2 > start && eb2 > start && la[ea2 - 1] === lb[eb2 - 1]) ea2--, eb2--
+    return [{ fromA: start, toA: ea2, fromB: start, toB: eb2 }]
+  }
+  return diff(ea, eb, WHOLE).map((c) => ({ fromA: c.fromA, toA: c.toA, fromB: c.fromB, toB: c.toB }))
+}

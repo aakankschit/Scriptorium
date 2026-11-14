@@ -21,6 +21,7 @@ let rememberTimer: ReturnType<typeof setTimeout> | undefined
 let draftTimer: ReturnType<typeof setTimeout> | undefined
 
 import { compareOpened, loadHistory, refreshHistorySoon, showChanges, toggleCompareWithLast } from './history'
+import { openPicker, openPush, openSave, showHistory } from './versions'
 
 function message(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e)
@@ -448,6 +449,18 @@ async function onMenu(action: MenuAction): Promise<void> {
       break
     case 'show-changes':
       if (phase === 'ready') showChanges(true)
+      break
+    case 'compare-with':
+      if (phase === 'ready') void openPicker()
+      break
+    case 'save-version':
+      if (phase === 'ready') void openSave()
+      break
+    case 'push-versions':
+      if (phase === 'ready') void openPush()
+      break
+    case 'show-history':
+      if (phase === 'ready') showHistory()
       break
     case 'show-reply':
       if (phase === 'ready' && get().rounds.length) showReply()

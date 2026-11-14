@@ -827,6 +827,84 @@ export interface Touched {
   new: string
 }
 
+/** One state of a passage, oldest first (`changes.layers`): before any recorded change, then after each. */
+export interface Layer {
+  /** The comment the change was made for; null for the text before the first change. */
+  comment: string | null
+  record: string | null
+  at: string | null
+  by: string | null
+  file: string
+  /** The passage as it read then: a little context, the words, a little context. */
+  text: string
+  old: string
+  new: string
+  /** Whether this layer's words are in the text now. */
+  state: ChangeStanding | 'revised' | null
+  line: number | null
+}
+
+/** A commit on the author's branch, as the window names it. */
+export interface VersionInfo {
+  sha: string
+  short: string
+  subject: string
+  time: string
+}
+
+/** What `versions.save` made. */
+export interface SavedVersion extends VersionInfo {
+  branch: string | null
+  files: string[]
+  tag: string | null
+}
+
+/** One entry of the paper's history (`versions.timeline`), newest first. */
+export interface TimelineEntry {
+  kind: 'version' | 'turn' | 'restore' | 'send'
+  /** A commit or checkpoint, as `history.text` and `history.restore` take it. */
+  rev: string
+  time: string
+  title: string
+  files: string[]
+  // a version
+  short?: string
+  author?: string
+  tags?: string[]
+  pushed?: boolean | null
+  // a turn
+  before?: string
+  assistant?: string | null
+  comment?: string | null
+  // a send
+  to?: string[]
+  id?: string
+}
+
+/** Where the branch stands against its remote (`versions.remote`). */
+export interface RemoteStatus {
+  ok: boolean
+  why: string | null
+  branch: string | null
+  remote: string | null
+  upstream: string | null
+  url: string | null
+  /** Versions not pushed; null with no upstream. */
+  ahead: number | null
+  behind: number | null
+  unpushed: VersionInfo[]
+  last_version: VersionInfo | null
+  fetched: boolean
+  fetch_error: string | null
+}
+
+/** A version the editor can compare with (`versions.targets`). */
+export interface CompareTarget {
+  rev: string
+  label: string
+  kind: 'version' | 'turn' | 'send' | 'named' | 'other'
+}
+
 /** What the window knows before any chat: who can be talked to, who is chosen, and how Claude signs in. */
 export interface ChatStatus {
   current: AssistantId
@@ -1093,7 +1171,11 @@ export type MenuAction =
   | 'show-references'
   | 'refresh-references'
   | 'compare-last'
+  | 'compare-with'
   | 'show-changes'
+  | 'save-version'
+  | 'push-versions'
+  | 'show-history'
 
 /** One key for each thing rendered: a document in a format, and for a PDF set as a journal, in which. */
 export const renderKey = (job: RenderJob): string =>

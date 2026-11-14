@@ -23,6 +23,7 @@ import { unwrapped } from './lib/errors'
 import { turnUndone } from './lib/transcript'
 import { loadReviews } from './reviews'
 import { allFiles, get, set } from './store'
+import { refreshVersions, resetVersions } from './versions'
 
 const api = window.api
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -39,10 +40,28 @@ function buffers(): Record<string, string> {
   return Object.fromEntries(Object.entries(drafts).filter(([path]) => dirty[path]))
 }
 
+/** The last version the change bars were drawn against. */
+let barsHead: string | null | undefined
+
+/** Draw the bars beside the lines of `path` that changed since the last version. */
+async function loadBaseline(path: string): Promise<void> {
+  const head = get().history?.ok ? (get().history?.head?.sha ?? null) : null
+  if (!head) return editor.setBaseline(path, null)
+  const got = await api.backendTry<{ text: string | null }>('history.text', { rev: head, path })
+  if (got.ok && editor.has(path)) editor.setBaseline(path, got.result.text ?? '')
+}
+
+function loadBaselines(): void {
+  barsHead = get().history?.ok ? (get().history?.head?.sha ?? null) : null
+  for (const path of editor.paths()) void loadBaseline(path).catch(() => {})
+}
+
 export function resetHistory(): void {
   clearTimeout(timer)
+  barsHead = undefined
   seq++
   set({ history: null, changeStates: {}, overlaps: [], compare: null, touched: {}, applying: null, undoing: null, changesOpen: false, turns: [] })
+  resetVersions()
 }
 
 /** A paper was opened: from here on, what changes in it can be tied to a comment. */
@@ -71,6 +90,10 @@ export async function refreshHistory(): Promise<void> {
     changeStates: states.ok ? states.result : s.changeStates,
     overlaps: overlaps.ok ? overlaps.result : s.overlaps,
   }))
+  if (status.ok && status.result.ok) refreshVersions()
+  // a version saved here or in Terminal: the bars are drawn against it from now on
+  const head = get().history?.ok ? (get().history?.head?.sha ?? null) : null
+  if (status.ok && head !== barsHead) loadBaselines()
 }
 
 export function refreshHistorySoon(delay = 600): void {
@@ -100,6 +123,7 @@ export async function compareWith(rev: string, label: string): Promise<void> {
 export function compareOpened(path: string): void {
   const now = get().compare
   if (now && !editor.comparing(path)) void compareFile(path, now.rev)
+  if (barsHead !== undefined) void loadBaseline(path).catch(() => {})
 }
 
 export function endCompare(): void {
@@ -110,7 +134,7 @@ export function endCompare(): void {
 /** Show or stop showing what has changed since the last commit. */
 export function toggleCompareWithLast(): void {
   if (get().compare) endCompare()
-  else if (get().history?.head) void compareWith('HEAD', 'the last commit')
+  else if (get().history?.head) void compareWith('HEAD', 'the last version')
   else notify(get().history?.why ?? 'This paper has no commit to compare with yet.', 'info')
 }
 

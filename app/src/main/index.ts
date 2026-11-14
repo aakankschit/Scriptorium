@@ -625,6 +625,12 @@ function registerIpc(): void {
   ipcMain.handle('reply:diff', (event, round: string, rebuild: boolean) =>
     answer(sessionOf(event.sender).replyDiff(round, !!rebuild)),
   )
+  ipcMain.handle('versions:diff', (event, rev: string, rebuild: boolean) => answer(sessionOf(event.sender).versionDiff(String(rev), !!rebuild)))
+  ipcMain.handle('shell:open', async (_event, file: string) => {
+    // a test's window opens nothing over whoever is at the computer
+    if (quiet) (globalThis as { scriptoriumOpened?: string }).scriptoriumOpened = String(file)
+    else await shell.openPath(String(file))
+  })
   ipcMain.handle('google:pick-client', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     const options = {

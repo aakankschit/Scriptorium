@@ -53,6 +53,11 @@ const api = {
   /** The MANIFEST.txt of a submission bundle the backend has written. */
   exportManifest: (folder: string): Promise<string> => ipcRenderer.invoke('export:manifest', folder),
   showInFinder: (file: string): Promise<void> => ipcRenderer.invoke('shell:show', file),
+  /** Open a file in the program the Mac opens it with (a PDF in Preview). */
+  openFile: (file: string): Promise<void> => ipcRenderer.invoke('shell:open', file),
+  /** The marked-up PDF of what changed since a version. */
+  versionDiff: (rev: string, rebuild = false): Promise<BackendAnswer<{ pdf: string | null; label: string; same?: boolean }>> =>
+    ipcRenderer.invoke('versions:diff', rev, rebuild),
   /** What the backend prints while it works on a slow call. */
   onBackendLog: (fn: (text: string) => void) => on('backend:log', fn),
   /** What a new paper can be asked for: the templates, the defaults, the conda environments here. */

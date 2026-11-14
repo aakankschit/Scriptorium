@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { diff } from '@codemirror/merge'
-import { lineFirstDiff } from '../src/renderer/src/lib/lineDiff'
+import { lineChunks, lineFirstDiff } from '../src/renderer/src/lib/lineDiff'
 
 /** Apply the changes to `a`: what comes out must be `b`, or the changes do not describe the difference. */
 function apply(a: string, b: string, changes: readonly { fromA: number; toA: number; fromB: number; toB: number }[]): string {
@@ -60,5 +60,25 @@ describe('lineFirstDiff', () => {
     expect(apply(a, b, changes)).toBe(b)
     expect(changes).toHaveLength(1)
     expect(b.slice(changes[0].fromB, changes[0].toB)).toBe('co')
+  })
+})
+
+describe('the lines that differ, for the bars beside them', () => {
+  const lines = (n: number): string[] => Array.from({ length: n }, (_, i) => `Line ${i + 1} of a long section, with words.`)
+  it('names each stretch of changed lines on both sides', () => {
+    const a = lines(400)
+    const b = [...a]
+    b[9] = 'Line 10 changed.'
+    b.splice(200, 0, 'A line put in.')
+    b.splice(351, 2) // two lines taken out (after the one put in, the old 351 and 352)
+    expect(lineChunks(a.join('\n'), b.join('\n'))).toEqual([
+      { fromA: 9, toA: 10, fromB: 9, toB: 10 },
+      { fromA: 200, toA: 200, fromB: 200, toB: 201 },
+      { fromA: 350, toA: 352, fromB: 351, toB: 351 },
+    ])
+  })
+  it('finds nothing in the same text, and everything in a new file', () => {
+    expect(lineChunks('a\nb\n', 'a\nb\n')).toEqual([])
+    expect(lineChunks('', 'a\nb')).toEqual([{ fromA: 0, toA: 0, fromB: 0, toB: 2 }])
   })
 })

@@ -3603,3 +3603,303 @@ section[aria-label='Preview'] > .dock-bar {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------------------------------------------------------------------------
+   Versions: Save a Version, Push, the History list, Compare With, layers
+   --------------------------------------------------------------------------- */
+.status-item[data-status='busy'] {
+  color: var(--warn-text);
+}
+.status-button:disabled {
+  cursor: default;
+}
+.status-button:disabled:hover {
+  text-decoration: none;
+}
+.version-summary {
+  resize: vertical;
+  min-height: 52px;
+  line-height: 1.45;
+}
+.version-file {
+  align-items: center;
+  cursor: pointer;
+}
+.version-file input {
+  margin: 0;
+}
+.version-error {
+  margin: 8px 0 0;
+  padding: 7px 9px;
+  border-left: 3px solid var(--danger);
+  border-radius: 4px;
+  background: var(--warn-bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hist-body code,
+.version-error code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.pick-row {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 5px;
+  text-align: left;
+  font-size: 13px;
+}
+.pick-row:hover,
+.pick-row:focus-visible {
+  background: var(--bg-hover);
+}
+.history-section .side-body {
+  padding-bottom: 6px;
+}
+.hist-scope {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px 6px;
+}
+.hist-scope .chip-button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.version-dialog .dialog-foot .button {
+  white-space: nowrap;
+}
+.hist-entry {
+  border-left: 2px solid transparent;
+}
+.hist-entry[data-kind='version'] {
+  border-left-color: var(--accent);
+}
+.hist-entry[data-kind='send'] {
+  border-left-color: var(--ok);
+}
+.hist-entry[data-kind='turn'] {
+  border-left-color: var(--border-strong);
+}
+.hist-entry[data-open] {
+  background: var(--bg-raised);
+}
+.hist-entry-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 10px 3px 8px;
+  text-align: left;
+  font-size: 12px;
+}
+.hist-entry-row:hover {
+  background: var(--bg-hover);
+}
+.hist-kind {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.hist-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hist-for {
+  color: var(--text-dim);
+}
+.hist-when {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+.hist-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 0 10px 3px 8px;
+}
+.hist-tag {
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.hist-tag.quiet {
+  border-style: dashed;
+  color: var(--text-dim);
+}
+.hist-entry-body {
+  padding: 2px 10px 8px 8px;
+  font-size: 12px;
+}
+.hist-meta,
+.hist-files {
+  color: var(--text-dim);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.hist-files {
+  font-family: var(--font-mono);
+  margin-top: 2px;
+}
+.hist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.hist-name {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+}
+.hist-name .np-input {
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.hist-more {
+  margin: 4px 10px 0;
+  font-size: 12px;
+}
+.layer {
+  margin-bottom: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.layer[data-now] {
+  border-color: var(--ok);
+}
+.layer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+.layer-title {
+  font-weight: 500;
+}
+.layer-meta {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.layer-text {
+  font-family: var(--font-prose);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.layer-words {
+  background: rgba(44, 154, 82, 0.2);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.layer-words.old {
+  background: rgba(220, 70, 60, 0.14);
+}
+/* bars beside the lines changed since the last version */
+.cm-editor .cm-change-bars {
+  width: 7px;
+  cursor: pointer;
+}
+.cm-editor .cm-change-bars .cm-gutterElement {
+  padding: 0 2px 0 1px;
+}
+.cm-change-bar {
+  width: 3px;
+  height: 100%;
+  border-radius: 1px;
+}
+.cm-change-bar[data-kind='added'] {
+  background: var(--ok);
+}
+.cm-change-bar[data-kind='changed'] {
+  background: var(--accent);
+}
+.cm-change-bar[data-kind='deleted'] {
+  width: 0;
+  height: 0;
+  margin-top: -3px;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid var(--danger);
+  border-radius: 0;
+}
+.cm-change-bars .cm-gutterElement:hover .cm-change-bar {
+  filter: brightness(1.25);
+}
+.cm-editor .cm-was-there {
+  margin: 2px 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+.cm-was-there-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 9px;
+  color: var(--text-dim);
+}
+.cm-was-there-head button {
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font: 11px/1.6 var(--font-ui);
+  cursor: pointer;
+}
+.cm-was-there-head button:hover {
+  background: var(--bg-hover);
+}
+.cm-was-there-text {
+  padding: 4px 9px 6px;
+  border-top: 1px solid var(--border);
+  background: rgba(220, 70, 60, 0.08);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  text-decoration: line-through;
+  text-decoration-color: rgba(220, 70, 60, 0.5);
+}
+/* words changed for a review comment that still stand, with the comment's ID after them */
+.cm-comment-change {
+  border-bottom: 1.5px dotted var(--ok);
+}
+.cm-editor .cm-change-chip {
+  margin: 0 1px 0 2px;
+  padding: 0 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--text-dim);
+  font: 9.5px/1.4 var(--font-mono);
+  vertical-align: 2px;
+  cursor: pointer;
+}
+.cm-editor .cm-change-chip:hover {
+  color: var(--text);
+  border-color: var(--ok);
+}
+.touched-actions {
+  margin-top: 2px;
+}

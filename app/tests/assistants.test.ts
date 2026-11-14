@@ -206,6 +206,8 @@ describe('what every assistant is started with', () => {
     for (const tools of [true, false]) {
       expect(appPrompt(tools)).toMatch(/scriptorium history undo/)
       expect(appPrompt(tools)).toMatch(/Never use git checkout, git restore, git reset, git stash or git clean/)
+      expect(appPrompt(tools)).toMatch(/scriptorium history save, name or push only when the author asks you to/)
+      expect(appPrompt(tools)).toMatch(/scriptorium history diff REV/)
     }
   })
 
@@ -221,10 +223,11 @@ describe('what every assistant is started with', () => {
       expect(readOnlyCommand(ok), ok).toBe(true)
     }
     // looking at the paper's history is free; taking changes back writes files, and is asked about
-    for (const ok of ['scriptorium history status', 'scriptorium history turns --json', 'scriptorium history changed HEAD', 'scriptorium history show HEAD sections/_results.qmd']) {
+    for (const ok of ['scriptorium history status', 'scriptorium history turns --json', 'scriptorium history changed HEAD', 'scriptorium history show HEAD sections/_results.qmd', 'scriptorium history versions', 'scriptorium history versions sections/_results.qmd --json', 'scriptorium history diff sent/2026-11-05 -- sections/_results.qmd', 'scriptorium history comment WJ3.08', 'scriptorium history remote', 'scriptorium history remote --json']) {
       expect(readOnlyCommand(ok), ok).toBe(true)
     }
-    for (const no of ['scriptorium history undo', 'scriptorium history undo --dry-run', 'scriptorium history restore HEAD -- a.qmd', 'scriptorium history checkpoint']) {
+    // versions are the author's: saving, naming, pushing and asking the remote are asked about
+    for (const no of ['scriptorium history undo', 'scriptorium history undo --dry-run', 'scriptorium history restore HEAD -- a.qmd', 'scriptorium history checkpoint', 'scriptorium history save -m x', 'scriptorium history name HEAD submitted', 'scriptorium history push', 'scriptorium history remote --fetch']) {
       expect(readOnlyCommand(no), no).toBe(false)
     }
     for (const no of ['scriptorium fig run sections/_results.qmd fig-demo', 'scriptorium env use conda:TACTICS', 'scriptorium env use ""', 'scriptorium env; rm x', 'scriptorium fig']) {

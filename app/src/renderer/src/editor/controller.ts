@@ -5,7 +5,8 @@ import { EditorSelection, EditorState, type StateEffect, type Text } from '@code
 import { EditorView } from '@codemirror/view'
 import { insertCitation } from '../lib/citations'
 import { countUnknown, refreshCitations, type CitationSource } from './citations'
-import { bufferExtensions, compareCompartment, compareExtension, flashLine, proposalExtensions, setCommentMarks, type CommentMark } from './extensions'
+import { bufferExtensions, compareCompartment, compareExtension, flashLine, proposalExtensions, setChangeMarks, setCommentMarks, type ChangeMark, type CommentMark } from './extensions'
+import { changeBars, changeBarsCompartment } from './changeBars'
 import { refreshFigures, type FigureSource } from './figures'
 
 export interface CursorInfo {
@@ -36,6 +37,8 @@ export class EditorController {
   private proposalListeners = new Set<Listener<string | null>>()
   /** The files whose buffers are compared with another version. */
   private compared = new Map<string, boolean>()
+  /** Each file's text at the last version, for the bars beside the lines changed since; null for none. */
+  private baselines = new Map<string, string | null>()
   /** Where each file's buffer reads its cell runs and figure pictures from. */
   private figureSource: ((path: string) => FigureSource) | null = null
   /** Where Markdown buffers read the paper's references. */
@@ -172,11 +175,26 @@ export class EditorController {
   compare(path: string, original: string | null): void {
     const state = this.state(path)
     if (!state) return
-    const effects = compareCompartment.reconfigure(original === null ? [] : compareExtension(original))
+    // while it is compared, the comparison says it all: no bars beside it
+    const effects = [
+      compareCompartment.reconfigure(original === null ? [] : compareExtension(original)),
+      changeBarsCompartment.reconfigure(original === null ? changeBars(this.baselines.get(path) ?? null) : []),
+    ]
     if (path === this.current && this.view && !this.proposal) this.view.dispatch({ effects })
     else this.buffers.set(path, state.update({ effects }).state)
     this.compared.set(path, original !== null)
     if (path === this.current) this.emitLayout()
+  }
+
+  /** The file's text at the last version (null: there is none): bars mark the lines changed since. */
+  setBaseline(path: string, original: string | null): void {
+    const state = this.state(path)
+    if (!state || (this.baselines.has(path) && this.baselines.get(path) === original)) return
+    this.baselines.set(path, original)
+    if (this.compared.get(path)) return
+    const effects = changeBarsCompartment.reconfigure(changeBars(original))
+    if (path === this.current && this.view && !this.proposal) this.view.dispatch({ effects })
+    else this.buffers.set(path, state.update({ effects }).state)
   }
 
   /** Whether a file's buffer is being compared with another version. */
@@ -206,6 +224,11 @@ export class EditorController {
   /** Mark the lines of the showing file that comments are about. */
   setCommentMarks(marks: CommentMark[]): void {
     this.view?.dispatch({ effects: setCommentMarks.of(marks) })
+  }
+
+  /** Mark the words of the showing file that were changed for a comment and still stand. */
+  setChangeMarks(path: string, marks: ChangeMark[]): void {
+    if (this.view && path === this.current && !this.proposal) this.view.dispatch({ effects: setChangeMarks.of(marks) })
   }
 
   /** How far down the document each line starts, in pixels; null with no file showing. */
@@ -283,6 +306,7 @@ export class EditorController {
     this.saved.delete(path)
     this.scrolls.delete(path)
     this.compared.delete(path)
+    this.baselines.delete(path)
     if (this.current === path) {
       this.current = null
       this.view?.setState(EditorState.create({ doc: '' }))
@@ -337,6 +361,19 @@ export class EditorController {
     this.saved.set(path, tr.state.doc)
     if (path === this.current && this.view && !this.proposal) this.view.dispatch(tr)
     else this.buffers.set(path, tr.state)
+  }
+
+  /** Replace `from`–`to` of a file's buffer with `insert`, as one edit that Undo takes back. */
+  replaceRange(path: string, from: number, to: number, insert: string): boolean {
+    const state = this.state(path)
+    if (!state || from < 0 || to > state.doc.length || from > to) return false
+    const spec = { changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length), scrollIntoView: true, userEvent: 'input' }
+    if (path === this.current && this.view && !this.proposal) this.view.dispatch(spec)
+    else {
+      this.buffers.set(path, state.update(spec).state)
+      this.changeListeners.forEach((fn) => fn(path))
+    }
+    return true
   }
 
   /** Move the cursor to a line of the file that is showing, and bring it into view. */

@@ -11,25 +11,30 @@ import type {
   ChatAbout,
   ChatStatus,
   CommentPlace,
+  CompareTarget,
   DoctorReport,
   EnvList,
   GoogleStatus,
   HistoryStatus,
+  Layer,
   Layout,
   Overlap,
   PaperFormat,
   PaperInfo,
   PythonEnv,
   RefIndex,
+  RemoteStatus,
   RenderJob,
   RenderFormat,
   RenderState,
   ReplyPerson,
   ReplyRound,
   ReplyThread,
+  RestoreResult,
   ReviewComment,
   ReviewRound,
   Settings,
+  TimelineEntry,
   Touched,
   TroubleKind,
   TurnDone,
@@ -174,6 +179,25 @@ export interface AppState {
   changesOpen: boolean
   /** The assistant's latest turns that changed files, as the paper's checkpoints have them: a turn stays undoable after its chat is gone. */
   turns: TurnDone[]
+  /** Where the branch stands against its remote: what is not pushed, when the last version was saved. */
+  remote: RemoteStatus | null
+  /** The Save a Version dialog, while it is open. */
+  saving: { message: string; picked: Record<string, boolean>; name: string; busy: boolean; error: string | null } | null
+  /** The Push dialog, while it is open. */
+  pushing: { busy: boolean; checking: boolean; error: string | null } | null
+  /** The paper's history, newest first, for the whole paper or the file in front. */
+  timeline: TimelineEntry[]
+  timelineScope: 'paper' | 'file'
+  /** The History section of the sidebar is open: its list is kept up to date. */
+  historyOpen: boolean
+  /** The version a marked-up PDF of the changes since is being built for. */
+  diffing: string | null
+  /** The Compare With dialog, while it is open: what the editor can be compared with. */
+  picking: { targets: CompareTarget[]; loading: boolean } | null
+  /** The whole paper is about to be put back as it was at a version: what would happen to each file. */
+  restoring: { rev: string; label: string; plan: RestoreResult; busy: boolean } | null
+  /** A passage's states, oldest first, while they are shown. */
+  layers: { comment: string; layers: Layer[]; loading: boolean; error: string | null } | null
   quickOpen: boolean
   layout: Layout
   notice: string | null
@@ -302,6 +326,16 @@ export const useStore = create<AppState>(() => ({
   undoing: null,
   changesOpen: false,
   turns: [],
+  remote: null,
+  saving: null,
+  pushing: null,
+  timeline: [],
+  timelineScope: 'paper',
+  historyOpen: false,
+  diffing: null,
+  picking: null,
+  restoring: null,
+  layers: null,
   quickOpen: false,
   layout: DEFAULT_LAYOUT,
   notice: null,

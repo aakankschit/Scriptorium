@@ -19,10 +19,13 @@ import {
   reviewTurn,
   showChanges,
 } from '../history'
+import { draftWithAssistant } from '../chat'
 import { currentAssistant } from '../lib/assistants'
 import { applyChosen, revealComment, updateComment } from '../reviews'
 import { allFiles, get, useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
+import { CompareOtherButton } from './VersionParts'
+import { openSave, showLayers } from '../versions'
 import { CloseIcon } from './icons'
 
 function count(n: number, noun: string): string {
@@ -136,6 +139,11 @@ export function TouchedWarning({ askId }: { askId: string }) {
             : <Change old={t.old} now={t.new} />
           </div>
           {t.response && <div className="touched-response">Your response there: “{t.response}”</div>}
+          <div className="touched-actions">
+            <button className="link" title={`Open ${t.id} again, to look at its response once this edit is in`} onClick={() => void updateComment(t.id, { status: 'open' })}>
+              reopen {t.id}
+            </button>
+          </div>
         </div>
       ))}
     </div>
@@ -237,11 +245,20 @@ export function CommentChanges({ comment }: { comment: ReviewComment }) {
                   show {r.replaced_by}
                 </button>
               )}
+              {r.state !== 'stands' && comment.status !== 'open' && (
+                <button className="link" title="Its change no longer stands as made: open the comment again, to decide what to do" onClick={() => void updateComment(comment.id, { status: 'open' })}>
+                  reopen
+                </button>
+              )}
             </div>
             <Change old={r.old} now={r.new} />
             <div className="card-changed-foot">
               {r.by === 'hand' ? 'by hand' : 'by ' + r.by}
               {r.line ? ` · ${r.file}:${r.line}` : ` · ${r.file}`}
+              {' · '}
+              <button className="link" title="This passage as it read before each change made to it, whichever comment it was for" onClick={() => void showLayers(comment.id, r.id)}>
+                layers
+              </button>
               {' · '}
               <button
                 className="link quiet"
@@ -295,6 +312,12 @@ export function ReplyFlag({ comment }: { comment: ReviewComment }) {
           show {id}
         </button>
       ))}
+      <button className="link" title="This passage as it read before each change made to it" onClick={() => void showLayers(comment.id)}>
+        show layers
+      </button>
+      <button className="chip-button" title="Ask the assistant for a response that fits the text as it is now" onClick={() => draftWithAssistant(comment.id)}>
+        Draft a new response
+      </button>
       {!/revised again later/.test(comment.response ?? '') && (
         <button className="chip-button" disabled={busy} title="Add a sentence saying the passage was revised again, and for which comment. You can edit it." onClick={() => void add()}>
           Add a note to the response
@@ -421,12 +444,13 @@ export function CompareBanner({ path }: { path: string }) {
           Restore this file…
         </button>
       )}
+      <CompareOtherButton />
       <button onClick={endCompare}>Stop comparing</button>
     </div>
   )
 }
 
-/** In the status bar: how many files have changed since the last commit. */
+/** In the status bar: how many files have changed since the last version. */
 export function HistoryStatusItem() {
   const history = useStore((s) => s.history)
   if (!history) return null
@@ -439,7 +463,7 @@ export function HistoryStatusItem() {
   }
   const n = history.changed.length
   return (
-    <button className="status-item status-button" title="What has changed since the last commit" onClick={() => showChanges(true)}>
+    <button className="status-item status-button" data-item="changes" title="What has changed since the last version" onClick={() => showChanges(true)}>
       {n ? `${count(n, 'file')} changed` : 'No changes'}
     </button>
   )
@@ -470,8 +494,8 @@ export function ChangesDialog() {
         <div className="dialog-body hist-body">
           <p className="np-hint">
             {head
-              ? `Since the last commit${history.branch ? ' on ' + history.branch : ''}: “${head.subject}” (${head.short}, ${head.time.slice(0, 10)}).`
-              : 'This paper has no commit yet: every file counts as new.'}
+              ? `Since the last version${history.branch ? ' on ' + history.branch : ''}: “${head.subject}” (${head.short}, ${head.time.slice(0, 10)}).`
+              : 'This paper has no version yet: every file counts as new.'}
           </p>
           {history.changed.length === 0 && <p>Nothing has changed.</p>}
           {history.changed.map((file) => (
@@ -505,11 +529,16 @@ export function ChangesDialog() {
               className="button"
               onClick={() => {
                 if (comparing) endCompare()
-                else void compareWith('HEAD', 'the last commit')
+                else void compareWith('HEAD', 'the last version')
                 close()
               }}
             >
-              {comparing ? 'Stop Comparing' : 'Compare with the Last Commit'}
+              {comparing ? 'Stop Comparing' : 'Compare with the Last Version'}
+            </button>
+          )}
+          {history.changed.length > 0 && (
+            <button className="button" onClick={() => (close(), void openSave())}>
+              Save a Version…
             </button>
           )}
           <button className="button primary" onClick={close}>

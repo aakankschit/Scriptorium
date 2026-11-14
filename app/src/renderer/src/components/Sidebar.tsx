@@ -1,4 +1,5 @@
 import { Overlaps } from './HistoryParts'
+import { HistorySection } from './VersionParts'
 import { useMemo, useState, type ReactNode } from 'react'
 import { currentDocument, openFile } from '../actions'
 import { revealComment, setCommentFilter } from '../reviews'
@@ -185,6 +186,7 @@ export function Sidebar() {
           <Reviews />
         </Section>
       )}
+      <HistorySection />
       <Section title="Outline" grow>
         <Outline />
       </Section>

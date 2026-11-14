@@ -53,6 +53,9 @@ const READ_ONLY = [
   'Bash(scriptorium history list:*)',
   'Bash(scriptorium history changed:*)',
   'Bash(scriptorium history show:*)',
+  'Bash(scriptorium history versions:*)',
+  'Bash(scriptorium history diff:*)',
+  'Bash(scriptorium history comment:*)',
 ]
 
 

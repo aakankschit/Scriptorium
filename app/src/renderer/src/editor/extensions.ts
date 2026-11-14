@@ -26,12 +26,14 @@ import {
   lineNumbers,
   MatchDecorator,
   ViewPlugin,
+  WidgetType,
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view'
 import { Tag, tags as t } from '@lezer/highlight'
 import type { MarkdownConfig } from '@lezer/markdown'
 import { lineFirstDiff } from '../lib/lineDiff'
+import { changeBarsCompartment } from './changeBars'
 import { citationExtension, type CitationSource } from './citations'
 import { figureExtension, type FigureSource } from './figures'
 
@@ -290,6 +292,69 @@ const commentField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 })
 
+/** Words changed for a review comment, as they stand in the text: marked, with the comment's ID after them. */
+export interface ChangeMark {
+  from: number
+  to: number
+  comment: string
+  record: string
+}
+
+export const setChangeMarks = StateEffect.define<ChangeMark[]>()
+
+let onChangeChip: ((comment: string, record: string) => void) | null = null
+
+/** What a click on a change's comment ID does (shows the passage's layers). */
+export function setChangeChipHandler(fn: (comment: string, record: string) => void): void {
+  onChangeChip = fn
+}
+
+class ChangeChip extends WidgetType {
+  constructor(
+    readonly comment: string,
+    readonly record: string,
+  ) {
+    super()
+  }
+  eq(other: ChangeChip): boolean {
+    return other.comment === this.comment && other.record === this.record
+  }
+  toDOM(): HTMLElement {
+    const chip = document.createElement('button')
+    chip.className = 'cm-change-chip'
+    chip.textContent = this.comment
+    chip.title = `Changed for ${this.comment}. Click for this passage layer by layer.`
+    chip.onmousedown = (e) => {
+      e.preventDefault()
+      onChangeChip?.(this.comment, this.record)
+    }
+    return chip
+  }
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
+const changeMarkField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    // words edited since they were marked are no longer the comment's change as made: their mark goes
+    if (tr.docChanged) value = value.update({ filter: (from, to) => !tr.changes.touchesRange(from, to) }).map(tr.changes)
+    for (const effect of tr.effects) {
+      if (!effect.is(setChangeMarks)) continue
+      const ranges: Range<Decoration>[] = []
+      for (const m of [...effect.value].sort((a, b) => a.from - b.from)) {
+        if (m.from < 0 || m.to > tr.state.doc.length || m.from >= m.to) continue
+        ranges.push(Decoration.mark({ class: 'cm-comment-change', attributes: { 'data-comment': m.comment } }).range(m.from, m.to))
+        ranges.push(Decoration.widget({ widget: new ChangeChip(m.comment, m.record), side: 1 }).range(m.to))
+      }
+      value = Decoration.set(ranges, true)
+    }
+    return value
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
 /** Where a buffer's comparison with another version of its file goes, when one is on. */
 export const compareCompartment = new Compartment()
 
@@ -353,7 +418,9 @@ export function bufferExtensions(path: string, hooks: BufferHooks, figures?: Fig
     matchPlugin(includeMatcher),
     flashField,
     commentField,
+    changeMarkField,
     compareCompartment.of([]),
+    changeBarsCompartment.of([]),
     figures && /\.(qmd|md|markdown)$/i.test(path) ? figureExtension(figures) : [],
     citations && /\.(qmd|md|markdown)$/i.test(path) ? citationExtension(citations) : [],
     theme,
