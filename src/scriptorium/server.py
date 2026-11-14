@@ -748,6 +748,67 @@ def history_restore(p: dict) -> dict:
                            dry_run=bool(p.get("dry_run")))
 
 
+# Versions: commits the author saves, the timeline, the remote. Saving and naming
+# wait their turn at the paper; the rest only reads, or (push) changes no file.
+
+@method("versions.save", slow=True)
+def versions_save(p: dict) -> dict:
+    """Save a version: commit the files in `paths` (every changed file, without it) with
+    `message`; `name` also names it. What the author staged for other files stays staged."""
+    from . import versions
+    paths = p.get("paths")
+    if paths is not None and not isinstance(paths, list):
+        raise SystemExit("error: paths must be a list")
+    return versions.save(Path.cwd(), _one(p, "message", str), None if paths is None else list(paths),
+                         name=p.get("name") or None)
+
+
+@method("versions.name", slow=True)
+def versions_name(p: dict) -> dict:
+    """Name the version `rev` (the tag version/<name>)."""
+    from . import versions
+    return versions.name(Path.cwd(), _one(p, "rev", str), _one(p, "name", str))
+
+
+@method("versions.timeline", slow=True, locked=False)
+def versions_timeline(p: dict) -> list[dict]:
+    """The paper's history, newest first: versions, the assistant's turns, restores and sends."""
+    from . import versions
+    return versions.timeline(Path.cwd(), p.get("limit") or 100, path=p.get("path") or None,
+                             reviews_dir=reviews_dir(), skip=_protected())
+
+
+@method("versions.remote", slow=True, locked=False)
+def versions_remote(p: dict) -> dict:
+    """The remote, and the versions not pushed to it; `fetch` asks the remote first."""
+    from . import versions
+    return versions.remote(Path.cwd(), fetch=bool(p.get("fetch")))
+
+
+@method("versions.push", slow=True, locked=False)
+def versions_push(_: dict) -> dict:
+    """Push the branch and its named versions. No file of the paper changes."""
+    from . import versions
+    return versions.push(Path.cwd())
+
+
+@method("versions.targets", slow=True, locked=False)
+def versions_targets(_: dict) -> list[dict]:
+    """What the paper can be compared with: the last version, before the last turn, what each coauthor read."""
+    from . import versions
+    return versions.targets(Path.cwd(), reviews_dir=reviews_dir(), skip=_protected())
+
+
+@method("versions.diff_pdf", slow=True, locked=False)
+def versions_diff_pdf(p: dict) -> dict:
+    """Build the diff PDF since `rev` (minutes, the first time), as `scriptorium diff --since`
+    does. `render_in` is a copy of the paper to render the text in."""
+    from . import versions
+    return versions.diff_pdf(_one(p, "rev", str), reviews_dir(),
+                             render_in=Path(p["render_in"]) if p.get("render_in") else None,
+                             rebuild=bool(p.get("rebuild")), lock=WORK_LOCK)
+
+
 @method("changes.begin", slow=True, locked=False)
 def changes_begin(_: dict) -> dict:
     """Called when a paper is opened: from here on, what changes can be tied to a comment."""
@@ -820,6 +881,13 @@ def changes_forget(p: dict) -> dict:
     """Drop one recorded change (`comment` and `record`), or all a `turn` recorded."""
     from . import changes
     return {"dropped": changes.forget(reviews_dir(), cid=p.get("comment"), record=p.get("record"), turn=p.get("turn"))}
+
+
+@method("changes.layers", slow=True, locked=False)
+def changes_layers(p: dict) -> list[dict]:
+    """A passage a comment changed, layer by layer: before any change, then after each, oldest first."""
+    from . import changes
+    return changes.layers(reviews_dir(), _one(p, "comment", str), p.get("record"), _buffers(p))
 
 
 @method("changes.note", slow=True, locked=False)

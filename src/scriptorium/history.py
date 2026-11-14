@@ -9,6 +9,14 @@
     scriptorium history undo [--turn T | BEFORE AFTER] [--dry-run] [--json] [-- PATH ...]
     scriptorium history restore REV [--dry-run] [--json] [-- PATH ...]
 
+    scriptorium history save -m MESSAGE [--name NAME] [-- PATH ...]   a version: commit what changed
+    scriptorium history versions [PATH] [--limit N] [--json]           the timeline, newest first
+    scriptorium history remote [--fetch] [--json]                      what is pushed and what is not
+    scriptorium history push
+    scriptorium history name REV NAME                                   name a version (tag version/NAME)
+    scriptorium history diff A [B] [--lines] [-- PATH ...]              the changes as text
+    scriptorium history comment ID [--json]                             a comment's changes, and how they stand
+
 A checkpoint is a snapshot of the whole paper as it is on disk, uncommitted work and
 new files included, kept as a commit under refs/scriptorium/checkpoints/ in the
 paper's own .git. The author's branch, HEAD, index (what is staged) and stash are
@@ -20,7 +28,11 @@ for `write-tree`, so the real one is never handed to a writing command.
 alone any file the author changed since; `restore` makes files what they were at
 a checkpoint or commit. Both take a checkpoint first, so they can be taken back too.
 From the command line both leave the reviews folder alone: the review ledger is
-not rolled back with the text.
+not rolled back with the text; `undo --turn ID` drops what that turn recorded for
+a comment in the files it put back.
+
+A version is a commit on your branch, made by `save` (versions.py): only the files
+it saves are committed, and what you staged for other files stays staged.
 """
 
 from __future__ import annotations
@@ -635,13 +647,29 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     p = sub.add_parser("restore", help="make files what they were at REV")
     p.add_argument("rev"); p.add_argument("--dry-run", action="store_true")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("save", help="save a version: commit what changed (or the files after --)")
+    p.add_argument("-m", "--message", required=True); p.add_argument("--name", help="name it, as tag version/NAME")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("versions", help="the timeline: versions, assistant turns, restores and sends")
+    p.add_argument("path", nargs="?"); p.add_argument("--limit", type=int, default=100)
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("remote", help="the remote, and the versions not pushed to it")
+    p.add_argument("--fetch", action="store_true"); p.add_argument("--json", action="store_true")
+    sub.add_parser("push", help="push the versions to the remote")
+    p = sub.add_parser("name", help="name a version (tag version/NAME)")
+    p.add_argument("rev"); p.add_argument("name")
+    p = sub.add_parser("diff", help="the changes from A to B (or to the paper now), as text")
+    p.add_argument("a"); p.add_argument("b", nargs="?")
+    p.add_argument("--lines", action="store_true", help="line by line, not word by word")
+    p = sub.add_parser("comment", help="the changes recorded for a comment, and whether each still stands")
+    p.add_argument("id"); p.add_argument("--json", action="store_true")
 
     # Paths come after `--`, so that they can never be taken for revisions.
     paths: list[str] = []
     if "--" in argv:
         i = argv.index("--")
         a = ap.parse_args(argv[:i])
-        if a.cmd in ("undo", "restore"):
+        if a.cmd in ("undo", "restore", "save", "diff"):
             paths = argv[i + 1:]
         else:
             a = ap.parse_args(argv)
@@ -706,6 +734,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
             ap.error("give either --turn or BEFORE AFTER, not both")
         if a.revs and len(a.revs) != 2:
             ap.error("give two revisions, BEFORE and AFTER (paths go after --)")
+        turn = None
         if a.revs:
             before, after = a.revs
         else:
@@ -713,8 +742,19 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
             if not done:
                 raise HistoryError(f"There is no finished turn {a.turn}." if a.turn
                                    else "There is no finished turn to undo.")
-            before, after = done[0]["before"], done[0]["after"]
+            before, after, turn = done[0]["before"], done[0]["after"], done[0]["turn"]
         r = undo(repo, before, after, paths=paths or None, protect=_reviews_prefix(repo), dry_run=a.dry_run)
+        if turn and not a.dry_run and r["reverted"]:
+            # as the app does: what the turn recorded for a comment goes with the files that went back,
+            # whether the turn was named (--turn) or is the last one
+            rd = _reviews_dir(repo)
+            if rd is not None and rd.is_dir():
+                from . import changes
+                try:
+                    r["forgotten"] = changes.forget(rd, turn=turn, files=r["reverted"])
+                except Exception as e:  # noqa: BLE001  (the files are back; a ledger that cannot be read must not undo that)
+                    print(f"note: the files are back, but the review ledger could not be read to drop what the turn "
+                          f"recorded for a comment: {e}", file=sys.stderr)
         if a.json:
             _print_json(r)
         else:
@@ -725,6 +765,8 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
             _say("Left alone, in the reviews folder:", r["protected"])
             if not (r["reverted"] or r["already"] or r["conflicts"] or r["protected"]):
                 print("Nothing to take back.")
+            if r.get("forgotten"):
+                print(f"Dropped {r['forgotten']} change(s) the turn had recorded for a comment.")
             if r["checkpoint"]:
                 print(f"To take this back: {ap.prog} restore {r['checkpoint']}")
     elif a.cmd == "restore":
@@ -740,6 +782,114 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
                 print(f"Nothing to do: the files are as at {a.rev}.")
             if r["checkpoint"]:
                 print(f"To take this back: {ap.prog} restore {r['checkpoint']}")
+    else:
+        return _versions_cli(a, repo, paths)
+    return 0
+
+
+def _reviews_dir(repo: Path) -> Path | None:
+    """The reviews folder, found as the app finds it (None when the settings cannot be read)."""
+    try:
+        from . import config as kitconfig
+        from . import sends as S
+        cfg = kitconfig.load(repo, strict=False)
+        return S.reviews_path(cfg, Path(cfg.get("repo") or repo))
+    except Exception:
+        return None
+
+
+def _versions_cli(a, repo: Path, paths: list[str]) -> int:
+    """The subcommands of versions.py: save, versions, remote, push, name, diff, comment."""
+    from . import versions as V
+    if a.cmd == "save":
+        r = V.save(repo, a.message, paths or None, name=a.name)
+        if a.json:
+            _print_json(r)
+        else:
+            print(f"Saved {r['short']} on {r['branch']}: {r['subject']}" + (f" (named {r['tag']})" if r["tag"] else ""))
+            for f in r["files"]:
+                print(f"  {f}")
+    elif a.cmd == "versions":
+        items = V.timeline(repo, a.limit, path=a.path, reviews_dir=_reviews_dir(repo), skip=_reviews_prefix(repo))
+        if a.json:
+            _print_json(items)
+            return 0
+        for e in items:
+            if e["kind"] == "version":
+                extra = "" if e["pushed"] is None else ("" if e["pushed"] else "  (not pushed)")
+                tags = f"  [{', '.join(e['tags'])}]" if e["tags"] else ""
+                print(f"{e['time']}  version {e['short']}  {e['title']}  ({e['author']}){tags}{extra}")
+            elif e["kind"] == "turn":
+                print(f"{e['time']}  turn    {e['rev']}  {e['title']}  ({e['assistant'] or 'assistant'}"
+                      + (f", for {e['comment']}" if e["comment"] else "") + ")")
+            elif e["kind"] == "restore":
+                print(f"{e['time']}  saved   {e['rev']}  {e['title']}")
+            else:
+                print(f"{e['time']}  send    {e['id']}  {e['title']}")
+            if e["files"] and e["kind"] in ("version", "turn"):
+                print("    " + ", ".join(e["files"][:6]) + (f" and {len(e['files']) - 6} more" if len(e["files"]) > 6 else ""))
+        if not items:
+            print("Nothing in the history yet.")
+    elif a.cmd == "remote":
+        r = V.remote(repo, fetch=a.fetch)
+        if a.json:
+            _print_json(r)
+            return 0 if r["ok"] else 1
+        if not r["ok"]:
+            print(r["why"], file=sys.stderr)
+            return 1
+        if r["fetch_error"]:
+            print(f"Could not ask the remote: {r['fetch_error']}", file=sys.stderr)
+        if not r["remote"]:
+            print("No remote: the versions are only on this computer.")
+        else:
+            print(f"Remote {r['remote']}: {r['url'] or '(no address)'}")
+            if r["upstream"]:
+                print(f"{r['branch']} is pushed to {r['upstream']}: {r['ahead']} version(s) not pushed, "
+                      f"{r['behind']} on the remote not here")
+            else:
+                print(f"{r['branch'] or 'This branch'} has not been pushed yet.")
+        for c in r["unpushed"]:
+            print(f"  not pushed: {c['short']}  {c['time']}  {c['subject']}")
+    elif a.cmd == "push":
+        r = V.push(repo)
+        print(f"Pushed {r['branch']} to {r['upstream'] or r['remote']}.")
+    elif a.cmd == "name":
+        r = V.name(repo, a.rev, a.name)
+        print(f"Named {r['sha'][:10]} {r['tag']}")
+    elif a.cmd == "diff":
+        sys.stdout.write(V.diff(repo, a.a, a.b, paths=paths or None, word=not a.lines,
+                                skip=() if paths else _reviews_prefix(repo)))
+    elif a.cmd == "comment":
+        return _comment_cli(repo, a.id, a.json)
+    return 0
+
+
+def _comment_cli(repo: Path, cid: str, as_json: bool) -> int:
+    from . import changes
+    from . import ledger as L
+    rd = _reviews_dir(repo)
+    if rd is None or not rd.is_dir():
+        raise HistoryError("This paper has no review ledger yet.")
+    _, _, c = L.locate_id(rd, cid)
+    entry = changes.states(rd).get(c["id"]) or {"state": None, "by": [], "records": []}
+    records = entry["records"]
+    if as_json:
+        _print_json({"id": c["id"], "state": entry["state"], "by": entry["by"], "changes": records})
+        return 0
+    if not records:
+        print(f"No change is recorded for {c['id']}.")
+        return 0
+    print(f"{c['id']}: {entry['state']}" + (f" (replaced by {', '.join(entry['by'])})" if entry["by"] else ""))
+    for r in records:
+        where = f"{r['file']}:{r['line']}" if r.get("line") else r["file"]
+        print(f"  {where}  {r['state']}  ({r.get('by') or ''}, {r.get('at') or ''})")
+        if r.get("old"):
+            print(f"    taken out: {' '.join(r['old'].split())[:200]}")
+        if r.get("new"):
+            print(f"    put in:    {' '.join(r['new'].split())[:200]}")
+        if r.get("replaced_by"):
+            print(f"    replaced by the change for {r['replaced_by']}")
     return 0
 
 

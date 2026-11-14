@@ -95,6 +95,18 @@ History (checkpoints kept in the paper's .git; your branch, index and stash are 
                        since is left as it is (--turn ID for another turn, --dry-run to look)
   history restore REV [-- PATH...]
                        put files back as they were at a checkpoint, tag or commit
+  history save -m MSG [--name NAME] [-- PATH...]
+                       save a version: commit what changed (or only PATH...); what you
+                       staged for other files stays staged; --name tags it version/NAME
+  history versions [PATH]
+                       the timeline: versions, the assistant's turns, restores and sends
+  history remote       the remote, and the versions not pushed to it (--fetch asks it first)
+  history push         push the branch and its named versions to the remote
+  history name REV NAME
+                       name a version you saved earlier (tag version/NAME)
+  history diff A [B] [-- PATH...]
+                       the changes as text, word by word (--lines for line by line)
+  history comment ID   the changes recorded for a comment, and whether each still stands
   history list | checkpoint | changed A [B] | show REV PATH
 
 Google Docs (one way: the ledger stays the record)

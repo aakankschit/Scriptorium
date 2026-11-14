@@ -414,6 +414,71 @@ def note(cid: str, entry: dict | None) -> str:
     return f"This passage was revised again later, in response to {'comment' if len(by) == 1 else 'comments'} {names}."
 
 
+def layers(reviews_dir: Path, cid: str, record: str | None = None,
+           buffers: dict[str, str] | None = None) -> list[dict]:
+    """A passage layer by layer, oldest first: the text before the first recorded change to it,
+    then the text after each change that took the place of the one before, whichever comment
+    each was made for. The passage is the one `record` (a record of comment `cid`) changed;
+    without `record`, the comment's first change that no longer stands, else its first.
+
+    Each layer is `{comment, record, at, by, file, text, old, new, state, line}`: `text` is the
+    passage as it read then (a little context, the words, a little context), `state` and `line`
+    say whether that layer's words are in the text now and where. The first layer has no
+    comment: its `new` is the words before any change."""
+    records = all_records(reviews_dir)
+    mine = [r for c, r in records if c["id"] == cid]
+    if not mine:
+        return []
+    texts: dict[str, str | None] = {}
+
+    def text_of(file: str) -> str | None:
+        if file not in texts:
+            texts[file] = _read(file, buffers)
+        return texts[file]
+
+    if record:
+        target = next((r for r in mine if r.get("id") == record), None)
+        if target is None:
+            raise SystemExit(f"{cid} has no recorded change {record}")
+    else:
+        target = next((r for r in mine if state(r, text_of(r["file"]))["state"] != "stands"), mine[0])
+    same = [(c, r) for c, r in records if r["file"] == target["file"]]
+    owner = {id(r): c["id"] for c, r in same}
+
+    def later_than(r: dict) -> list[dict]:
+        return [o for _, o in same if o is not r and (o.get("at") or "") >= (r.get("at") or "")]
+
+    chain = [target]
+    cur = target
+    while True:                     # the changes that took the place of this one, in turn
+        nxt = replaced_by(cur, later_than(cur))
+        if nxt is None or any(nxt is r for r in chain):
+            break
+        chain.append(nxt)
+        cur = nxt
+    cur = target
+    while True:                     # and the ones this one took the place of
+        prev = next((p for _, p in reversed(same)
+                     if p is not cur and not any(p is r for r in chain)
+                     and (p.get("at") or "") <= (cur.get("at") or "")
+                     and replaced_by(p, later_than(p)) is cur), None)
+        if prev is None:
+            break
+        chain.insert(0, prev)
+        cur = prev
+
+    first = chain[0]
+    out = [{"comment": None, "record": None, "at": None, "by": None, "file": first["file"],
+            "text": first.get("before", "") + first.get("old", "") + first.get("after", ""),
+            "old": "", "new": first.get("old", ""), "state": None, "line": None}]
+    for r in chain:
+        st = state(r, text_of(r["file"]))
+        out.append({"comment": owner.get(id(r)), "record": r.get("id"), "at": r.get("at"), "by": r.get("by"),
+                    "file": r["file"], "text": r.get("before", "") + r.get("new", "") + r.get("after", ""),
+                    "old": r.get("old", ""), "new": r.get("new", ""), "state": st["state"], "line": st["line"]})
+    return out
+
+
 def touching(reviews_dir: Path, file: str, before: str, after: str, *, but: str | None = None) -> list[dict]:
     """The comments whose standing changes an edit of `file` from `before` to
     `after` would rewrite, each once: `{id, reviewer, response, old, new}`.

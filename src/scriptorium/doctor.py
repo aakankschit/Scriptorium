@@ -208,6 +208,38 @@ def check_secrets(repo: Path, rep: Report) -> None:
         rep.fix(f)
 
 
+STALE_VERSION_DAYS = 14
+
+
+def check_versions(repo: Path, rep: Report) -> None:
+    """Whether the versions are kept anywhere but this computer, and whether a version
+    is overdue. Only what git knows already: the remote is not asked."""
+    from datetime import datetime, timedelta, timezone
+
+    from . import history, versions
+    r = versions.remote(repo)
+    if not r["ok"]:
+        return
+    if r["remote"] is None and not git(repo, "remote").stdout.split():
+        rep.note("the versions exist only on this computer: add a private remote (a GitHub repository, say) "
+                 "and push to it")
+    if r["ahead"]:
+        rep.note(f"{r['ahead']} version(s) not pushed to {r['upstream']}: push them")
+    last = r["last_version"]
+    if last:
+        then = datetime.strptime(last["time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        age = datetime.now(timezone.utc) - then
+        if age > timedelta(days=STALE_VERSION_DAYS):
+            try:
+                n = len(history.changed(repo, "HEAD"))
+            except SystemExit:
+                n = 0
+            days = age.days
+            if n:
+                rep.note(f"the last version was saved {days} days ago and {n} file(s) have changed since: "
+                         "save a version")
+
+
 def check_python(repo: Path, cfg: dict, rep: Report) -> None:
     """The paper's Python has what rendering and figure cells need. The question is
     asked as for a paper with cells, whether or not it has any yet: doctor says whether
@@ -313,6 +345,8 @@ def run_checks(cfg: dict, rep: Report, python: bool = True) -> Report:
         check_lfs(repo, rep)
         check_large_files(repo, float(cfg.get("doctor", {}).get("large_file_mb", 50)), rep)
         check_secrets(repo, rep)
+        if git(repo, "rev-parse", "-q", "--verify", "HEAD^{commit}").returncode == 0:
+            check_versions(repo, rep)
     else:
         rep.note("not a git repository (or not its top folder): LFS, large-file and secret checks skipped")
     return rep

@@ -494,3 +494,42 @@ def test_an_undo_that_leaves_a_file_keeps_the_record_of_that_file(paper, rounds)
         assert [(r["file"], r["state"]) for r in left["records"]] == [("sections/_results.qmd", "stands")]
     finally:
         c.close()
+
+
+def test_a_passage_layer_by_layer_from_before_any_change_to_now(paper, rounds):
+    edit_for(rounds, paper, "WJ3.08", AFTER)
+    edit_for(rounds, paper, "DM2.19", page(INTRO, TABLE, OUTRO), by="claude")
+    for asked in ("WJ3.08", "DM2.19"):   # the same passage, from either comment
+        layers = changes.layers(rounds, asked)
+        assert [layer["comment"] for layer in layers] == [None, "WJ3.08", "DM2.19"]
+        first, wj, dm = layers
+        assert first["new"] == "well" and "hydration free energies well" in first["text"]
+        assert wj["new"] == "with an RMSE of 1.1 kcal/mol (n = 42)" and wj["state"] == "edited"
+        assert dm["state"] == "stands" and dm["by"] == "claude" and "closely (Table 2)" in dm["text"]
+        assert dm["line"] == 3
+
+
+def test_layers_follow_the_text_not_yet_saved_and_name_an_unknown_change(paper, rounds):
+    made = edit_for(rounds, paper, "WJ3.08", AFTER)
+    assert [layer["state"] for layer in changes.layers(rounds, "WJ3.08", made[0]["id"])] == [None, "stands"]
+    unsaved = {"sections/_results.qmd": page(INTRO, TABLE, OUTRO)}
+    assert changes.layers(rounds, "WJ3.08", buffers=unsaved)[-1]["state"] != "stands"
+    assert changes.layers(rounds, "DM2.07") == []
+    with pytest.raises(SystemExit):
+        changes.layers(rounds, "WJ3.08", "no-such-record")
+
+
+def test_a_plain_history_undo_drops_what_the_last_turn_recorded_for_a_comment(paper, rounds, monkeypatch):
+    """The assistants are told to run `scriptorium history undo` without --turn: the last turn's
+    records go with its files, as they do when the app undoes it."""
+    from scriptorium import cli, history
+    monkeypatch.chdir(paper)
+    before = history.checkpoint(paper, kind="turn-before", meta={"turn": "t9", "comment": "WJ3.08"})["id"]
+    results(paper, AFTER)
+    after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t9", "comment": "WJ3.08"})["id"]
+    assert changes.record_turn(paper, rounds, "WJ3.08", before, after, by="claude", turn="t9")
+    assert cli.main(["history", "undo", "--dry-run"]) == 0
+    assert "WJ3.08" in changes.states(rounds), "a dry run drops nothing"
+    assert cli.main(["history", "undo"]) == 0
+    assert results(paper) == BEFORE
+    assert "WJ3.08" not in changes.states(rounds)
