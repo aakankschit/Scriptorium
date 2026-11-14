@@ -460,7 +460,7 @@ def zotero_link(p: dict) -> dict:
 # other lines the anchor could have been) stays in the ledger.
 COMMENT_FIELDS = ("id", "seq", "page", "type", "author", "created", "comment", "quote", "quote_kind", "context",
                   "replies", "crop_size", "kind", "status", "response", "links", "group", "proposal",
-                  "suggestion", "resolved_in", "flags", "updated", "document")
+                  "suggestion", "resolved_in", "flags", "updated", "document", "changes")
 
 
 def reviews_dir() -> Path:
@@ -658,6 +658,176 @@ def reply_answer(p: dict) -> dict:
     """Reply to a comment in the round's Doc; `action` resolves it or opens it again."""
     from . import reply
     return reply.answer(_one(p, "round", str), reviews_dir(), _one(p, "thread", str), p.get("text"), p.get("action"))
+
+
+# ---------------------------------------------------------------------------
+# History: checkpoints of the paper, and what was changed for each comment
+# ---------------------------------------------------------------------------
+#
+# None of the reading waits its turn at the paper: a checkpoint before a message
+# to the assistant must not queue behind a diff that takes minutes to build.
+# `history` keeps its own lock around its private index. What writes the paper's
+# files or the ledger takes WORK_LOCK like everything else that does.
+
+def _protected() -> tuple[str, ...]:
+    """The reviews folder, as a path from the paper: history never rolls the ledger back."""
+    from . import changes
+    rel = changes._relative(reviews_dir(), Path.cwd())
+    return (rel,) if rel else ()
+
+
+def _buffers(p: dict) -> dict[str, str]:
+    return {os.path.normpath(k): v for k, v in (p.get("buffers") or {}).items()}
+
+
+@method("history.status", slow=True, locked=False)
+def history_status(_: dict) -> dict:
+    """Whether history works here, the branch, the last commit, and the files changed since it."""
+    from . import history
+    return history.status(Path.cwd())
+
+
+@method("history.checkpoint", slow=True, locked=False)
+def history_checkpoint(p: dict) -> dict:
+    """Record the paper as it is on disk. Nothing of the author's git state changes."""
+    from . import history
+    return history.checkpoint(Path.cwd(), kind=_one(p, "kind", str), label=p.get("label") or "", meta=p.get("meta") or {})
+
+
+@method("history.list", slow=True, locked=False)
+def history_list(p: dict) -> list[dict]:
+    """The checkpoints, newest first."""
+    from . import history
+    return history.checkpoints(Path.cwd(), p.get("limit") or 200)
+
+
+@method("history.turns", slow=True, locked=False)
+def history_turns(p: dict) -> list[dict]:
+    """The assistant's turns that have a checkpoint, newest first, each with the files it changed."""
+    from . import history
+    repo, skip = Path.cwd(), _protected()
+    out = history.turns(repo, p.get("limit") or 50)
+    for t in out:
+        t["files"] = history.changed(repo, t["before"], t["after"], skip=skip) if t.get("after") else []
+    return out
+
+
+@method("history.changed", slow=True, locked=False)
+def history_changed(p: dict) -> list[dict]:
+    """The files that differ from `a` to `b` (the paper now, without `b`), the reviews folder left out."""
+    from . import history
+    return history.changed(Path.cwd(), _one(p, "a", str), p.get("b"), skip=_protected())
+
+
+@method("history.text", slow=True, locked=False)
+def history_text(p: dict) -> dict:
+    """A file's text as it was at `rev`: `{text}`, null when it was not there."""
+    from . import history
+    return {"text": history.text_at(Path.cwd(), _one(p, "rev", str), _one(p, "path", str))}
+
+
+@method("history.undo", slow=True)
+def history_undo(p: dict) -> dict:
+    """Take back what changed between two checkpoints, file by file; a file the author
+    changed since is left and reported. With `turn`, the changes that turn recorded
+    for a comment are dropped too. `dry_run` only says what would happen."""
+    from . import changes, history
+    out = history.undo(Path.cwd(), _one(p, "before", str), _one(p, "after", str), paths=p.get("paths"),
+                       protect=_protected(), dry_run=bool(p.get("dry_run")))
+    if p.get("turn") and not p.get("dry_run") and out["reverted"]:
+        # what the turn recorded for a comment goes with the files that went back, and stays for the others
+        out["forgotten"] = changes.forget(reviews_dir(), turn=p["turn"], files=out["reverted"])
+    return out
+
+
+@method("history.restore", slow=True)
+def history_restore(p: dict) -> dict:
+    """Put files back as they were at `rev` (all that differ, or `paths`), after a checkpoint of now."""
+    from . import history
+    return history.restore(Path.cwd(), _one(p, "rev", str), paths=p.get("paths"), protect=_protected(),
+                           dry_run=bool(p.get("dry_run")))
+
+
+@method("changes.begin", slow=True, locked=False)
+def changes_begin(_: dict) -> dict:
+    """Called when a paper is opened: from here on, what changes can be tied to a comment."""
+    from . import changes, history
+    repo = Path.cwd()
+    ok = history.available(repo)
+    if ok["ok"]:
+        changes.ensure_baseline(repo)
+        history.prune(repo)
+    return ok
+
+
+@method("changes.states", slow=True, locked=False)
+def changes_states(p: dict) -> dict:
+    """For each comment with a recorded change: does it stand, and which comment's change replaced it."""
+    from . import changes
+    return changes.states(reviews_dir(), _buffers(p))
+
+
+@method("changes.overlaps", slow=True, locked=False)
+def changes_overlaps(p: dict) -> list[dict]:
+    """The passages more than one comment has to do with, in document order."""
+    from . import changes
+    return changes.overlaps(reviews_dir(), p.get("round"), _buffers(p))
+
+
+@method("changes.touching", slow=True, locked=False)
+def changes_touching(p: dict) -> list[dict]:
+    """The comments whose standing changes an edit of `file` from `before` to `after` would rewrite."""
+    from . import changes
+    return changes.touching(reviews_dir(), _one(p, "file", str), _one(p, "before", str), _one(p, "after", str),
+                            but=p.get("comment"))
+
+
+@method("changes.candidates", slow=True, locked=False)
+def changes_candidates(p: dict) -> list[dict]:
+    """The changes since the baseline that are not tied to a comment; `comment` marks those near it."""
+    from . import changes
+    return changes.candidates(Path.cwd(), reviews_dir(), p.get("comment"), _buffers(p))
+
+
+@method("changes.attribute", slow=True)
+def changes_attribute(p: dict) -> dict:
+    """Tie the candidates with `keys` to `comment`. Returns the comment and how many are left."""
+    from . import changes
+    cid = _one(p, "comment", str)
+    out = changes.attribute(Path.cwd(), reviews_dir(), cid, _one(p, "keys", list), by=p.get("by") or "hand")
+    return {"comment": comment_view(*L.locate_id(reviews_dir(), cid)), "added": len(out["added"]), "left": out["left"]}
+
+
+@method("changes.dismiss", slow=True)
+def changes_dismiss(_: dict) -> dict:
+    """The changes not tied to a comment are left that way: they are not offered again."""
+    from . import changes
+    return {"baseline": changes.set_baseline(Path.cwd())}
+
+
+@method("changes.record_turn", slow=True)
+def changes_record_turn(p: dict) -> dict:
+    """Record what the text changed between two checkpoints as made for `comment`."""
+    from . import changes
+    cid = _one(p, "comment", str)
+    added = changes.record_turn(Path.cwd(), reviews_dir(), cid, _one(p, "before", str), _one(p, "after", str),
+                                by=p.get("by") or "assistant", turn=_one(p, "turn", str))
+    return {"comment": comment_view(*L.locate_id(reviews_dir(), cid)), "added": len(added)}
+
+
+@method("changes.forget", slow=True)
+def changes_forget(p: dict) -> dict:
+    """Drop one recorded change (`comment` and `record`), or all a `turn` recorded."""
+    from . import changes
+    return {"dropped": changes.forget(reviews_dir(), cid=p.get("comment"), record=p.get("record"), turn=p.get("turn"))}
+
+
+@method("changes.note", slow=True, locked=False)
+def changes_note(p: dict) -> dict:
+    """A sentence for the response to `comment` when its change was replaced: `{note}`, empty when it stands."""
+    from . import changes
+    cid = _one(p, "comment", str)
+    return {"note": changes.note(cid, changes.states(reviews_dir(), _buffers(p)).get(cid))}
 
 
 # ---------------------------------------------------------------------------

@@ -88,6 +88,15 @@ Review rounds
   reply-pdf ROUND      the reviewer's PDF with each comment numbered and answered
   ledger CMD           summary | list | show | set | link | anchor | groups | view | letter | migrate
 
+History (checkpoints kept in the paper's .git; your branch, index and stash are not touched)
+  history status       the last commit and the files changed since it
+  history turns        the assistant's turns that can be taken back
+  history undo         take back the assistant's last turn, file by file; a file changed
+                       since is left as it is (--turn ID for another turn, --dry-run to look)
+  history restore REV [-- PATH...]
+                       put files back as they were at a checkpoint, tag or commit
+  history list | checkpoint | changed A [B] | show REV PATH
+
 Google Docs (one way: the ledger stays the record)
   google login         sign in once per computer; Scriptorium sees only the files it makes
   publish ROUND        the response table as a Google Doc, updated in place on each
@@ -138,6 +147,11 @@ def _ledger(argv: list[str]) -> int:
     from . import ledger
     front, rest = hoist(argv, LEDGER_GLOBALS)
     return ledger.main([*front, *rest], prog="scriptorium ledger")
+
+
+def _history(argv: list[str]) -> int:
+    from . import history
+    return history.main(argv, prog="scriptorium history")
 
 
 def _sends(sub: str) -> Callable[[list[str]], int]:
@@ -263,6 +277,7 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "publish": _gdocs("publish"),
     "google": _gdocs("google"),
     "ledger": _ledger,
+    "history": _history,
 }
 
 
