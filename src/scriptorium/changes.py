@@ -505,6 +505,28 @@ def touching(reviews_dir: Path, file: str, before: str, after: str, *, but: str 
     return list(out.values())
 
 
+def turn_touched(repo: Path, reviews_dir: Path, before: str, after: str, *, but: str | None = None,
+                 skip: tuple[str, ...] = ()) -> list[dict]:
+    """The comments whose standing changes a turn rewrote, worked out after it from its two
+    checkpoints: as `touching`, each once, with the `file`. For an assistant that edits without
+    asking, where there was no moment before the edit to warn in."""
+    from . import history
+    out: list[dict] = []
+    seen: set[str] = set()
+    for f in history.changed(repo, before, after, skip=skip):
+        path = f["path"]
+        if f.get("binary") or f.get("state") != "modified" or not is_text(path):
+            continue
+        old, new = history.text_at(repo, before, path), history.text_at(repo, after, path)
+        if old is None or new is None:
+            continue
+        for t in touching(reviews_dir, path, old, new, but=but):
+            if t["id"] not in seen:
+                seen.add(t["id"])
+                out.append({**t, "file": path})
+    return out
+
+
 def overlaps(reviews_dir: Path, round_filter: str | None = None, buffers: dict[str, str] | None = None) -> list[dict]:
     """The passages more than one comment has to do with, in document order. Each is
     `{kind, file, line, comments, replaced, by, text}` with kind

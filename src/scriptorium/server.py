@@ -883,6 +883,14 @@ def changes_forget(p: dict) -> dict:
     return {"dropped": changes.forget(reviews_dir(), cid=p.get("comment"), record=p.get("record"), turn=p.get("turn"))}
 
 
+@method("changes.turn_touched", slow=True, locked=False)
+def changes_turn_touched(p: dict) -> list[dict]:
+    """The comments whose standing changes a finished turn rewrote (`before`, `after`: its checkpoints)."""
+    from . import changes
+    return changes.turn_touched(Path.cwd(), reviews_dir(), _one(p, "before", str), _one(p, "after", str),
+                                but=p.get("comment"), skip=_protected())
+
+
 @method("changes.layers", slow=True, locked=False)
 def changes_layers(p: dict) -> list[dict]:
     """A passage a comment changed, layer by layer: before any change, then after each, oldest first."""

@@ -7,7 +7,7 @@ import { editor } from './editor/controller'
 import { currentAssistant, currentEffort, currentRow, draftMessage, fixMessage, modelRows, usable } from './lib/assistants'
 import { diffLines } from './lib/diff'
 import { addUser, answered, applyEvent, contextLabel, EMPTY_CHAT, withContext, withPast, type ChatContext, type ChatState } from './lib/transcript'
-import { checkTouched, refreshHistory } from './history'
+import { checkTouched, checkTurnTouched, refreshHistory } from './history'
 import { loadReviews, revealComment } from './reviews'
 import { allFiles, get, set } from './store'
 import { unwrapped } from './lib/errors'
@@ -176,6 +176,7 @@ function onEvent(event: ChatEvent): void {
   if (event.type === 'turn') {
     void loadReviews() // what the turn changed for its comment is in the ledger now
     void refreshHistory()
+    void checkTurnTouched(event.turn)
   }
   if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.edits[0]) void showProposal('ask' + event.id, event.ask.edits[0])
   if (event.type === 'ask-closed') endProposal('ask' + event.id)

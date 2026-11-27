@@ -533,3 +533,21 @@ def test_a_plain_history_undo_drops_what_the_last_turn_recorded_for_a_comment(pa
     assert cli.main(["history", "undo"]) == 0
     assert results(paper) == BEFORE
     assert "WJ3.08" not in changes.states(rounds)
+
+
+def test_a_turn_that_rewrote_another_comments_change_is_found_after_it(paper, rounds):
+    """An assistant in Accept edits or Auto edits without asking: the warning comes from the turn's checkpoints."""
+    from scriptorium import history
+    edit_for(rounds, paper, "WJ3.08", AFTER)
+    before = history.checkpoint(paper, kind="turn-before", meta={"turn": "t1", "comment": "DM2.19"})["id"]
+    results(paper, page(INTRO, TABLE, OUTRO))
+    (paper / "sections" / "_intro.qmd").write_text("A new introduction.\n")
+    after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t1", "comment": "DM2.19"})["id"]
+    found = changes.turn_touched(paper, rounds, before, after, but="DM2.19")
+    assert [(t["id"], t["file"], t["new"]) for t in found] == [
+        ("WJ3.08", "sections/_results.qmd", "with an RMSE of 1.1 kcal/mol (n = 42)")]
+    assert changes.turn_touched(paper, rounds, before, after, but="WJ3.08") == [], "a comment's own change is not reported"
+    quiet = history.checkpoint(paper, kind="turn-before", meta={"turn": "t2"})["id"]
+    results(paper, page(INTRO, TABLE, OUTRO + " More."))
+    done = history.checkpoint(paper, kind="turn-after", meta={"turn": "t2"})["id"]
+    assert changes.turn_touched(paper, rounds, quiet, done) == [], "words no comment changed"
