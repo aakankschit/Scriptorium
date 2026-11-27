@@ -3,13 +3,14 @@
  * An assistant is someone's command-line agent (Claude Code, Codex, Gemini CLI)
  * started in the paper's folder and spoken to over its own protocol. Each is
  * signed in by the author, in that program: the app starts it and listens, and
- * never sees or keeps the sign-in. Whatever it wants to do to the paper is put
- * to the author in the window first.
+ * never sees or keeps the sign-in. How much it does to the paper before the
+ * author has a say is the author's choice of mode (see `@shared/modes`): in
+ * "ask", everything that changes something is put to them in the window first.
  */
 
-import { promises as fs } from 'node:fs'
+import { promises as fs, realpathSync } from 'node:fs'
 import path from 'node:path'
-import type { AppToolName, AssistantInfo, ChatAnswer, ChatEvent, ChatPast, ChatPhase, EditPreview } from '@shared/types'
+import type { AppToolName, AssistantInfo, ChatAnswer, ChatEvent, ChatMode, ChatPast, ChatPhase, EditPreview } from '@shared/types'
 
 /** What is learned about an assistant by looking at it or starting it. */
 export type Found = Partial<Pick<AssistantInfo, 'state' | 'account' | 'help' | 'models'>>
@@ -22,6 +23,9 @@ export interface ChatSetup {
   /** The author's choice of model and effort; null leaves each to the assistant. */
   model: string | null
   effort: string | null
+  /** How much it does unasked, as the author has it set now. It is read at every message and every time
+   * something is asked, since the author can change it while a chat is open. */
+  mode: () => ChatMode
   /** A chat to go on with. */
   resume?: string
   emit: (event: ChatEvent) => void
@@ -45,6 +49,8 @@ export interface ChatSession {
   /** From the next message on. */
   setModel(model: string | null): Promise<void>
   setEffort(effort: string | null): Promise<void>
+  /** The author changed the mode: take it up now, where the assistant's program is the one that keeps it. */
+  modeChanged(): Promise<void>
   answer(id: string, answer: ChatAnswer): void
   /** What was said before, in the chat this one goes on from. */
   past(): Promise<ChatPast[]>
@@ -69,7 +75,7 @@ export function appPrompt(tools: boolean): string {
     '- The reply to a round is a table of each comment and the author\'s response to it, kept in a Google Doc that the app rebuilds from the ledger. To change a response, set it in the ledger; never edit the Google Doc or the reply files. When asked to draft a response, give the wording in the chat first.',
     '- Figures are drawn by {python} cells in the .qmd files, beside the prose they belong to. A cell is text like the rest: edit or add one as any other edit.',
     '- To try one figure cell without rendering the paper, run scriptorium fig run FILE LABEL once its file is saved (LABEL is the cell\'s "#| label", or the id of the ::: {#fig-...} block around it; scriptorium fig list FILE lists them). It prints the path of the picture, under .scriptorium/preview/, or the cell\'s traceback. scriptorium env says which Python runs the cells and what it lacks. Install nothing and change no environment unless the author asks.',
-    '- Every edit to a file is shown to the author as a diff to accept or reject. Propose one coherent change at a time, and say in a sentence what it does.',
+    '- The author chooses whether an edit to a file waits for them as a diff to accept or reject, or is made at once and shown in the chat. Either way, make one coherent change at a time, and say in a sentence what it does.',
     '- The app records the whole paper before and after each of your turns, apart from the author\'s own git state. To take a turn\'s changes back, run scriptorium history undo (the last finished turn; scriptorium history turns lists them, and --dry-run shows what would happen first). To put one file back as it was at a commit, tag or checkpoint, run scriptorium history restore REV -- PATH. A file the author changed since is left alone and reported. Never use git checkout, git restore, git reset, git stash or git clean to take changes back, and do not commit: the author usually has work that is not committed, and those commands can destroy it. To read the history: scriptorium history versions [PATH] lists the versions, the assistant\'s turns and the sends; scriptorium history diff REV [-- PATH] shows what changed since a version, a send (sent/ID) or a turn, word by word; scriptorium history comment ID shows what was changed for a review comment and whether it still stands. Versions are the author\'s: run scriptorium history save, name or push only when the author asks you to.',
     '- The chat renders Markdown. Answer in plain prose.',
   ].join('\n')
@@ -88,6 +94,36 @@ export function readOnlyCommand(command: string): boolean {
   if (!/^(?:git (?:status|diff|log)|scriptorium (?:ledger (?:show|list|summary)|fig list|history (?:status|turns|list|changed|show|versions|diff|comment)))(?: [\w@%+=:,.\/~^-]+)*$|^scriptorium history remote(?: --json)?$/.test(line)) return false
   // git can be told to write what it would print
   return !line.split(' ').some((word) => word.startsWith('--output') || word === '-o')
+}
+
+/** A path as it really is on disk: links followed as far as the path exists, and what is not there yet added back. */
+function real(file: string): string {
+  let at = file
+  const rest: string[] = []
+  for (;;) {
+    try {
+      return path.join(realpathSync(at), ...rest)
+    } catch {
+      const up = path.dirname(at)
+      if (up === at) return file
+      rest.unshift(path.basename(at))
+      at = up
+    }
+  }
+}
+
+/** Whether a file is one of the paper's own, which an edit can be made to unasked in the modes that allow that.
+ *
+ * It must really be inside the paper's folder (a link that leads out of it is not), in no folder and under no
+ * name that starts with a dot (.git, .scriptorium, .venv, .claude, .gitignore), and it must not be the review
+ * ledger or the record of sends, which are changed only through the scriptorium command. Anything else is asked about. */
+export function paperFile(cwd: string, file: string): boolean {
+  if (!file) return false
+  const rel = path.relative(real(path.resolve(cwd)), real(path.resolve(cwd, file)))
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false
+  const parts = rel.split(path.sep)
+  if (parts.some((part) => part.startsWith('.'))) return false
+  return !['comments.json', 'sends.json'].includes(parts[parts.length - 1])
 }
 
 /** A message without the block the window put under it. */

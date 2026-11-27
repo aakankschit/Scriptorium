@@ -81,7 +81,7 @@ test.describe('Claude in the window', () => {
     expect(started.keyEnding).toBe('wxyz')
     expect(started.otherCredentials).toEqual([]) // the login planted in the app's environment did not get through
     expect(started.hasPath).toBe(true)
-    expect(started.permissionMode).toBe('default') // the author is asked, whatever their own settings say
+    expect(started.permissionMode).toBe('default') // in "ask" the author is asked, whatever mode their own settings name
     expect(started.settingSources).toEqual(['user', 'project', 'local'])
     expect(started.allowedTools).toContain('mcp__app__*')
     expect(started.appendsPrompt).toBe(true)
@@ -121,7 +121,7 @@ test.describe('Claude in the window', () => {
     await expect(panel).toHaveCount(0)
     await expect(button).toHaveText(/Claude.*Sonnet 5\.5/)
     const saved = JSON.parse(readFileSync(path.join(running.userData, 'settings.json'), 'utf8'))
-    expect(saved.choices.claude).toEqual({ model: 'sonnet', effort: null })
+    expect(saved.choices.claude).toEqual({ model: 'sonnet', effort: null, mode: 'ask' })
   })
 
   test('an edit waits as a diff: accepted, it is made; rejected, the text stays and Claude is told why', async () => {

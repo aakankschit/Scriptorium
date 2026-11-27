@@ -6,12 +6,17 @@
  * `session/update` notifications, and a `session/request_permission` request
  * before anything that changes the paper. The agent is signed in by the author
  * (their Google account, in that program); the app only starts it.
+ *
+ * The window's modes: in "ask" every request is put to the author. In "edits"
+ * the app says yes itself to an edit of the paper's own files, and still puts
+ * commands to the author. The protocol gives the app no check of the agent's own
+ * to leave commands to, so there is no "auto" here (see `@shared/modes`).
  */
 
 import { execFile } from 'node:child_process'
 import { RpcFailure } from '@shared/jsonrpc'
 import type { ChatAnswer, ChatAsk, ChatModel, ChatPast, ChatPhase, EditPreview, EffortLevel } from '@shared/types'
-import { appPrompt, clip, preview, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
+import { appPrompt, clip, paperFile, preview, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
 
 export interface AcpSetup extends ChatSetup {
@@ -333,6 +338,9 @@ export class AcpSession implements ChatSession {
     if (effort && this.sessionId && this.effortOption) await this.set(this.effortOption, effort)
   }
 
+  /** The mode is the app's own to keep here: it is read each time the agent asks. */
+  async modeChanged(): Promise<void> {}
+
   answer(id: string, answer: ChatAnswer): void {
     this.asks.get(id)?.(answer)
   }
@@ -404,7 +412,16 @@ export class AcpSession implements ChatSession {
   private show(call: ToolCall): void {
     if (this.shown.has(call.toolCallId) || call.kind === 'think') return
     this.shown.add(call.toolCallId)
-    this.o.emit({ type: 'assistant', id: call.toolCallId, blocks: [{ kind: 'tool', id: call.toolCallId, ...acpTool(call) }] })
+    const edits = this.editsOf(call)
+    this.o.emit({ type: 'assistant', id: call.toolCallId, blocks: [{ kind: 'tool', id: call.toolCallId, ...acpTool(call), ...(edits.length ? { edits } : {}) }] })
+  }
+
+  /** The files a call would change, each as the agent says it is and would be. */
+  private editsOf(call: ToolCall): EditPreview[] {
+    return (call.content ?? [])
+      .filter((c) => c.type === 'diff' && typeof c.path === 'string')
+      .map((c) => preview(this.o.cwd, c.path!, c.oldText ?? '', c.newText ?? '', c.oldText == null))
+      .filter((e): e is EditPreview => e !== null)
   }
 
   private async asked(method: string, p: Record<string, unknown>): Promise<unknown> {
@@ -418,11 +435,14 @@ export class AcpSession implements ChatSession {
     const selected = (option: PermissionOption | undefined): unknown => (option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } })
 
     const tool = acpTool(call)
-    const edits = (call.content ?? [])
-      .filter((c) => c.type === 'diff' && typeof c.path === 'string')
-      .map((c) => preview(this.o.cwd, c.path!, c.oldText ?? '', c.newText ?? '', c.oldText == null))
-      .filter((e): e is EditPreview => e !== null)
+    const edits = this.editsOf(call)
     if (tool.name === 'Bash' && typeof tool.input.command === 'string' && readOnlyCommand(tool.input.command)) return selected(pick('allow_once', 'allow_always'))
+    // outside "ask", an edit of the paper's own files needs no say. It must be an edit and nothing else: every file
+    // it names shown as a diff, and each of them one of the paper's own. Anything else is put to the author.
+    const diffs = (call.content ?? []).filter((c) => c.type === 'diff')
+    const places = [...diffs.map((c) => c.path ?? ''), ...(call.locations ?? []).map((l) => l.path)]
+    const plainEdit = call.kind === 'edit' && diffs.length > 0 && edits.length === diffs.length && places.every((file) => paperFile(this.o.cwd, file))
+    if (this.o.mode() !== 'ask' && plainEdit && pick('allow_once')) return selected(pick('allow_once'))
 
     const ask: ChatAsk = {
       kind: 'tool',

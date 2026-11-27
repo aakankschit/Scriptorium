@@ -4,6 +4,9 @@
 //
 //   edit FILE: OLD => NEW   a patch that needs accepting; the file is changed if it is
 //   run COMMAND             a command that needs allowing ("for the session" is remembered)
+//
+// It keeps to the approval policy it is given, as Codex does: under "untrusted" both are asked about;
+// under "on-request" neither is, inside the folder it was started in. The policy of each turn is noted.
 //   anything else           is said back, with the model and effort the turn was given
 //
 // SCRIPTORIUM_FAKE_AGENT_LOG names a folder where it notes what it was started with.
@@ -29,6 +32,8 @@ let seq = 0
 let cwd = process.cwd()
 let threadId = null
 let always = false
+let policy = 'untrusted'
+const policies = []
 const waiting = new Map()
 const history = () => (LOG && threadId && existsSync(path.join(LOG, `${threadId}.json`)) ? JSON.parse(readFileSync(path.join(LOG, `${threadId}.json`), 'utf8')) : [])
 const keep = (items) => LOG && threadId && writeFileSync(path.join(LOG, `${threadId}.json`), JSON.stringify([...history(), { items }]))
@@ -56,7 +61,7 @@ async function turn(turnId, text, given) {
     const item = { type: 'fileChange', id, status: 'inProgress', changes: [{ path: file, kind: { type: 'update', move_path: null }, diff: `@@ -${at + 1},1 +${at + 1},1 @@\n-${lines[at]}\n+${after}\n` }] }
     await say('I will change that sentence.')
     tell('item/started', { item, threadId, turnId })
-    const { decision } = await ask('item/fileChange/requestApproval', { threadId, turnId, itemId: id, reason: null })
+    const { decision } = policy === 'on-request' ? { decision: 'accept' } : await ask('item/fileChange/requestApproval', { threadId, turnId, itemId: id, reason: null })
     if (decision === 'accept') writeFileSync(file, [...lines.slice(0, at), after, ...lines.slice(at + 1)].join('\n'))
     tell('item/completed', { item: { ...item, status: decision === 'accept' ? 'completed' : 'declined' }, threadId, turnId })
     if (decision !== 'cancel') await say(decision === 'accept' ? 'Done.' : 'I have left the text as it was.')
@@ -64,7 +69,7 @@ async function turn(turnId, text, given) {
     const id = 'c' + ++seq
     const item = { type: 'commandExecution', id, command: run[1], status: 'inProgress', aggregatedOutput: null, exitCode: null }
     tell('item/started', { item, threadId, turnId })
-    const decision = always ? 'accept' : (await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: id, command: run[1], reason: null })).decision
+    const decision = always || policy === 'on-request' ? 'accept' : (await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: id, command: run[1], reason: null })).decision
     if (decision === 'acceptForSession') always = true
     const ok = decision === 'accept' || decision === 'acceptForSession'
     tell('item/completed', { item: { ...item, status: ok ? 'completed' : 'declined', aggregatedOutput: ok ? 'ran: ' + run[1] : null, exitCode: ok ? 0 : null }, threadId, turnId })
@@ -81,12 +86,16 @@ const answers = {
   'thread/start': (p) => {
     threadId = 'thread' + Date.now().toString(36)
     cwd = p.cwd
+    policy = p.approvalPolicy ?? policy
     note('codex-started.json', { cwd: p.cwd, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, model: p.model ?? null, provider: p.modelProvider ?? null, told: typeof p.developerInstructions === 'string' && p.developerInstructions.includes('scriptorium-context') })
     return { thread: { id: threadId }, model: p.model ?? 'gpt-sol' }
   },
   'thread/resume': (p) => ((threadId = p.threadId), (cwd = p.cwd), { thread: { id: threadId }, model: p.model ?? 'gpt-sol' }),
   'thread/read': (p) => ((threadId = p.threadId), { thread: { id: threadId, turns: history() } }),
   'turn/start': (p) => {
+    policy = p.approvalPolicy ?? policy
+    policies.push(policy)
+    note('codex-turns.json', { policies })
     const id = 'turn' + ++seq
     setTimeout(() => void turn(id, p.input[0].text, { model: p.model, effort: p.effort }), 5)
     return { turn: { id, status: 'inProgress' } }

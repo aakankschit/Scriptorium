@@ -2,12 +2,13 @@
  * used, and what it asked the author. Events from the main process are folded
  * into it one at a time. */
 
-import type { ChatAsk, ChatEvent, ChatPast, ChatPhase, TurnDone } from '@shared/types'
+import type { ChatAsk, ChatEvent, ChatPast, ChatPhase, EditPreview, TurnDone } from '@shared/types'
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string; context: string | null; waiting: boolean }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean }
-  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; state: 'running' | 'done' | 'failed'; result: string | null }
+  /** `edits`: what an edit changed, as its own call says it, shown when it was made without the author being asked. */
+  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; state: 'running' | 'done' | 'failed'; result: string | null; edits?: EditPreview[] }
   | { kind: 'ask'; id: string; ask: ChatAsk; state: 'waiting' | 'allowed' | 'denied' | 'answered' | 'withdrawn'; said: string | null }
   | { kind: 'note'; id: string; tone: 'info' | 'error'; text: string }
   /** What a turn changed in the paper's files, to look at or take back. `undone` names the files put back. */
@@ -130,7 +131,7 @@ export function applyEvent(state: ChatState, event: ChatEvent): ChatState {
         } else if (!next.items.some((item) => item.kind === 'tool' && item.id === block.id)) {
           // the words before a tool call are finished (other tools may still be running beside this one)
           next = change(next, (item) => item.kind === 'assistant' && item.streaming, (item) => (item.kind === 'assistant' ? { ...item, streaming: false } : item))
-          next = push(next, { kind: 'tool', id: block.id, name: block.name, input: block.input, state: 'running', result: null })
+          next = push(next, { kind: 'tool', id: block.id, name: block.name, input: block.input, state: 'running', result: null, ...(block.edits?.length ? { edits: block.edits } : {}) })
           // the say this call is waiting on may have come first: the call reads before it
           const at = next.items.findIndex((item) => item.kind === 'ask' && item.ask.toolId === block.id)
           if (at >= 0) {
@@ -151,6 +152,8 @@ export function applyEvent(state: ChatState, event: ChatEvent): ChatState {
       )
     case 'ask':
       return push(state, { kind: 'ask', id: 'ask' + event.id, ask: event.ask, state: 'waiting', said: null })
+    case 'note':
+      return push(state, { kind: 'note', tone: 'info', text: event.text })
     case 'ask-closed':
       return change(
         state,
@@ -175,6 +178,16 @@ export function turnUndone(state: ChatState, turn: string, files: string[]): Cha
     (item) => (item.kind === 'turn' ? { ...item, undone: [...(item.undone ?? []), ...files] } : item),
   )
 }
+
+/** The edits of a tool call that were made without the author being asked: those of a call that finished
+ * and that no ask in the chat was about. (One that was asked about showed its diff on the ask.) */
+export function appliedEdits(state: ChatState, item: Extract<ChatItem, { kind: 'tool' }>): EditPreview[] {
+  if (!item.edits?.length || item.state !== 'done') return NO_EDITS
+  return state.items.some((other) => other.kind === 'ask' && other.ask.toolId === item.id) ? NO_EDITS : item.edits
+}
+
+/** One list for "none", so that whoever watches for a change sees none. */
+const NO_EDITS: EditPreview[] = []
 
 /** What the author has in front of them, for Claude to read "this" and "here" by. */
 export interface ChatContext {

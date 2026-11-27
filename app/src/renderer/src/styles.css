@@ -1852,6 +1852,7 @@ input:focus-visible {
   color: var(--text);
 }
 .chat-send {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1860,6 +1861,61 @@ input:focus-visible {
 .chat-queued {
   font-size: 11.5px;
   color: var(--text-faint);
+}
+/* how much the assistant does without asking: a small button under the message, its choices opening upward */
+.mode-button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 4px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-dim, var(--text));
+  font: inherit;
+  font-size: 11.5px;
+  cursor: default;
+}
+.mode-button:hover,
+.mode-button[aria-expanded='true'] {
+  border-color: var(--border);
+  background: var(--bg);
+}
+.mode-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+.mode-dot.edits {
+  background: var(--accent);
+}
+.mode-dot.auto {
+  background: var(--ok);
+}
+/* as wide as the message box it opens over, so it never runs off the pane */
+.mode-panel {
+  position: absolute;
+  bottom: 28px;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  max-width: 380px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.18);
+}
+.mode-panel .pick-row:disabled {
+  opacity: 0.55;
+}
+.mode-panel .pick-row:disabled:hover {
+  background: none;
+}
+.applied .diff {
+  margin-top: 5px;
 }
 .chip-button:disabled {
   opacity: 0.45;

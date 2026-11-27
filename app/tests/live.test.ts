@@ -3,8 +3,8 @@
  *
  *   SCRIPTORIUM_LIVE=chatgpt npx vitest run tests/live.test.ts
  *
- * (claude, chatgpt, gemini, local; several with commas.) The paper is a made-up one in a
- * temporary folder, and the only words sent are the ones in this file. */
+ * (claude, claude-modes, chatgpt, gemini, local; several with commas.) The paper is a made-up
+ * one in a temporary folder, and the only words sent are the ones in this file. */
 
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -17,7 +17,7 @@ import { ClaudeSession } from '../src/main/claude'
 import { CodexSession } from '../src/main/codex'
 import { resolveEnv } from '../src/main/env'
 import { lookAtOllama } from '../src/main/ollama'
-import type { ChatAnswer, ChatAsk, ChatEvent } from '../src/shared/types'
+import type { ChatAnswer, ChatAsk, ChatEvent, ChatMode } from '../src/shared/types'
 
 const asked = (process.env.SCRIPTORIUM_LIVE ?? '').split(',').map((s) => s.trim())
 /** What happened, for whoever runs this: to the file SCRIPTORIUM_LIVE_LOG names, or the console. */
@@ -34,6 +34,8 @@ interface Run {
   /** Wait for the turn under way to end; answers what is asked on the way with `say`. */
   turn: (say?: (ask: ChatAsk) => ChatAnswer) => Promise<{ text: string; asks: ChatAsk[]; ok: boolean; error?: string }>
   setup: ChatSetup
+  /** How much the assistant does unasked in this check; "ask" when it is not set. */
+  mode?: ChatMode
 }
 
 function harness(cwd: string, env: NodeJS.ProcessEnv): Run & { attach: (chat: ChatSession) => void } {
@@ -50,6 +52,8 @@ function harness(cwd: string, env: NodeJS.ProcessEnv): Run & { attach: (chat: Ch
     env,
     model: null,
     effort: null,
+    // every say is put to this check, as before there were modes, unless a check sets another
+    mode: () => run.mode ?? 'ask',
     emit: (event) => {
       events.push(event)
       if (event.type === 'ask') {
@@ -147,6 +151,87 @@ describe.skipIf(!asked.includes('claude'))('Claude, on the plan Claude Code is s
       chat.close()
     }
   }, 240_000)
+})
+
+/** What the turn's tool calls were, and which of them were put to the author. */
+const told = (run: Run, from: number, asks: ChatAsk[]): string => {
+  const calls = run.events.slice(from).flatMap((e) => (e.type === 'assistant' ? e.blocks.flatMap((b) => (b.kind === 'tool' ? [`${b.name} ${JSON.stringify(b.input).slice(0, 110)}${b.edits?.length ? ' [shown as a diff]' : ''}`] : [])) : []))
+  const notes = run.events.slice(from).flatMap((e) => (e.type === 'note' ? [e.text] : []))
+  return `calls: ${calls.join(' | ') || 'none'} || asked about: ${asks.map((a) => (a.kind === 'tool' ? `${a.tool} ${JSON.stringify(a.input).slice(0, 110)}` : 'question')).join(' | ') || 'nothing'}${notes.length ? ' || notes: ' + notes.join(' | ') : ''}`
+}
+
+// SCRIPTORIUM_LIVE=claude-modes: the three modes with the real Claude Code, on the plan it is signed in to.
+// It settles what a stand-in cannot: that Claude Code takes up each mode when asked, mid-chat too, and which
+// commands that only read it still puts to the app in "ask".
+describe.skipIf(!asked.includes('claude-modes'))('Claude, in each mode', () => {
+  it('makes an edit unasked in Auto and in Accept edits, and asks first in Ask', async () => {
+    const run = harness(dir, env)
+    run.mode = 'auto'
+    const sdk = await import('@anthropic-ai/claude-agent-sdk')
+    const chat = new ClaudeSession({ ...run.setup, effort: 'low', sdk, apiKey: null })
+    run.attach(chat)
+    try {
+      let from = 0
+      void chat.send('In sections/_results.qmd, change the word "most" to "nearly all". Make only that edit, with your file-editing tool, and do not run any commands.')
+      const auto = await run.turn()
+      note('  models (auto offered):', (run.found.models ?? []).map((m) => `${m.value}=${m.auto}`).join(', '))
+      note('  Auto, an edit:', told(run, from, auto.asks), auto.error ? '| error: ' + auto.error : '')
+      expect(auto.error).toBeUndefined()
+      expect(file()).toContain('recovers nearly all of')
+      expect(auto.asks).toHaveLength(0)
+
+      // "ask", taken up in the middle of the chat: which reads are put to the app, and that an edit waits
+      run.mode = 'ask'
+      from = run.events.length
+      void chat.send("Run exactly this one shell command with your Bash tool, and nothing else: sed -n '1,3p' sections/_results.qmd")
+      const plain = await run.turn(() => ({ allow: 'once' }))
+      note('  Ask, a plain read:', told(run, from, plain.asks))
+      from = run.events.length
+      void chat.send("Run exactly this one shell command with your Bash tool, and nothing else: git diff --stat; sed -n '1,3p' sections/_results.qmd | head -2")
+      const compound = await run.turn(() => ({ allow: 'once' }))
+      note('  Ask, a compound read:', told(run, from, compound.asks))
+      from = run.events.length
+      void chat.send('Now change "fast" to "slow" in the same file, with your file-editing tool.')
+      const waited = await run.turn(() => ({ deny: '' }))
+      note('  Ask, an edit:', told(run, from, waited.asks))
+      expect(waited.asks.some((a) => a.kind === 'tool' && (a.tool === 'Edit' || a.tool === 'Write'))).toBe(true)
+      expect(file()).toContain('It is fast.')
+
+      run.mode = 'edits'
+      from = run.events.length
+      void chat.send('Change "fast" to "quick" in the same file, with your file-editing tool. I do want this edit.')
+      const edits = await run.turn(() => ({ allow: 'once' }))
+      note('  Accept edits, an edit:', told(run, from, edits.asks))
+      expect(file()).toContain('It is quick.')
+      expect(edits.asks.filter((a) => a.kind === 'tool' && (a.tool === 'Edit' || a.tool === 'Write'))).toHaveLength(0)
+    } finally {
+      chat.close()
+    }
+  }, 600_000)
+
+  it('says what happens when Auto is asked of a model that does not offer it', async () => {
+    const look = harness(dir, env)
+    const sdk = await import('@anthropic-ai/claude-agent-sdk')
+    const first = new ClaudeSession({ ...look.setup, sdk, apiKey: null })
+    look.attach(first)
+    first.start()
+    for (let i = 0; i < 100 && !look.found.models; i++) await new Promise((resolve) => setTimeout(resolve, 200))
+    first.close()
+    const without = (look.found.models ?? []).find((m) => m.auto === false)
+    note('  a model without Auto:', without ? without.value : 'none listed, so there is nothing to try')
+    if (!without) return
+    const run = harness(dir, env)
+    run.mode = 'auto' // as if the window had not known better
+    const chat = new ClaudeSession({ ...run.setup, model: without.value, effort: 'low', sdk, apiKey: null })
+    run.attach(chat)
+    try {
+      void chat.send('In sections/_results.qmd, change the word "most" to "nearly all". Make only that edit, with your file-editing tool, and do not run any commands.')
+      const turn = await run.turn(() => ({ deny: '' }))
+      note(`  Auto asked of ${without.value}:`, told(run, 0, turn.asks), turn.error ? '| error: ' + turn.error : '')
+    } finally {
+      chat.close()
+    }
+  }, 300_000)
 })
 
 describe.skipIf(!asked.includes('gemini'))('Gemini, through Antigravity', () => {

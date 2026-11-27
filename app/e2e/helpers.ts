@@ -280,11 +280,14 @@ export interface LaunchOptions {
   google?: 'in' | 'out' | 'real'
   /** Run the chat on a stand-in for Claude (e2e/fake-claude.mjs): no model, no network, no cost.
    * `source` is the credential the stand-in says it started on, to test that anything but the key is refused. */
-  claude?: boolean | { source?: string; plan?: string }
+  claude?: boolean | { source?: string; plan?: string; auto?: false }
   /** Stand-ins for the other assistants' programs (e2e/fake-codex.mjs, e2e/fake-acp.mjs, e2e/fake-ollama.mjs). Without them, those programs are "not installed". */
   codex?: boolean | 'signed-out'
   acp?: boolean
   ollama?: number
+  /** How much every assistant does unasked. Left out, it is "ask": every edit and command waits, as before there
+   * were modes. Null leaves the setting out, so each assistant is in its usual mode, as on a first launch. */
+  mode?: 'ask' | 'edits' | 'auto' | null
   /** Run the backend on stand-ins for the journal formats (tests/serve_fake_formats.py): a made-up journal whose
    * PDF is the paper's ordinary one with a subtitle, and a bundle that is a few small files. No journal's LaTeX is needed. */
   formats?: boolean
@@ -450,6 +453,15 @@ export async function launch(paper: string | null, userData?: string, options: L
     writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: command }))
     mkdirSync(formats, { recursive: true })
   }
+  if (options.mode !== null) {
+    const settings = path.join(data, 'settings.json')
+    const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
+    // only on a first launch: a later one keeps what the window was left set to
+    if (!saved.choices) {
+      const choice = { model: null, effort: null, mode: options.mode ?? 'ask' }
+      writeFileSync(settings, JSON.stringify({ ...saved, choices: { claude: choice, chatgpt: choice, gemini: choice, local: choice } }))
+    }
+  }
   const claude = path.join(data, 'claude')
   const agents = path.join(data, 'agents')
   mkdirSync(agents, { recursive: true })
@@ -469,6 +481,8 @@ export async function launch(paper: string | null, userData?: string, options: L
     SCRIPTORIUM_FAKE_CLAUDE_LOG: claude,
     ...(how.source ? { SCRIPTORIUM_FAKE_CLAUDE_SOURCE: how.source } : {}),
     ...(how.plan ? { SCRIPTORIUM_FAKE_CLAUDE_PLAN: how.plan } : {}),
+    // a Claude Code that will not check its own actions here: asked for "auto", it stays as it was and says so
+    ...(how.auto === false ? { SCRIPTORIUM_FAKE_CLAUDE_AUTO: 'no' } : {}),
     // a login from elsewhere on this computer: it must not reach a chat that is on the key
     CLAUDE_CODE_OAUTH_TOKEN: 'a-token-from-elsewhere',
     SCRIPTORIUM_CODEX: options.codex ? stand('fake-codex.mjs') : '/nowhere/codex',

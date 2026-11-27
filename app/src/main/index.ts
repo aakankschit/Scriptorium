@@ -12,6 +12,7 @@ import {
   type AssistantId,
   type BackendAnswer,
   type ChatAnswer,
+  type ChatMode,
   type ChatPast,
   type ChatStatus,
   type ClaudeAuth,
@@ -24,6 +25,7 @@ import {
   type ZoteroTrouble,
 } from '@shared/types'
 import { AcpSession, lookAtAcp } from './acp'
+import { modeInForce, modelInForce } from '@shared/modes'
 import type { ChatSession, ChatSetup, Found } from './assistant'
 import { ClaudeSession, type Sdk } from './claude'
 import { CODEX_MISSING, CodexSession, lookAtCodex } from './codex'
@@ -351,9 +353,17 @@ function chatStatus(contents: WebContents): ChatStatus {
       models: found[id].models ?? [],
       model: s.choices[id].model,
       effort: s.choices[id].effort,
+      mode: s.choices[id].mode ?? null,
       last: (repo && s.chats[repo]?.[id]) || null,
     })),
   }
+}
+
+/** How much an assistant does unasked, as things stand now: the author's choice, or that assistant's usual,
+ * and never a mode the model in use cannot do. */
+function modeNow(id: AssistantId): ChatMode {
+  const choice = settings.get().choices[id]
+  return modeInForce(id, choice.mode, modelInForce(found[id].models ?? [], choice.model))
 }
 
 /** Tell every window where the assistants stand now. */
@@ -399,6 +409,7 @@ async function chatFor(contents: WebContents, resume?: string): Promise<ChatSess
     env: await env,
     model: s.choices[id].model,
     effort: s.choices[id].effort,
+    mode: () => modeNow(id),
     resume,
     emit: (event) => {
       send(contents, 'chat:event', event)
@@ -721,6 +732,14 @@ function registerIpc(): void {
     settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], effort: next } } })
     pushStatus()
     await chats.get(event.sender.id)?.setEffort(next)
+  })
+  ipcMain.handle('chat:mode', async (_event, mode: ChatMode | null) => {
+    const s = settings.get()
+    const next = mode === 'ask' || mode === 'edits' || mode === 'auto' ? mode : null
+    settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], mode: next } } })
+    pushStatus()
+    // every window's chat with this assistant goes by the one setting
+    for (const chat of chats.values()) await chat.modeChanged()
   })
   ipcMain.on('chat:answer', (event, id: string, answer: ChatAnswer) => chats.get(event.sender.id)?.answer(id, answer))
   ipcMain.on('chat:tool-reply', (_event, id: string, ok: boolean, value: unknown) => {

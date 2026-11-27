@@ -35,6 +35,7 @@ const info = (id: AssistantInfo['id'], more: Partial<AssistantInfo> = {}): Assis
   models: [],
   model: null,
   effort: null,
+  mode: null,
   last: null,
   ...more,
 })
@@ -396,14 +397,14 @@ describe('settings saved before there were several assistants', () => {
     expect(settings.layout.chatOpen).toBe(true)
     expect(settings.layout.dockWidth).toBe(600)
     expect(settings.assistant).toBe('claude')
-    expect(settings.choices.chatgpt).toEqual({ model: null, effort: null })
+    expect(settings.choices.chatgpt).toEqual({ model: null, effort: null, mode: null })
     expect(settings.claudeAuth).toBeNull()
     expect(settings.chats).toEqual({})
     writeFileSync(file, JSON.stringify({ assistant: 'someone-else', choices: { claude: { model: 'fable', effort: 'high' } } }))
     const next = new SettingsStore(file).get()
     expect(next.assistant).toBe('claude')
     expect(next.choices.claude).toEqual({ model: 'fable', effort: 'high' })
-    expect(next.choices.local).toEqual({ model: null, effort: null })
+    expect(next.choices.local).toEqual({ model: null, effort: null, mode: null })
     rmSync(dir, { recursive: true, force: true })
   })
 })
