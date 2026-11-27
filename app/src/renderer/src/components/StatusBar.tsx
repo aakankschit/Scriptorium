@@ -1,3 +1,5 @@
+import { AppliedDialog, ChangesDialog, HistoryStatusItem, UndoDialog } from './HistoryParts'
+import { ComparePicker, LayersDialog, PushDialog, RestorePaperDialog, SaveDialog, VersionStatusItems } from './VersionParts'
 import { useEffect, useRef } from 'react'
 import { renderKey, type RenderFormat } from '@shared/types'
 import { setLayout } from '../actions'
@@ -114,6 +116,8 @@ export function StatusBar() {
           </span>
         )}
         <span className="spacer" />
+        <HistoryStatusItem />
+        <VersionStatusItems />
         <ChatStatusItem />
         <ReplyStatusItem />
         <ReferencesStatusItem />
@@ -132,6 +136,14 @@ export function StatusBar() {
       {envOpen && <PythonDialog />}
       {checksOpen && <ChecksDialog />}
       {referencesOpen && <ReferencesDialog />}
+      <ChangesDialog />
+      <UndoDialog />
+      <AppliedDialog />
+      <SaveDialog />
+      <PushDialog />
+      <ComparePicker />
+      <RestorePaperDialog />
+      <LayersDialog />
     </>
   )
 }

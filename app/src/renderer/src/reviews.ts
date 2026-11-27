@@ -14,6 +14,8 @@ let relocateTimer: ReturnType<typeof setTimeout> | undefined
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 let relocateRun = 0
 
+import { beforeApplied, confirmApplied, refreshHistorySoon } from './history'
+
 function message(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e)
   return unwrapped(text).replace(/^error: /, '')
@@ -37,6 +39,7 @@ export async function loadReviews(): Promise<void> {
     }))
     scheduleRelocate(0)
     void loadReply()
+    refreshHistorySoon()
   } catch (e) {
     notify(`Could not read the review ledger: ${message(e)}`)
   }
@@ -107,10 +110,25 @@ export async function revealComment(id: string): Promise<void> {
 
 /** Record a status or a response in the ledger. */
 export async function updateComment(id: string, change: { status?: string; response?: string }): Promise<void> {
+  const comment = get().comments.find((c) => c.id === id)
+  // marking a comment applied first offers the changes that are not tied to a comment yet
+  if (change.status === 'applied' && comment && comment.status !== 'applied' && !get().applying) {
+    if (!(await beforeApplied(comment))) return
+  }
+  await writeComment(id, change)
+}
+
+/** The comment's status once the changes made for it are chosen. */
+export function applyChosen(rest: 'keep' | 'dismiss' = 'keep'): Promise<void> {
+  return confirmApplied((id) => writeComment(id, { status: 'applied' }), rest)
+}
+
+async function writeComment(id: string, change: { status?: string; response?: string }): Promise<void> {
   try {
     const updated = await api.backendCall<ReviewComment>('ledger.set', { id, ...change })
     set((s) => ({ comments: s.comments.map((c) => (c.id === id ? updated : c)) }))
     set({ rounds: await api.backendCall<ReviewRound[]>('ledger.rounds') })
+    refreshHistorySoon(0)
   } catch (e) {
     notify(`Could not update ${id}: ${message(e)}`)
   }

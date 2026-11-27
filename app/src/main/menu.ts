@@ -94,6 +94,19 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
         { label: 'Record Where Comments Are Now', click: send('locate-comments') },
       ],
     },
+    {
+      label: 'History',
+      submenu: [
+        { label: 'Compare with the Last Version', accelerator: 'CmdOrCtrl+Shift+D', click: send('compare-last') },
+        { label: 'Compare With…', click: send('compare-with') },
+        { type: 'separator' },
+        { label: 'Save a Version…', accelerator: 'CmdOrCtrl+Shift+S', click: send('save-version') },
+        { label: 'Push Versions…', click: send('push-versions') },
+        { type: 'separator' },
+        { label: 'Show Changes…', click: send('show-changes') },
+        { label: 'Show History', click: send('show-history') },
+      ],
+    },
     { role: 'windowMenu' },
   ]
   return Menu.buildFromTemplate(template)

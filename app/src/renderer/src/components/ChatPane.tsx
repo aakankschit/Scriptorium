@@ -1,3 +1,4 @@
+import { TouchedWarning, TurnCard } from './HistoryParts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { AssistantInfo, ChatAsk, ChatQuestion, ChatStatus, EditPreview } from '@shared/types'
 import {
@@ -113,6 +114,7 @@ function ToolAsk({ id, ask }: { id: string; ask: Extract<ChatAsk, { kind: 'tool'
       ) : (
         <pre className="ask-command">{JSON.stringify(ask.input, null, 1).slice(0, 1500)}</pre>
       )}
+      <TouchedWarning askId={id} />
       {denying ? (
         <div className="ask-row">
           <input
@@ -253,6 +255,8 @@ function Item({ item }: { item: ChatItem }) {
           {item.text}
         </div>
       )
+    case 'turn':
+      return <TurnCard turn={item.turn} undone={item.undone} />
     case 'ask':
       if (item.state !== 'waiting') {
         const what = item.ask.kind === 'question' ? item.ask.questions.map((q) => q.header || q.question).join(', ') : toolName(item.ask.tool) + ' ' + toolSummary(item.ask.tool, item.ask.input)

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
   AppToolName,
+  ChatAbout,
   AssistantId,
   BackendAnswer,
   BackendStatus,
@@ -52,6 +53,11 @@ const api = {
   /** The MANIFEST.txt of a submission bundle the backend has written. */
   exportManifest: (folder: string): Promise<string> => ipcRenderer.invoke('export:manifest', folder),
   showInFinder: (file: string): Promise<void> => ipcRenderer.invoke('shell:show', file),
+  /** Open a file in the program the Mac opens it with (a PDF in Preview). */
+  openFile: (file: string): Promise<void> => ipcRenderer.invoke('shell:open', file),
+  /** The marked-up PDF of what changed since a version. */
+  versionDiff: (rev: string, rebuild = false): Promise<BackendAnswer<{ pdf: string | null; label: string; same?: boolean }>> =>
+    ipcRenderer.invoke('versions:diff', rev, rebuild),
   /** What the backend prints while it works on a slow call. */
   onBackendLog: (fn: (text: string) => void) => on('backend:log', fn),
   /** What a new paper can be asked for: the templates, the defaults, the conda environments here. */
@@ -91,7 +97,8 @@ const api = {
   chatSetKey: (key: string): Promise<ChatStatus> => ipcRenderer.invoke('chat:set-key', key),
   chatClearKey: (): Promise<ChatStatus> => ipcRenderer.invoke('chat:clear-key'),
   chatStart: (): Promise<void> => ipcRenderer.invoke('chat:start'),
-  chatSend: (text: string): Promise<void> => ipcRenderer.invoke('chat:send', text),
+  /** `about` goes with the checkpoint taken before the message: the comment it was started from, and its words. */
+  chatSend: (text: string, about?: ChatAbout): Promise<void> => ipcRenderer.invoke('chat:send', text, about),
   chatResume: (): Promise<ChatPast[]> => ipcRenderer.invoke('chat:resume'),
   chatStop: (): Promise<void> => ipcRenderer.invoke('chat:stop'),
   chatNew: (): Promise<void> => ipcRenderer.invoke('chat:new'),

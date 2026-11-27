@@ -273,6 +273,18 @@ export class PaperSession {
     return this.backend.call<ReplyRound>('reply.diff', { round, render_in: copy, rebuild })
   }
 
+  /** Build the marked-up PDF of what changed since a version (a commit, tag, send or checkpoint), in
+   * the same copy of the paper a round's diff is built in. It takes minutes the first time. */
+  async versionDiff(rev: string, rebuild: boolean): Promise<{ pdf: string | null; label: string; same?: boolean }> {
+    const copy = this.shadow + '-diff'
+    await syncShadow(
+      this.repo,
+      copy,
+      this.info.documents.map((d) => d.path),
+    )
+    return this.backend.call('versions.diff_pdf', { rev, render_in: copy, rebuild })
+  }
+
   render(job: RenderJob): void {
     if (!this.info.documents.some((d) => d.path === job.doc)) {
       throw new Error(`${job.doc} is not one of the paper's documents`)

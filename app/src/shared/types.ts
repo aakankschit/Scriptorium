@@ -320,6 +320,8 @@ export interface ReviewComment {
   group: string | null
   proposal: TextChange | null
   suggestion: TextChange | null
+  /** What was changed in the paper for this comment, oldest first. */
+  changes: ChangeRecord[] | null
   flags: string[] | null
   updated: string | null
   anchor: { file: string; line: number; text: string } | null
@@ -697,6 +699,211 @@ export type ChatEvent =
   /** A question that was withdrawn before it was answered (the turn was stopped). */
   | { type: 'ask-closed'; id: string }
   | { type: 'result'; ok: boolean; costUsd: number; seconds: number; error?: string; stopped?: boolean }
+  /** What the turn that just ended changed in the paper's files (sent only when it changed any). */
+  | { type: 'turn'; turn: TurnDone }
+
+// ---------------------------------------------------------------------------
+// History: checkpoints of the paper, and what was changed for each comment
+// ---------------------------------------------------------------------------
+
+/** A file that differs between two versions of the paper. */
+export interface HistoryFile {
+  path: string
+  state: 'added' | 'modified' | 'deleted'
+  /** Lines added and deleted; null for a file that is not text. */
+  added: number | null
+  deleted: number | null
+  binary: boolean
+}
+
+/** Where the paper stands against its last commit (`history.status`). */
+export interface HistoryStatus {
+  /** Checkpoints can be taken here. When not, `why` says so in a sentence. */
+  ok: boolean
+  why: string | null
+  branch: string | null
+  head: { sha: string; short: string; subject: string; time: string } | null
+  changed: HistoryFile[]
+}
+
+/** What goes along with a message to the assistant, for the checkpoint taken before it. */
+export interface ChatAbout {
+  /** The review comment the message was started from (a card's button), so that what the turn
+   * changes is recorded as made for it; null for any other message. */
+  comment: string | null
+  prompt: string
+}
+
+/** A turn of the assistant's that changed files, with the checkpoints on each side of it. */
+export interface TurnDone {
+  turn: string
+  before: string
+  after: string
+  files: HistoryFile[]
+  comment: string | null
+  /** How many changes were recorded for `comment`. */
+  recorded: number
+  /** Files too large to be in the turn's checkpoints: the turn cannot be taken back in them. */
+  skipped?: string[]
+}
+
+/** What `history.undo` did, or with `dry_run` would do, file by file. */
+export interface UndoResult {
+  reverted: string[]
+  /** Files that were already as they were before. */
+  already: string[]
+  /** Files changed since, which are left as they are. */
+  conflicts: string[]
+  /** Files of the review ledger, which are never rolled back. */
+  protected: string[]
+  /** The checkpoint taken first, so that the undo can itself be taken back. */
+  checkpoint: string | null
+  forgotten?: number
+}
+
+export interface RestoreResult {
+  restored: string[]
+  deleted: string[]
+  protected: string[]
+  checkpoint: string | null
+}
+
+/** Words taken out and words put in for a review comment, with a little of the text around them. */
+export interface ChangeRecord {
+  id: string
+  file: string
+  old: string
+  new: string
+  before: string
+  after: string
+  at: string
+  /** "hand", or the assistant that made it. */
+  by: string
+  turn: string | null
+}
+
+export type ChangeStanding = 'stands' | 'edited' | 'gone'
+
+/** A comment's recorded changes as they are in the paper now (`changes.states`). */
+export interface ChangeState {
+  state: ChangeStanding
+  /** The comments whose changes replaced any of this one's. */
+  by: string[]
+  records: (ChangeRecord & { state: ChangeStanding | 'revised'; line: number | null; replaced_by: string | null })[]
+}
+
+/** A change since the baseline that is not tied to a comment yet (`changes.candidates`). */
+export interface ChangeCandidate {
+  key: string
+  file: string
+  line: number
+  old: string
+  new: string
+  before: string
+  after: string
+  /** It is in the paragraph the comment in hand is about. */
+  near: boolean
+  /** Other comments whose recorded changes it overlaps. */
+  touches: string[]
+}
+
+/** A passage more than one comment has to do with (`changes.overlaps`). */
+export interface Overlap {
+  kind: 'replaced' | 'together' | 'conflict'
+  file: string | null
+  line: number | null
+  comments: string[]
+  replaced: string | null
+  by: string | null
+  text: string
+}
+
+/** A comment whose standing change an edit would rewrite (`changes.touching`). */
+export interface Touched {
+  id: string
+  reviewer: string
+  response: string
+  old: string
+  new: string
+}
+
+/** One state of a passage, oldest first (`changes.layers`): before any recorded change, then after each. */
+export interface Layer {
+  /** The comment the change was made for; null for the text before the first change. */
+  comment: string | null
+  record: string | null
+  at: string | null
+  by: string | null
+  file: string
+  /** The passage as it read then: a little context, the words, a little context. */
+  text: string
+  old: string
+  new: string
+  /** Whether this layer's words are in the text now. */
+  state: ChangeStanding | 'revised' | null
+  line: number | null
+}
+
+/** A commit on the author's branch, as the window names it. */
+export interface VersionInfo {
+  sha: string
+  short: string
+  subject: string
+  time: string
+}
+
+/** What `versions.save` made. */
+export interface SavedVersion extends VersionInfo {
+  branch: string | null
+  files: string[]
+  tag: string | null
+}
+
+/** One entry of the paper's history (`versions.timeline`), newest first. */
+export interface TimelineEntry {
+  kind: 'version' | 'turn' | 'restore' | 'send'
+  /** A commit or checkpoint, as `history.text` and `history.restore` take it. */
+  rev: string
+  time: string
+  title: string
+  files: string[]
+  // a version
+  short?: string
+  author?: string
+  tags?: string[]
+  pushed?: boolean | null
+  // a turn
+  before?: string
+  assistant?: string | null
+  comment?: string | null
+  // a send
+  to?: string[]
+  id?: string
+}
+
+/** Where the branch stands against its remote (`versions.remote`). */
+export interface RemoteStatus {
+  ok: boolean
+  why: string | null
+  branch: string | null
+  remote: string | null
+  upstream: string | null
+  url: string | null
+  /** Versions not pushed; null with no upstream. */
+  ahead: number | null
+  behind: number | null
+  unpushed: VersionInfo[]
+  last_version: VersionInfo | null
+  fetched: boolean
+  fetch_error: string | null
+}
+
+/** A version the editor can compare with (`versions.targets`). */
+export interface CompareTarget {
+  rev: string
+  label: string
+  kind: 'version' | 'turn' | 'send' | 'named' | 'other'
+}
 
 /** What the window knows before any chat: who can be talked to, who is chosen, and how Claude signs in. */
 export interface ChatStatus {
@@ -963,6 +1170,12 @@ export type MenuAction =
   | 'insert-citation'
   | 'show-references'
   | 'refresh-references'
+  | 'compare-last'
+  | 'compare-with'
+  | 'show-changes'
+  | 'save-version'
+  | 'push-versions'
+  | 'show-history'
 
 /** One key for each thing rendered: a document in a format, and for a PDF set as a journal, in which. */
 export const renderKey = (job: RenderJob): string =>

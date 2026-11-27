@@ -1,3 +1,4 @@
+import { ReplyFlag } from './HistoryParts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { COMMENT_STATUSES, SHARE_ROLES, type ReplyAccess, type ReplyRound, type ReplyRow, type ReplyThread, type ShareRole } from '@shared/types'
 import { draftWithAssistant } from '../chat'
@@ -531,6 +532,7 @@ function Row({ round, row, threads }: { round: ReplyRound; row: ReplyRow; thread
       {comment.quote && <blockquote className="card-quote">{comment.quote}</blockquote>}
       <p className="reply-comment">{comment.comment?.trim() || '(highlight only)'}</p>
       <Response comment={comment} perLine={64} />
+      <ReplyFlag comment={comment} />
       {threads.map((thread) => (
         <Thread key={thread.id} prefix={round.prefix} thread={thread} />
       ))}

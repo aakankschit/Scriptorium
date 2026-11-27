@@ -8,6 +8,7 @@ import { RpcFailure } from '@shared/jsonrpc'
 import {
   ASSISTANT_IDS,
   type AppToolName,
+  type ChatAbout,
   type AssistantId,
   type BackendAnswer,
   type ChatAnswer,
@@ -33,6 +34,7 @@ import * as newPaper from './newPaper'
 import { PaperSession } from './paper'
 import { KeyStore } from './secrets'
 import { SettingsStore } from './settings'
+import { Turns } from './turns'
 
 // A separate user-data folder, for tests and for trying things without touching real settings.
 if (process.env.SCRIPTORIUM_USER_DATA) app.setPath('userData', process.env.SCRIPTORIUM_USER_DATA)
@@ -304,6 +306,9 @@ function endChat(id: number): void {
   chats.delete(id)
 }
 
+/** The checkpoints taken around each of the assistant's turns. */
+const turns = new Turns()
+
 function endAllChats(): void {
   for (const id of [...chats.keys()]) endChat(id)
 }
@@ -395,7 +400,13 @@ async function chatFor(contents: WebContents, resume?: string): Promise<ChatSess
     model: s.choices[id].model,
     effort: s.choices[id].effort,
     resume,
-    emit: (event) => send(contents, 'chat:event', event),
+    emit: (event) => {
+      send(contents, 'chat:event', event)
+      // the turn is over, however it ended (answered, stopped, failed, the program gone): record the paper again
+      if (event.type === 'result' || (event.type === 'phase' && event.phase === 'off')) {
+        void turns.end(contents.id, paper.backend, (done) => send(contents, 'chat:event', done))
+      }
+    },
     callWindow: (name, args) => callWindow(contents, name, args),
     onSession: (sessionId) => {
       const now = settings.get().chats
@@ -614,6 +625,12 @@ function registerIpc(): void {
   ipcMain.handle('reply:diff', (event, round: string, rebuild: boolean) =>
     answer(sessionOf(event.sender).replyDiff(round, !!rebuild)),
   )
+  ipcMain.handle('versions:diff', (event, rev: string, rebuild: boolean) => answer(sessionOf(event.sender).versionDiff(String(rev), !!rebuild)))
+  ipcMain.handle('shell:open', async (_event, file: string) => {
+    // a test's window opens nothing over whoever is at the computer
+    if (quiet) (globalThis as { scriptoriumOpened?: string }).scriptoriumOpened = String(file)
+    else await shell.openPath(String(file))
+  })
   ipcMain.handle('google:pick-client', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     const options = {
@@ -673,8 +690,11 @@ function registerIpc(): void {
     if (id !== 'claude') void look(id, sessionOf(event.sender).repo)
     await chatFor(event.sender)
   })
-  ipcMain.handle('chat:send', async (event, text: string) => {
-    void (await chatFor(event.sender)).send(String(text))
+  ipcMain.handle('chat:send', async (event, text: string, about?: ChatAbout) => {
+    const chat = await chatFor(event.sender)
+    // the paper as it is before the turn, so that the turn can be looked at and taken back; never in the message's way
+    await turns.begin(event.sender.id, sessionOf(event.sender).backend, settings.get().assistant, about)
+    void chat.send(String(text))
   })
   ipcMain.handle('chat:resume', async (event): Promise<ChatPast[]> => {
     const status = chatStatus(event.sender)

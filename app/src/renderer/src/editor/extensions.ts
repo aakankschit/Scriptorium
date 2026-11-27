@@ -15,7 +15,7 @@ import {
   syntaxTree,
 } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
+import { Compartment, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
 import {
   Decoration,
   drawSelection,
@@ -26,11 +26,14 @@ import {
   lineNumbers,
   MatchDecorator,
   ViewPlugin,
+  WidgetType,
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view'
 import { Tag, tags as t } from '@lezer/highlight'
 import type { MarkdownConfig } from '@lezer/markdown'
+import { lineFirstDiff } from '../lib/lineDiff'
+import { changeBarsCompartment } from './changeBars'
 import { citationExtension, type CitationSource } from './citations'
 import { figureExtension, type FigureSource } from './figures'
 
@@ -289,6 +292,100 @@ const commentField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 })
 
+/** Words changed for a review comment, as they stand in the text: marked, with the comment's ID after them. */
+export interface ChangeMark {
+  from: number
+  to: number
+  comment: string
+  record: string
+}
+
+export const setChangeMarks = StateEffect.define<ChangeMark[]>()
+
+let onChangeChip: ((comment: string, record: string) => void) | null = null
+
+/** What a click on a change's comment ID does (shows the passage's layers). */
+export function setChangeChipHandler(fn: (comment: string, record: string) => void): void {
+  onChangeChip = fn
+}
+
+class ChangeChip extends WidgetType {
+  constructor(
+    readonly comment: string,
+    readonly record: string,
+  ) {
+    super()
+  }
+  eq(other: ChangeChip): boolean {
+    return other.comment === this.comment && other.record === this.record
+  }
+  toDOM(): HTMLElement {
+    const chip = document.createElement('button')
+    chip.className = 'cm-change-chip'
+    chip.textContent = this.comment
+    chip.title = `Changed for ${this.comment}. Click for this passage layer by layer.`
+    chip.onmousedown = (e) => {
+      e.preventDefault()
+      onChangeChip?.(this.comment, this.record)
+    }
+    return chip
+  }
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
+const changeMarkField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    // words edited since they were marked are no longer the comment's change as made: their mark goes
+    if (tr.docChanged) value = value.update({ filter: (from, to) => !tr.changes.touchesRange(from, to) }).map(tr.changes)
+    for (const effect of tr.effects) {
+      if (!effect.is(setChangeMarks)) continue
+      const ranges: Range<Decoration>[] = []
+      for (const m of [...effect.value].sort((a, b) => a.from - b.from)) {
+        if (m.from < 0 || m.to > tr.state.doc.length || m.from >= m.to) continue
+        ranges.push(Decoration.mark({ class: 'cm-comment-change', attributes: { 'data-comment': m.comment } }).range(m.from, m.to))
+        ranges.push(Decoration.widget({ widget: new ChangeChip(m.comment, m.record), side: 1 }).range(m.to))
+      }
+      value = Decoration.set(ranges, true)
+    }
+    return value
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
+/** Where a buffer's comparison with another version of its file goes, when one is on. */
+export const compareCompartment = new Compartment()
+
+/** A file compared, as it is typed in, with `original` (an earlier version of it): what was there
+ * is shown struck above what replaced it, with a button that puts it back. */
+export function compareExtension(original: string): Extension {
+  return unifiedMergeView({
+    original,
+    highlightChanges: true,
+    gutter: true,
+    syntaxHighlightDeletions: false,
+    diffConfig: { override: lineFirstDiff },
+    mergeControls: (type, action) => {
+      const button = document.createElement('button')
+      if (type === 'accept') {
+        // "accept" would make the change part of what is compared with: there is nothing to accept here
+        button.hidden = true
+        return button
+      }
+      button.className = 'cm-put-back'
+      button.textContent = 'Put back'
+      button.title = 'Put back what was here'
+      button.onmousedown = (event) => {
+        event.preventDefault()
+        action(event)
+      }
+      return button
+    },
+  })
+}
+
 export interface BufferHooks {
   onDocChange: () => void
   onSelection: () => void
@@ -321,6 +418,9 @@ export function bufferExtensions(path: string, hooks: BufferHooks, figures?: Fig
     matchPlugin(includeMatcher),
     flashField,
     commentField,
+    changeMarkField,
+    compareCompartment.of([]),
+    changeBarsCompartment.of([]),
     figures && /\.(qmd|md|markdown)$/i.test(path) ? figureExtension(figures) : [],
     citations && /\.(qmd|md|markdown)$/i.test(path) ? citationExtension(citations) : [],
     theme,
@@ -349,7 +449,7 @@ export function proposalExtensions(path: string, before: string, onLayout: () =>
     theme,
     EditorState.readOnly.of(true),
     EditorView.editable.of(false),
-    unifiedMergeView({ original: before, mergeControls: false, highlightChanges: true, gutter: true }),
+    unifiedMergeView({ original: before, mergeControls: false, highlightChanges: true, gutter: true, diffConfig: { override: lineFirstDiff } }),
     EditorView.updateListener.of((update) => {
       if (update.geometryChanged || update.heightChanged || update.viewportChanged) onLayout()
     }),

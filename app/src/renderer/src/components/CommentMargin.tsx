@@ -1,7 +1,10 @@
+import { CommentChanges, StandingBadge } from './HistoryParts'
 import { askAssistant, fixWithAssistant } from '../chat'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { COMMENT_STATUSES, type CommentPlace, type ReviewComment } from '@shared/types'
 import { editor } from '../editor/controller'
+import type { ChangeMark } from '../editor/extensions'
+import { findNear } from '../lib/versionText'
 import { currentAssistant } from '../lib/assistants'
 import { layoutCards } from '../lib/marginLayout'
 import { commentsIn, cropUrl, removedFrom, revealComment, selectComment, setCommentFilter, updateComment } from '../reviews'
@@ -167,6 +170,7 @@ function Card({ comment, place, selected, style, measure, onZoom }: CardProps) {
         </span>
         {comment.kind && <span className="card-kind">{comment.kind}</span>}
         {place?.state === 'gone' && <span className="card-kind">text removed</span>}
+        <StandingBadge id={comment.id} />
         <span className="spacer" />
         {selected && (
           <button className="card-close" aria-label="Collapse" title="Collapse" onClick={() => selectComment(null)}>
@@ -193,6 +197,7 @@ function Card({ comment, place, selected, style, measure, onZoom }: CardProps) {
             </div>
           )}
           <Links comment={comment} />
+          <CommentChanges comment={comment} />
           <Response comment={comment} />
           <Actions comment={comment} />
           <footer className="card-foot">
@@ -316,6 +321,24 @@ export function CommentMargin() {
     editor.setCommentMarks(here.map((p) => ({ line: p.place.line, selected: p.comment.id === selected })))
   }, [here, selected, active])
   useEffect(() => () => editor.setCommentMarks([]), [])
+
+  // and the words changed for a comment that still stand, each with the comment's ID
+  const changeStates = useStore((s) => s.changeStates)
+  useEffect(() => {
+    if (!active) return
+    const text = editor.text(active)
+    if (text === undefined) return
+    const marks: ChangeMark[] = []
+    for (const [comment, entry] of Object.entries(changeStates)) {
+      for (const r of entry.records) {
+        if (r.file !== active || r.state !== 'stands' || !r.new.trim()) continue
+        const at = findNear(text, r.new, r.line)
+        if (at >= 0) marks.push({ from: at, to: at + r.new.length, comment, record: r.id })
+      }
+    }
+    editor.setChangeMarks(active, marks)
+  }, [active, changeStates])
+  useEffect(() => () => void (editor.active && editor.setChangeMarks(editor.active, [])), [])
 
   const tops = useMemo(
     () =>

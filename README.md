@@ -12,7 +12,7 @@ A tool for the lead author of a scientific paper written in Quarto. It covers th
 
 It comes in three parts:
 
-- **The desktop app** (macOS, Apple silicon): one window with the paper's files, an editor, a preview that follows what you write, figure cells run in place, review comments beside the text, the reply to a round, journal formats with the bundle a journal is sent, and an assistant (Claude, ChatGPT, Gemini or a local model, on your own sign-in). [app/README.md](app/README.md) describes it.
+- **The desktop app** (macOS, Apple silicon): one window with the paper's files, an editor, a preview that follows what you write, figure cells run in place, review comments beside the text, the reply to a round, journal formats with the bundle a journal is sent, an assistant (Claude, ChatGPT, Gemini or a local model, on your own sign-in) whose every turn can be undone, and the paper's history: versions saved and pushed when you ask, any version compared and restored, and what was changed for each comment and whether a later change replaced it ([docs/history.md](docs/history.md)). [app/README.md](app/README.md) describes it.
 - **The `scriptorium` command**: the Python package that does the work. The app runs it behind the window, and everything under [Use](#use) below is this command in a terminal.
 - **The Claude Code plugin** in [`plugin/`](plugin/README.md): skills and agents for the judgment-heavy steps (triage, drafting replies, porting figures), a thin layer over the command.
 

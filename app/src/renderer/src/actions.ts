@@ -20,6 +20,9 @@ let noticeTimer: ReturnType<typeof setTimeout> | undefined
 let rememberTimer: ReturnType<typeof setTimeout> | undefined
 let draftTimer: ReturnType<typeof setTimeout> | undefined
 
+import { compareOpened, loadHistory, refreshHistorySoon, showChanges, toggleCompareWithLast } from './history'
+import { openPicker, openPush, openSave, showHistory } from './versions'
+
 function message(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e)
   // Electron wraps errors from the main process in its own preamble
@@ -62,6 +65,8 @@ export async function boot(): Promise<void> {
     editor.onChange((path) => onEdit(path)),
     ...listenToChat(),
     onWindowFocus(lookOnReturn),
+    // a commit made in a terminal changes what "since the last commit" means, and no file here says so
+    onWindowFocus(() => get().phase === 'ready' && refreshHistorySoon(200)),
     listenToNewPaper(),
     listenToExport(),
     ...listenToReferences(),
@@ -154,6 +159,7 @@ export async function openPaper(folder: string): Promise<void> {
     void loadChat()
     api.setDirty(0)
     void loadReviews()
+    void loadHistory()
     for (const path of tabs) await openFile(path, undefined, false)
     const active = memory?.active && tabs.includes(memory.active) ? memory.active : (tabs[0] ?? firstDoc)
     if (active) await openFile(active)
@@ -193,6 +199,7 @@ export async function openFile(path: string, line?: number, show = true): Promis
       }
     }
     editor.load(path, text)
+    compareOpened(path)
   }
   set((s) => ({ tabs: s.tabs.includes(path) ? s.tabs : [...s.tabs, path], active: show ? path : s.active }))
   if (show) {
@@ -347,6 +354,7 @@ function sourcesChanged(paths: string[]): void {
     if (/(\.bib|\.csl|_quarto\.ya?ml)$/.test(path)) info?.documents.forEach((d) => docs.add(d.path))
   }
   scheduleRelocate(0)
+  refreshHistorySoon()
   checkPaperSoon() // what doctor says of the paper may have changed with it
   if (!docs.size) return
   set((s) => ({ savedAt: { ...s.savedAt, ...Object.fromEntries([...docs].map((d) => [d, now])) } }))
@@ -435,6 +443,24 @@ async function onMenu(action: MenuAction): Promise<void> {
       break
     case 'locate-comments':
       if (phase === 'ready') await locateComments()
+      break
+    case 'compare-last':
+      if (phase === 'ready') toggleCompareWithLast()
+      break
+    case 'show-changes':
+      if (phase === 'ready') showChanges(true)
+      break
+    case 'compare-with':
+      if (phase === 'ready') void openPicker()
+      break
+    case 'save-version':
+      if (phase === 'ready') void openSave()
+      break
+    case 'push-versions':
+      if (phase === 'ready') void openPush()
+      break
+    case 'show-history':
+      if (phase === 'ready') showHistory()
       break
     case 'show-reply':
       if (phase === 'ready' && get().rounds.length) showReply()

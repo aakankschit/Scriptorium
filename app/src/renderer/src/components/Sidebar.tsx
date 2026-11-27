@@ -1,3 +1,5 @@
+import { Overlaps } from './HistoryParts'
+import { HistorySection } from './VersionParts'
 import { useMemo, useState, type ReactNode } from 'react'
 import { currentDocument, openFile } from '../actions'
 import { revealComment, setCommentFilter } from '../reviews'
@@ -154,6 +156,7 @@ function Reviews() {
           </span>
         </button>
       ))}
+      <Overlaps />
       {listed.map(({ comment, place }) => (
         <button
           key={comment.id}
@@ -183,6 +186,7 @@ export function Sidebar() {
           <Reviews />
         </Section>
       )}
+      <HistorySection />
       <Section title="Outline" grow>
         <Outline />
       </Section>
