@@ -1,7 +1,8 @@
 /** Choosing who to talk to, on which model, and how hard it should think: what
  * the picker shows, worked out from what the main process knows. */
 
-import type { AssistantInfo, ChatModel, ChatStatus, EffortLevel } from '@shared/types'
+import { modeChoices, modeInForce, modelInForce, type ModeChoice } from '@shared/modes'
+import type { AssistantInfo, ChatMode, ChatModel, ChatStatus, EffortLevel } from '@shared/types'
 
 const EFFORT_NAMES: Record<string, string> = {
   none: 'None',
@@ -133,6 +134,14 @@ export function pickerLabel(status: ChatStatus | null): { who: string; model: st
   const row = currentRow(rows, a.model, a.models)
   const effort = currentEffort(row, a.effort)
   return { who: a.name, model: row?.title ?? a.model, effort: effort ? effortName(effort) : null }
+}
+
+/** How much the assistant in use does unasked: the modes it offers, and the one in force
+ * (the author's choice, or its usual; never one the model in use cannot do). */
+export function modesOf(a: AssistantInfo | null): { choices: ModeChoice[]; mode: ChatMode } | null {
+  if (!a) return null
+  const model = modelInForce(a.models, a.model)
+  return { choices: modeChoices(a.id, model), mode: modeInForce(a.id, a.mode, model) }
 }
 
 /** What to send for "Draft with ...": the response to one comment, proposed first and recorded only on a yes.

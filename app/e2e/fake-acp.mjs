@@ -2,6 +2,7 @@
 // app's tests: no model, no network, no account. The first word of a message chooses what it does:
 //
 //   edit FILE: OLD => NEW   an edit put to the client as a diff, made if it is allowed
+//   run COMMAND             a command put to the client, run if it is allowed
 //   anything else           is said back, with the model and thinking level in force
 //
 // SCRIPTORIUM_FAKE_AGENT_LOG names a folder where it notes what it was asked.
@@ -59,6 +60,18 @@ async function prompt(p) {
     if (ok) writeFileSync(file, newText)
     update(p.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: ok ? 'completed' : 'failed' })
     if (!cancelled) await say(ok ? 'Done.' : 'I have left the text as it was.')
+  } else if (/^run /.test(said)) {
+    const command = said.slice(4)
+    const call = { toolCallId: 'call' + ++seq, title: command, kind: 'execute', status: 'pending', rawInput: { command } }
+    update(p.sessionId, { sessionUpdate: 'tool_call', ...call })
+    const { outcome } = await ask('session/request_permission', {
+      sessionId: p.sessionId,
+      toolCall: call,
+      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+    })
+    const ok = outcome?.outcome === 'selected' && outcome.optionId === 'yes'
+    update(p.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: ok ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: ok ? 'ran: ' + command : '' } }] })
+    if (!cancelled) await say(ok ? 'It ran.' : 'I did not run it.')
   } else await say(`You said: ${said} (${model}, ${level} thinking${told ? ', told about the app' : ''})`)
   return { stopReason: cancelled ? 'cancelled' : 'end_turn' }
 }

@@ -225,6 +225,22 @@ export async function checkTouched(askId: string, edits: EditPreview[], forComme
     if (hit.ok) for (const t of hit.result) if (!found.some((f) => f.id === t.id)) found.push(t)
   }
   if (found.length) set((s) => ({ touched: { ...s.touched, [askId]: found } }))
+  for (const t of found) warnedInTurn.add(t.id)
+}
+
+/** The comments an approval card has already warned about in the turn under way. */
+const warnedInTurn = new Set<string>()
+
+/** A turn has ended: the comments whose changes it rewrote, found from its checkpoints. In a mode where edits
+ * are made without asking there was no card to warn on, so the turn's own card says it. A comment a card
+ * already named in this turn is not named again. */
+export async function checkTurnTouched(turn: TurnDone): Promise<void> {
+  const warned = new Set(warnedInTurn)
+  warnedInTurn.clear()
+  const got = await api.backendTry<Touched[]>('changes.turn_touched', { before: turn.before, after: turn.after, comment: turn.comment })
+  if (!got.ok) return
+  const found = got.result.filter((t) => !warned.has(t.id))
+  if (found.length) set((s) => ({ touched: { ...s.touched, ['turn' + turn.turn]: found } }))
 }
 
 /** Set a comment's status. Marking it applied first offers the changes not yet tied to a comment,

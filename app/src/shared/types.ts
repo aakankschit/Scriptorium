@@ -581,6 +581,15 @@ export type AssistantId = 'claude' | 'chatgpt' | 'gemini' | 'local'
 
 export const ASSISTANT_IDS: readonly AssistantId[] = ['claude', 'chatgpt', 'gemini', 'local']
 
+/** How much an assistant does before it has the author's say.
+ *
+ *  - `ask`: every edit, and every command that is not plainly a read, waits.
+ *  - `edits`: edits to the paper's own files are made at once; commands that change something still wait.
+ *  - `auto`: the assistant's own program decides what is routine, and asks about the rest. */
+export type ChatMode = 'ask' | 'edits' | 'auto'
+
+export const CHAT_MODES: readonly ChatMode[] = ['ask', 'edits', 'auto']
+
 /** Whether an Anthropic API key is kept on this computer. The key itself never leaves the main process. */
 export interface KeyStatus {
   present: boolean
@@ -606,6 +615,8 @@ export interface ChatModel {
   efforts: EffortLevel[]
   /** The level it uses when the author has not chosen one. */
   defaultEffort: string | null
+  /** Whether the assistant's own check of each action (the `auto` mode) can be used with it; absent when it does not say. */
+  auto?: boolean | null
 }
 
 /** Where an assistant stands on this computer. */
@@ -635,6 +646,8 @@ export interface AssistantInfo {
   model: string | null
   /** The author's choice of effort; null for the model's own. */
   effort: string | null
+  /** The author's choice of how much it does unasked; null for this assistant's usual. */
+  mode: ChatMode | null
   /** The last chat with it about this paper, if it can be continued. */
   last: { sessionId: string; at: string } | null
 }
@@ -645,7 +658,8 @@ export type ClaudeAuth = 'plan' | 'key'
 /** A part of what the assistant said: words, or a tool it used. */
 export type ChatBlock =
   | { kind: 'text'; text: string }
-  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown> }
+  /** `edits`: what an edit changed, worked out from the call itself, for one that was made without asking. */
+  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; edits?: EditPreview[] }
 
 /** One question the assistant puts to the author, with the choices it offers. */
 export interface ChatQuestion {
@@ -698,6 +712,8 @@ export type ChatEvent =
   | { type: 'ask'; id: string; ask: ChatAsk }
   /** A question that was withdrawn before it was answered (the turn was stopped). */
   | { type: 'ask-closed'; id: string }
+  /** Something the author should know that is not a failure: a mode the assistant's program did not take up. */
+  | { type: 'note'; text: string }
   | { type: 'result'; ok: boolean; costUsd: number; seconds: number; error?: string; stopped?: boolean }
   /** What the turn that just ended changed in the paper's files (sent only when it changed any). */
   | { type: 'turn'; turn: TurnDone }
@@ -1126,8 +1142,9 @@ export interface Settings {
   replyAuto: boolean
   /** Who the author talks to in the window. */
   assistant: AssistantId
-  /** The model and the effort chosen for each assistant; null leaves it to the assistant's own default. */
-  choices: Record<AssistantId, { model: string | null; effort: string | null }>
+  /** The model, the effort and the mode chosen for each assistant; null leaves it to the assistant's own default
+   * (a file saved before there were modes has none). */
+  choices: Record<AssistantId, { model: string | null; effort: string | null; mode?: ChatMode | null }>
   /** How Claude signs in. Null until chosen: the plan if Claude Code is signed in to one, otherwise a saved key. */
   claudeAuth: ClaudeAuth | null
   /** The last chat about each paper with each assistant, to go back to. */

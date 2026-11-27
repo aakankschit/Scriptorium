@@ -1,17 +1,26 @@
 /** ChatGPT in the window, and the models on this Mac: both through Codex.
  *
  * Codex is OpenAI's command-line agent. Its `app-server` mode is the interface
- * OpenAI gives local apps: JSON-RPC over stdio, with every command and every
- * file change put to the client before it happens. It is signed in by the
- * author (`codex login`, with their ChatGPT plan), and the app only ever asks it
- * who is signed in.
+ * OpenAI gives local apps: JSON-RPC over stdio, with a command or a file change
+ * put to the client before it happens, as its approval policy says. It is signed
+ * in by the author (`codex login`, with their ChatGPT plan), and the app only
+ * ever asks it who is signed in.
+ *
+ * The window's modes, in Codex's terms. It always works in its own sandbox, which
+ * lets it write in the paper's folder and nowhere else, without the network.
+ *  - ask: the "untrusted" policy, where all but plain reads are asked about;
+ *  - edits: the same policy, with the app saying yes itself to a patch that
+ *    touches only the paper's own files;
+ *  - auto: the "on-request" policy, where Codex goes ahead inside the sandbox
+ *    and asks before stepping out of it. Codex has a reviewer of its own for
+ *    those requests; they are left with the author.
  *
  * Told to use the `ollama` provider instead of OpenAI, the same program runs a
  * model that Ollama serves on this computer, and nothing leaves it.
  */
 
-import type { ChatAnswer, ChatAsk, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
-import { appPrompt, applyUnifiedDiff, clip, preview, readNow, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
+import type { ChatAnswer, ChatAsk, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
+import { appPrompt, applyUnifiedDiff, clip, paperFile, preview, readNow, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
 
 export interface CodexSetup extends ChatSetup {
@@ -104,6 +113,33 @@ export function codexModels(list: CodexModel[]): ChatModel[] {
       efforts: m.supportedReasoningEfforts.map((e) => ({ value: e.reasoningEffort, description: e.description })),
       defaultEffort: m.defaultReasoningEffort || null,
     }))
+}
+
+/** Codex's approval policy for each of the window's modes. */
+export function codexPolicy(mode: ChatMode): 'untrusted' | 'on-request' {
+  return mode === 'auto' ? 'on-request' : 'untrusted'
+}
+
+/** What one change of a patch does, from the patch alone: the lines it found and the lines it leaves.
+ *
+ * For a patch applied without asking there is no moment to read the file before it changes. The lines are the
+ * hunks' own, with a gap marked between hunks; a deleted file has no such picture. */
+export function patchEdit(cwd: string, change: FileChange): EditPreview | null {
+  if (change.kind.type === 'delete') return null
+  const whole = change.kind.type === 'add' && !/^(@@|---|diff )/m.test(change.diff)
+  if (whole) return preview(cwd, change.path, '', change.diff, true)
+  const before: string[] = []
+  const after: string[] = []
+  let hunks = 0
+  for (const line of change.diff.replace(/\n$/, '').split('\n')) {
+    if (line.startsWith('@@')) {
+      if (hunks++) (before.push('⋯'), after.push('⋯'))
+    } else if (!hunks || line.startsWith('\\')) continue
+    else if (line.startsWith('+')) after.push(line.slice(1))
+    else if (line.startsWith('-')) before.push(line.slice(1))
+    else (before.push(line.slice(1)), after.push(line.slice(1)))
+  }
+  return hunks ? preview(cwd, change.path, before.join('\n'), after.join('\n'), change.kind.type === 'add') : null
 }
 
 /** A file as one change of a patch would leave it, or null when that cannot be shown. */
@@ -243,8 +279,8 @@ export class CodexSession implements ChatSession {
   private async openThread(peer: Peer): Promise<void> {
     const settings = {
       cwd: this.o.cwd,
-      // every change and every command that is not plainly a read is put to the author
-      approvalPolicy: 'untrusted',
+      // what is put to the author goes by the mode; whatever the mode, Codex writes only in the paper's folder
+      approvalPolicy: codexPolicy(this.o.mode()),
       sandbox: 'workspace-write',
       developerInstructions: appPrompt(false),
       ...(this.model ? { model: this.model } : {}),
@@ -272,6 +308,8 @@ export class CodexSession implements ChatSession {
       const answer = await this.peer.request<{ turn: { id: string } }>('turn/start', {
         threadId: this.sessionId,
         input: [{ type: 'text', text, text_elements: [] }],
+        // said with every turn: the author may have changed the mode since the last one
+        approvalPolicy: codexPolicy(this.o.mode()),
         ...(this.model ? { model: this.model } : {}),
         ...(this.effort ? { effort: this.effort } : {}),
       })
@@ -298,6 +336,9 @@ export class CodexSession implements ChatSession {
   async setEffort(effort: string | null): Promise<void> {
     this.effort = effort
   }
+
+  /** Codex is told the policy with each turn, and the app's own part is decided as each thing is asked. */
+  async modeChanged(): Promise<void> {}
 
   answer(id: string, answer: ChatAnswer): void {
     this.asks.get(id)?.(answer)
@@ -343,7 +384,7 @@ export class CodexSession implements ChatSession {
         const item = p.item as Item
         const tool = toolOf(item)
         if (item.type === 'fileChange') this.patches.set(item.id, item.changes ?? [])
-        if (tool) emit({ type: 'assistant', id: item.id, blocks: [{ kind: 'tool', id: item.id, ...tool }] })
+        if (tool) emit({ type: 'assistant', id: item.id, blocks: [{ kind: 'tool', id: item.id, ...tool, ...this.editsOf(item) }] })
         return
       }
       case 'item/completed': {
@@ -355,7 +396,7 @@ export class CodexSession implements ChatSession {
         const tool = toolOf(item)
         if (!tool) return
         // a call that needed no say, and so was never announced as starting, is still shown
-        emit({ type: 'assistant', id: item.id, blocks: [{ kind: 'tool', id: item.id, ...tool }] })
+        emit({ type: 'assistant', id: item.id, blocks: [{ kind: 'tool', id: item.id, ...tool, ...this.editsOf(item) }] })
         emit({ type: 'tool-result', toolId: item.id, ...resultOf(item) })
         this.patches.delete(item.id)
         return
@@ -399,6 +440,10 @@ export class CodexSession implements ChatSession {
       }
       case 'item/fileChange/requestApproval': {
         const changes = this.patches.get(itemId) ?? []
+        // outside "ask", a patch to the paper's own files needs no say. One that asks for more (a reason given,
+        // a folder to be opened up) or touches anything else is put to the author as in "ask".
+        const asksMore = (typeof p.reason === 'string' && p.reason.trim() !== '') || (typeof p.grantRoot === 'string' && p.grantRoot !== '')
+        if (this.o.mode() !== 'ask' && changes.length > 0 && !asksMore && changes.every((change) => paperFile(this.o.cwd, change.path))) return { decision: 'accept' }
         const edits = (await Promise.all(changes.map((change) => changePreview(this.o.cwd, change)))).filter((e): e is EditPreview => e !== null)
         const reason = typeof p.reason === 'string' ? p.reason : null
         const input = {
@@ -437,6 +482,13 @@ export class CodexSession implements ChatSession {
         return { decision: { denied: { rejection: 'Not asked in a way this app can show.' } } }
     }
     throw new Error(`Scriptorium does not answer ${method}.`)
+  }
+
+  /** What a patch changes, to show under its line in the chat when it was applied without asking. */
+  private editsOf(item: Item): { edits?: EditPreview[] } {
+    if (item.type !== 'fileChange') return {}
+    const edits = (item.changes ?? []).map((change) => patchEdit(this.o.cwd, change)).filter((e): e is EditPreview => e !== null)
+    return edits.length ? { edits } : {}
   }
 
   /** Put something to the author and wait for their say; null if it was withdrawn first. */

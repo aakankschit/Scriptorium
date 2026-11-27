@@ -113,6 +113,7 @@ export function TurnCard({ turn, undone }: { turn: TurnDone; undone: string[] | 
       {turn.files.map((file) => (
         <FileLine key={file.path} file={file} />
       ))}
+      <TouchedWarning askId={'turn' + turn.turn} done />
       {undone !== null && undone.length > 0 && <div className="turn-undone">Taken back: {undone.join(', ')}</div>}
       {!!turn.skipped?.length && (
         <div className="turn-undone" title="Files over 50 MB that are not in Git LFS are left out of checkpoints">
@@ -124,7 +125,7 @@ export function TurnCard({ turn, undone }: { turn: TurnDone; undone: string[] | 
 }
 
 /** On an edit that is waiting: the comments whose changes it would rewrite. It informs; the choice is the author's. */
-export function TouchedWarning({ askId }: { askId: string }) {
+export function TouchedWarning({ askId, done = false }: { askId: string; done?: boolean }) {
   const touched = useStore((s) => s.touched[askId])
   if (!touched?.length) return null
   return (
@@ -132,7 +133,7 @@ export function TouchedWarning({ askId }: { askId: string }) {
       {touched.map((t) => (
         <div key={t.id} className="touched-row">
           <div>
-            This rewrites text that was changed for{' '}
+            {done ? 'This turn rewrote text that was changed for' : 'This rewrites text that was changed for'}{' '}
             <button className="card-id" onClick={() => void revealComment(t.id)}>
               {t.id}
             </button>

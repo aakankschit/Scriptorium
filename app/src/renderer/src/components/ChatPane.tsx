@@ -1,5 +1,6 @@
 import { TouchedWarning, TurnCard } from './HistoryParts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { MODE_TITLES } from '@shared/modes'
 import type { AssistantInfo, ChatAsk, ChatQuestion, ChatStatus, EditPreview } from '@shared/types'
 import {
   answerAsk,
@@ -8,22 +9,24 @@ import {
   lookAgain,
   lookAround,
   newChat,
+  openEdited,
   removeKey,
   resumeChat,
   reviewProposal,
   saveKey,
   sendChat,
   setChatEffort,
+  setChatMode,
   setChatModel,
   setClaudeAuth,
   stopChat,
   warmChat,
 } from '../chat'
-import { currentAssistant, currentEffort, currentRow, effortName, effortNote, modelRows, pickerLabel, standing, usable } from '../lib/assistants'
+import { currentAssistant, currentEffort, currentRow, effortName, effortNote, modelRows, modesOf, pickerLabel, standing, usable } from '../lib/assistants'
 import { diffCount, diffLines, type DiffLine } from '../lib/diff'
 import { Markdown } from '../lib/markdown'
 import { when } from '../lib/replyStatus'
-import { contextLabel, money, toolName, toolSummary, type ChatItem } from '../lib/transcript'
+import { appliedEdits, contextLabel, money, toolName, toolSummary, type ChatItem } from '../lib/transcript'
 import { setLayout } from '../actions'
 import { set, useStore } from '../store'
 import { ChevronIcon, CloseIcon, GearIcon } from './icons'
@@ -49,14 +52,14 @@ function Line({ line }: { line: DiffLine }) {
   )
 }
 
-/** What an edit would change, as the lines taken out and put in. */
-function EditDiff({ edit, askId, index }: { edit: EditPreview; askId: string; index: number }) {
+/** What an edit changes, as the lines taken out and put in. `open` shows it, or its file, in the editor. */
+function EditDiff({ edit, open, hint }: { edit: EditPreview; open: () => void; hint: string }) {
   const hunks = useMemo(() => diffLines(edit.before, edit.after), [edit])
   const count = diffCount(hunks)
   return (
     <div className="diff">
       <div className="diff-head">
-        <button className="link" title="Show the edit in the editor, where it would land" onClick={() => reviewProposal(askId, index)}>
+        <button className="link" title={hint} onClick={open}>
           {edit.path}
         </button>
         <span className="diff-count">
@@ -102,7 +105,7 @@ function ToolAsk({ id, ask }: { id: string; ask: Extract<ChatAsk, { kind: 'tool'
       {ask.edits.length > 0 || patch ? (
         <>
           {ask.edits.map((edit, index) => (
-            <EditDiff key={edit.path} edit={edit} askId={id} index={index} />
+            <EditDiff key={edit.path} edit={edit} open={() => reviewProposal(id, index)} hint="Show the edit in the editor, where it would land" />
           ))}
           {patch && <pre className="ask-command">{patch.slice(0, 6000)}</pre>}
         </>
@@ -215,6 +218,8 @@ function QuestionAsk({ id, questions }: { id: string; questions: ChatQuestion[] 
 function ToolLine({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }) {
   const [open, setOpen] = useState(false)
   const summary = toolSummary(item.name, item.input)
+  // an edit that was made without asking is shown here, since no card showed it first
+  const applied = useStore((s) => appliedEdits(s.chat, item))
   return (
     <div className={'tool ' + item.state}>
       <button className="tool-line" aria-expanded={open} disabled={!item.result} onClick={() => setOpen(!open)}>
@@ -224,6 +229,13 @@ function ToolLine({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }) {
         <span className="tool-state">{item.state === 'running' ? '…' : item.state === 'failed' ? 'failed' : ''}</span>
       </button>
       {open && item.result && <pre className="tool-result">{item.result}</pre>}
+      {applied.length > 0 && (
+        <div className="applied" role="group" aria-label="Changed without asking">
+          {applied.map((edit) => (
+            <EditDiff key={edit.path} edit={edit} open={() => openEdited(edit)} hint="Open the file in the editor" />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -277,6 +289,7 @@ function Transcript() {
   const assistant = useStore((s) => currentAssistant(s.assist))
   const name = assistant?.name ?? 'Claude'
   const last = assistant?.last ?? null
+  const mode = useMemo(() => modesOf(assistant)?.mode ?? 'ask', [assistant])
   const end = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
@@ -299,7 +312,13 @@ function Transcript() {
           <p className="reply-start-title">Ask {name} about the paper.</p>
           <p>
             It works in the paper’s folder{assistant?.id === 'claude' ? ' with your skills and the scriptorium plugin' : ''}. It sees what you have
-            open, and every edit it proposes waits here for you to accept or reject.
+            open,{' '}
+            {mode === 'ask'
+              ? 'and every edit it proposes waits here for you to accept or reject.'
+              : mode === 'edits'
+                ? 'and its edits to the paper are made at once and shown here. Commands that change something wait for your say.'
+                : 'and it makes routine edits and runs routine commands without asking, showing each edit here.'}{' '}
+            The button under the message box changes that.
           </p>
           <p>
             On a comment card, <b>Ask {name}</b> starts a message about that comment and <b>Fix with {name}</b> hands it the comment to
@@ -317,6 +336,54 @@ function Transcript() {
       ))}
       {(waiting || phase === 'starting') && <div className="chat-note info">{phase === 'starting' ? `Starting ${name}…` : `${name} is thinking…`}</div>}
       <div ref={end} />
+    </div>
+  )
+}
+
+/** How much the assistant does without asking first: the mode in force, and the ones to choose from. */
+function ModeSwitch() {
+  const name = useName()
+  const a = useStore((s) => currentAssistant(s.assist))
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const modes = useMemo(() => modesOf(a), [a])
+  useEffect(() => {
+    if (!open) return
+    const away = (e: MouseEvent): void => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', away)
+    return () => document.removeEventListener('mousedown', away)
+  }, [open])
+  if (!modes) return null
+  return (
+    <div className="mode" ref={box} onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
+      <button className="mode-button" data-mode={modes.mode} aria-haspopup="true" aria-expanded={open} title={`What ${name} does without asking you first`} onClick={() => setOpen(!open)}>
+        <span className={'mode-dot ' + modes.mode} aria-hidden />
+        {MODE_TITLES[modes.mode]}
+        <ChevronIcon open={open} />
+      </button>
+      {open && (
+        <div className="mode-panel" role="radiogroup" aria-label={`What ${name} does without asking`}>
+          {modes.choices.map((choice) => (
+            <button
+              key={choice.value}
+              className={'pick-row' + (choice.value === modes.mode ? ' on' : '')}
+              role="radio"
+              aria-checked={choice.value === modes.mode}
+              disabled={!!choice.off}
+              data-mode={choice.value}
+              onClick={() => (setChatMode(choice.value), setOpen(false))}
+            >
+              <span className="pick-mark" aria-hidden />
+              <span className="pick-text">
+                <span className="pick-title">{choice.title}</span>
+                <span className="pick-note">{choice.note}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -365,6 +432,7 @@ function Composer() {
         onKeyDown={onKey}
       />
       <div className="chat-send">
+        <ModeSwitch />
         {queued > 0 && <span className="chat-queued">{queued === 1 ? '1 message waiting' : `${queued} messages waiting`}</span>}
         <span className="spacer" />
         {busy && (

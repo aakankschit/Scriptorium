@@ -5,6 +5,12 @@
 //
 //   edit FILE: OLD => NEW   an Edit that needs accepting; the file is changed if it is
 //   run COMMAND             a Bash call that needs allowing ("always" is remembered)
+//
+// It keeps to the permission mode it is given, as Claude Code does: in "acceptEdits" an edit is made
+// without asking; in "auto" so is a command, unless it is one a careful check would stop at (it has
+// "rm " in it), which is asked about. SCRIPTORIUM_FAKE_CLAUDE_AUTO=no makes it refuse "auto" and stay
+// in the mode it had, saying so.
+//
 //   ask                     a question with two choices
 //   window                  calls the app's tools over MCP, as Claude Code would
 //   slow                    words that keep coming until the turn is stopped
@@ -41,6 +47,9 @@ export function query({ prompt, options }) {
   let cost = 0
   let alwaysBash = false
   let model = options.model
+  const noAuto = process.env.SCRIPTORIUM_FAKE_CLAUDE_AUTO === 'no'
+  let mode = options.permissionMode === 'auto' && noAuto ? 'default' : options.permissionMode
+  const modes = [mode]
   /** Whether the session was handed an API key: without one it runs on the sign-in the test says Claude Code has. */
   const onKey = !!options.env?.ANTHROPIC_API_KEY
   let app = null
@@ -116,7 +125,7 @@ export function query({ prompt, options }) {
       const input = { file_path: path.join(options.cwd, file), old_string: from, new_string: to }
       await say('I will change that sentence.')
       const id = use('Edit', input)
-      const say_ = await permit('Edit', input, id)
+      const say_ = mode === 'acceptEdits' || mode === 'auto' ? { behavior: 'allow' } : await permit('Edit', input, id)
       if (say_.behavior === 'allow') {
         writeFileSync(input.file_path, readFileSync(input.file_path, 'utf8').replace(from, to))
         gave(id, 'The file has been updated.')
@@ -128,9 +137,10 @@ export function query({ prompt, options }) {
     } else if (word === 'run') {
       const input = { command: said.slice(4), description: 'What the author asked to run' }
       const id = use('Bash', input)
-      const say_ = alwaysBash ? { behavior: 'allow' } : await permit('Bash', input, id)
+      const unasked = alwaysBash || (mode === 'auto' && !input.command.includes('rm '))
+      const say_ = unasked ? { behavior: 'allow' } : await permit('Bash', input, id)
       if (say_.behavior === 'allow') {
-        const asked = !alwaysBash
+        const asked = !unasked
         if (say_.updatedPermissions?.length) alwaysBash = say_.updatedPermissions.every((p) => p.destination === 'session')
         gave(id, `ran: ${input.command}`)
         await say(asked ? 'It ran.' : 'It ran, without asking this time.')
@@ -229,7 +239,7 @@ export function query({ prompt, options }) {
       claude_code_version: 'fake',
       tools: [],
       mcp_servers: [],
-      permissionMode: options.permissionMode,
+      permissionMode: mode,
       slash_commands: [],
       output_style: 'default',
       skills: ['scriptorium:review-walk'],
@@ -269,6 +279,12 @@ export function query({ prompt, options }) {
     async applyFlagSettings(settings) {
       if (LOG) writeFileSync(path.join(LOG, 'flags.json'), JSON.stringify(settings))
     },
+    async setPermissionMode(next) {
+      if (!(next === 'auto' && noAuto)) mode = next
+      modes.push(next)
+      if (LOG) writeFileSync(path.join(LOG, 'modes.json'), JSON.stringify({ asked: modes, now: mode }))
+      emit({ type: 'system', subtype: 'status', status: null, permissionMode: mode })
+    },
     /** What the process says of itself before any message: the credential it runs on, the models it offers. */
     async initializationResult() {
       return {
@@ -277,9 +293,10 @@ export function query({ prompt, options }) {
           ? { apiKeySource: process.env.SCRIPTORIUM_FAKE_CLAUDE_SOURCE ?? 'ANTHROPIC_API_KEY', apiProvider: 'firstParty' }
           : { ...(process.env.SCRIPTORIUM_FAKE_CLAUDE_PLAN ? { subscriptionType: process.env.SCRIPTORIUM_FAKE_CLAUDE_PLAN } : {}), apiProvider: 'firstParty' },
         models: [
-          { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · The most capable', supportsEffort: true, supportedEffortLevels: LEVELS },
-          { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus', description: 'Opus 5.5 · The most capable', supportsEffort: true, supportedEffortLevels: LEVELS },
-          { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet', description: 'Sonnet 5.5 · Quick, for everyday work', supportsEffort: true, supportedEffortLevels: LEVELS.slice(0, 3) },
+          { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · The most capable', supportsEffort: true, supportedEffortLevels: LEVELS, supportsAutoMode: true },
+          { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus', description: 'Opus 5.5 · The most capable', supportsEffort: true, supportedEffortLevels: LEVELS, supportsAutoMode: true },
+          // one model that cannot be left to check its own actions, as some cannot
+          { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet', description: 'Sonnet 5.5 · Quick, for everyday work', supportsEffort: true, supportedEffortLevels: LEVELS.slice(0, 3), supportsAutoMode: false },
         ],
         commands: [],
       }

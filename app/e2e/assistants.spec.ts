@@ -143,7 +143,7 @@ test.describe('Who the author talks to', () => {
     await expect(page.locator('.chat-items .said')).toHaveCount(0)
     const saved = JSON.parse(readFileSync(path.join(running.userData, 'settings.json'), 'utf8'))
     expect(saved.assistant).toBe('claude')
-    expect(saved.choices.chatgpt).toEqual({ model: 'gpt-luna', effort: null })
+    expect(saved.choices.chatgpt).toEqual({ model: 'gpt-luna', effort: null, mode: 'ask' })
   })
 
   test('Gemini, through an agent that speaks ACP: its models, and an edit that waits', async () => {

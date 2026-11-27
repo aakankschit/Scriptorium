@@ -1,13 +1,13 @@
 /** The assistant in the window: choosing who it is, sending it messages, answering
  * what it asks, and doing for it what its `app` tools ask of the window. */
 
-import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, ChatEvent, ClaudeAuth, EditPreview } from '@shared/types'
+import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, ChatEvent, ChatMode, ClaudeAuth, EditPreview } from '@shared/types'
 import { notify, openFile, requestRender, saveAll, setLayout } from './actions'
 import { editor } from './editor/controller'
 import { currentAssistant, currentEffort, currentRow, draftMessage, fixMessage, modelRows, usable } from './lib/assistants'
 import { diffLines } from './lib/diff'
 import { addUser, answered, applyEvent, contextLabel, EMPTY_CHAT, withContext, withPast, type ChatContext, type ChatState } from './lib/transcript'
-import { checkTouched, refreshHistory } from './history'
+import { checkTouched, checkTurnTouched, refreshHistory } from './history'
 import { loadReviews, revealComment } from './reviews'
 import { allFiles, get, set } from './store'
 import { unwrapped } from './lib/errors'
@@ -102,7 +102,7 @@ export async function setClaudeAuth(auth: ClaudeAuth): Promise<void> {
 }
 
 /** Change what the assistant in use is set to, in what the window shows, ahead of the main process saying so. */
-function choose(change: { model?: string | null; effort?: string | null }): void {
+function choose(change: { model?: string | null; effort?: string | null; mode?: ChatMode | null }): void {
   set((s) => (s.assist ? { assist: { ...s.assist, assistants: s.assist.assistants.map((a) => (a.id === s.assist!.current ? { ...a, ...change } : a)) } } : {}))
 }
 
@@ -123,6 +123,12 @@ export function setChatModel(model: string | null): void {
 export function setChatEffort(effort: string | null): void {
   choose({ effort })
   api.chatEffort(effort).catch((e) => notify('The effort could not be changed: ' + message(e)))
+}
+
+/** How much the assistant does unasked, from now on: an ask already waiting still waits for its answer. */
+export function setChatMode(mode: ChatMode): void {
+  choose({ mode })
+  api.chatMode(mode).catch((e) => notify('The mode could not be changed: ' + message(e)))
 }
 
 // ---------------------------------------------------------------------------
@@ -159,12 +165,18 @@ export function hideProposal(): void {
   endProposal()
 }
 
+/** Show a file the assistant changed without asking, if it is one of the paper's sources. */
+export function openEdited(edit: EditPreview): void {
+  if (allFiles(get().info).includes(edit.path)) void openFile(edit.path)
+}
+
 function onEvent(event: ChatEvent): void {
   chat((c) => applyEvent(c, event))
   if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.edits.length) void checkTouched('ask' + event.id, event.ask.edits, turnComment)
   if (event.type === 'turn') {
     void loadReviews() // what the turn changed for its comment is in the ledger now
     void refreshHistory()
+    void checkTurnTouched(event.turn)
   }
   if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.edits[0]) void showProposal('ask' + event.id, event.ask.edits[0])
   if (event.type === 'ask-closed') endProposal('ask' + event.id)

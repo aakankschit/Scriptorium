@@ -7,6 +7,7 @@ import type {
   BackendStatus,
   ChatAnswer,
   ChatEvent,
+  ChatMode,
   ChatPast,
   ChatStatus,
   ClaudeAuth,
@@ -104,6 +105,8 @@ const api = {
   chatNew: (): Promise<void> => ipcRenderer.invoke('chat:new'),
   chatModel: (model: string | null): Promise<void> => ipcRenderer.invoke('chat:model', model),
   chatEffort: (effort: string | null): Promise<void> => ipcRenderer.invoke('chat:effort', effort),
+  /** How much the assistant in use does unasked; null goes back to that assistant's usual. */
+  chatMode: (mode: ChatMode | null): Promise<void> => ipcRenderer.invoke('chat:mode', mode),
   chatAnswer: (id: string, answer: ChatAnswer): void => ipcRenderer.send('chat:answer', id, answer),
   chatToolReply: (id: string, ok: boolean, value: unknown): void => ipcRenderer.send('chat:tool-reply', id, ok, value),
   onChatEvent: (fn: (event: ChatEvent) => void) => on('chat:event', fn),

@@ -135,6 +135,7 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await shot(running, '71-history-touched')
     await ask().getByRole('button', { name: 'Accept' }).click() // it informs; the choice is the author's
     await expect(page.locator('.turn-card').last()).toContainText('for WJ1.01')
+    await expect(page.locator('.turn-card').last().locator('.touched')).toHaveCount(0) // said once, on the card that asked
 
     // now WJ1.03's change is seen as replaced, and the passage is listed among the overlaps
     await page.locator('.comment-row', { hasText: 'WJ1.03' }).click()
@@ -153,6 +154,33 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await expect(row.locator('textarea.card-response')).toHaveValue('This passage was revised again later, in response to comment WJ1.01.')
     expect(ledgerEntry(paper, 'WJ1.03').response).toBe('This passage was revised again later, in response to comment WJ1.01.')
     await shot(running, '73-history-reply-flag')
+  })
+
+  test('in Accept edits, a turn that rewrote another comment’s change says so on its card', async () => {
+    paper = makePaper({ reviews: true })
+    running = await launch(paper, undefined, { claude: { plan: 'Claude Max' }, mode: 'edits' })
+    page = running.page
+    await expect(page.locator('.round-row')).toContainText('3 open', { timeout: 60_000 })
+    await page.locator('.file-row', { hasText: '_results.qmd' }).click()
+    const madeFor = async (id: string, edit: string): Promise<void> => {
+      await page.locator('.comment-row', { hasText: id }).click()
+      await card(id).getByRole('button', { name: 'Ask Claude' }).click()
+      await send(edit)
+      await expect(page.locator('.turn-card').last()).toContainText(`for ${id}`)
+    }
+    await madeFor('WJ1.03', 'edit sections/_results.qmd: every library => all six libraries')
+    await expect(ask()).toHaveCount(0) // made at once: no card to warn on
+    await expect(page.locator('.turn-card .touched')).toHaveCount(0)
+    await madeFor('WJ1.01', 'edit sections/_results.qmd: all six libraries => each of the libraries')
+    await expect(ask()).toHaveCount(0)
+    const warning = page.locator('.turn-card').last().locator('.touched')
+    await expect(warning).toContainText('This turn rewrote text that was changed for WJ1.03')
+    await expect(warning.locator('ins')).toHaveText('all six libraries')
+    await shot(running, '80-history-turn-touched')
+    // and its Undo puts the other comment's words back
+    await page.locator('.turn-card').last().getByRole('button', { name: 'Undo' }).click()
+    await page.getByRole('dialog', { name: 'Undo this turn' }).getByRole('button', { name: 'Put Back 1 File' }).click()
+    await expect.poll(results).toContain('all six libraries')
   })
 
   test('marking a comment applied offers the changes made by hand, to tie to it', async () => {

@@ -9,22 +9,25 @@
  *    Anthropic API key kept by the app and handed to that process alone. Before
  *    a word is sent, the process is asked what it is running on, and a chat on
  *    anything other than what was chosen is stopped;
- *  - anything that needs a say (an edit, a command, a question) is put to the
- *    author in the window and waits there, however the author's own settings
- *    would have decided it in a terminal;
+ *  - how much is done unasked is the mode the author chose in the window, not
+ *    the one their own settings name for a terminal: Claude Code is put in the
+ *    matching permission mode of its own, and whatever still needs a say (an
+ *    edit, a command, a question) is put to the author in the window;
  *  - Claude gets a few `app` tools to see and point at what the window shows.
  */
 
 import type {
   CanUseTool,
   Options,
+  PermissionMode,
   PermissionResult,
   Query,
   SDKMessage,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import type { AppToolName, ChatAnswer, ChatAsk, ChatBlock, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
+import { MODE_TITLES } from '@shared/modes'
+import type { AppToolName, ChatAnswer, ChatAsk, ChatBlock, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
 import { appPrompt, clip, preview, readNow, withoutContext, type ChatSession, type ChatSetup } from './assistant'
 
 /** The parts of the SDK used here. A test gives its own `query`. */
@@ -58,6 +61,18 @@ const READ_ONLY = [
   'Bash(scriptorium history comment:*)',
 ]
 
+
+/** Claude Code's own name for each of the window's modes. */
+const CLAUDE_MODE: Record<ChatMode, PermissionMode> = { ask: 'default', edits: 'acceptEdits', auto: 'auto' }
+
+export function claudeMode(mode: ChatMode): PermissionMode {
+  return CLAUDE_MODE[mode]
+}
+
+/** The window's mode that one of Claude Code's own is; null for one the window never sets (plan, bypass). */
+function windowMode(mode: string | undefined): ChatMode | null {
+  return (Object.keys(CLAUDE_MODE) as ChatMode[]).find((m) => CLAUDE_MODE[m] === mode) ?? null
+}
 
 /** User messages waiting for Claude, as the stream the SDK reads its input from. */
 class Inbox implements AsyncIterable<SDKUserMessage> {
@@ -131,6 +146,15 @@ export async function editPreview(cwd: string, tool: string, input: Record<strin
   return preview(cwd, input.file_path, before, after, !now.exists)
 }
 
+/** What an Edit call changes, from the call alone: the passage as it was and as it is to be.
+ *
+ * For an edit made without asking there is no moment to read the file before it changes, so the call's own words
+ * are what is shown. A Write says only what the file becomes, so it has no such picture. */
+export function callEdit(cwd: string, tool: string, input: Record<string, unknown>): EditPreview | null {
+  if (tool !== 'Edit' || typeof input.file_path !== 'string' || typeof input.old_string !== 'string' || typeof input.new_string !== 'string') return null
+  return preview(cwd, input.file_path, input.old_string, input.new_string, false)
+}
+
 /** The environment Claude's process gets: the author's, with one way in.
  *
  * With an API key, the key is that way and any login or token from elsewhere is taken out.
@@ -173,6 +197,10 @@ export class ClaudeSession implements ChatSession {
   private ended = false
   /** The author stopped the turn under way: however it ends, that is not a failure. */
   private stopping = false
+  /** The mode Claude's process was last put in. */
+  private modeSent: ChatMode | null = null
+  /** A mode the process did not take up, said once. */
+  private modeRefused: ChatMode | null = null
 
   constructor(private readonly o: ClaudeSetup) {}
 
@@ -186,8 +214,8 @@ export class ClaudeSession implements ChatSession {
       env: claudeEnv(o.env, o.apiKey),
       ...(o.model ? { model: o.model } : {}),
       ...(o.effort ? { effort: o.effort as NonNullable<Options['effort']> } : {}),
-      // the author decides in the window, whatever mode their own settings name
-      permissionMode: 'default',
+      // the mode chosen in the window, whatever mode the author's own settings name
+      permissionMode: claudeMode((this.modeSent = o.mode())),
       canUseTool: this.ask,
       allowedTools: ['mcp__app__*', ...READ_ONLY],
       includePartialMessages: true,
@@ -244,6 +272,7 @@ export class ClaudeSession implements ChatSession {
             resolved: m.resolvedModel ?? null,
             efforts: (m.supportsEffort ? (m.supportedEffortLevels ?? []) : []).map((value) => ({ value, description: '' })),
             defaultEffort: null,
+            auto: m.supportsAutoMode ?? null,
           }),
         ),
       })
@@ -266,6 +295,9 @@ export class ClaudeSession implements ChatSession {
     this.stopping = false
     this.setPhase('running')
     if (!(await this.ready) || this.ended) return
+    // the mode may have been changed since the last message, or the model may be one that cannot do the mode chosen
+    await this.modeChanged()
+    if (this.ended) return
     this.inbox.push(text)
   }
 
@@ -284,6 +316,19 @@ export class ClaudeSession implements ChatSession {
   /** Null goes back to the model's own level. */
   async setEffort(effort: string | null): Promise<void> {
     await this.q?.applyFlagSettings({ effortLevel: effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null })
+  }
+
+  /** Put Claude's process in the mode the author has chosen, if it is not in it already. */
+  async modeChanged(): Promise<void> {
+    const mode = this.o.mode()
+    if (!this.q || this.ended || mode === this.modeSent) return
+    this.modeSent = mode
+    try {
+      await this.q.setPermissionMode(claudeMode(mode))
+    } catch (e) {
+      // the process stays in the mode it had, which asks at least as much as the one wanted
+      this.note(`Claude Code could not be put in “${MODE_TITLES[mode]}”: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   answer(id: string, answer: ChatAnswer): void {
@@ -314,6 +359,23 @@ export class ClaudeSession implements ChatSession {
   private setPhase(phase: ChatPhase, error?: string): void {
     this.phase = phase
     this.o.emit({ type: 'phase', phase, ...(error ? { error } : {}) })
+  }
+
+  private note(text: string): void {
+    this.o.emit({ type: 'note', text })
+  }
+
+  /** Claude's process says which mode it is in at the start of each turn: if that is not the one asked for, say so once. */
+  private heard(mode: string | undefined): void {
+    const wanted = this.modeSent
+    if (!wanted || !mode || mode === claudeMode(wanted)) {
+      if (mode && wanted && mode === claudeMode(wanted)) this.modeRefused = null
+      return
+    }
+    if (this.modeRefused === wanted) return
+    this.modeRefused = wanted
+    const now = windowMode(mode)
+    this.note(`Claude Code did not take up “${MODE_TITLES[wanted]}” here: it is in ${now ? `“${MODE_TITLES[now]}”` : `its own “${mode}” mode`}, and will ask accordingly.`)
   }
 
   private end(error?: string): void {
@@ -348,6 +410,8 @@ export class ClaudeSession implements ChatSession {
     const emit = this.o.emit
     switch (m.type) {
       case 'system':
+        // a change of mode is reported as it happens, where the process reports it at all
+        if (m.subtype === 'status' && m.permissionMode) this.heard(m.permissionMode)
         if (m.subtype !== 'init') return
         if (this.o.apiKey && m.apiKeySource !== 'ANTHROPIC_API_KEY') {
           // checked before the first message too; this is what the turn itself reports
@@ -357,6 +421,7 @@ export class ClaudeSession implements ChatSession {
         this.sessionId = m.session_id
         this.o.onSession(m.session_id)
         emit({ type: 'init', sessionId: m.session_id, model: m.model, skills: m.skills ?? [], plugins: (m.plugins ?? []).map((p) => p.name) })
+        this.heard(m.permissionMode)
         return
       case 'stream_event':
         // the main conversation's words as they come; a helper agent's are not shown
@@ -369,7 +434,11 @@ export class ClaudeSession implements ChatSession {
         const blocks: ChatBlock[] = []
         for (const block of m.message.content) {
           if (block.type === 'text' && block.text) blocks.push({ kind: 'text', text: block.text })
-          else if (block.type === 'tool_use') blocks.push({ kind: 'tool', id: block.id, name: block.name, input: (block.input ?? {}) as Record<string, unknown> })
+          else if (block.type === 'tool_use') {
+            const input = (block.input ?? {}) as Record<string, unknown>
+            const edit = callEdit(this.o.cwd, block.name, input)
+            blocks.push({ kind: 'tool', id: block.id, name: block.name, input, ...(edit ? { edits: [edit] } : {}) })
+          }
         }
         if (blocks.length) emit({ type: 'assistant', id: m.uuid, blocks })
         return
