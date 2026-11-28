@@ -80,40 +80,71 @@ def toml_dump(d: dict, prefix: str = "") -> str:
     return out.strip("\n")
 
 
-def cmd_init(a) -> int:
-    repo = Path.cwd()
-    cfg_path = kitconfig.config_path(repo)
-    if cfg_path.exists() and not a.force:
-        print(f"{cfg_path.name} exists; pass --force to rewrite it")
-        return 1
-    root = find_root()
-    profile = kitconfig.profile(a.journal) if a.journal else {}
+class _ConfigExists(SystemExit):
+    def __init__(self, path: Path):
+        self.path = path
+        super().__init__(f"{path.name} already exists; pass force=True to rewrite it")
+
+
+def init_paper(
+    repo: Path,
+    journal: str | None = None,
+    data_dirs: list[str] | None = None,
+    python: str | None = None,
+    style_guide: str | None = None,
+    force: bool = False,
+) -> dict:
+    """Write the paper's settings and install its figure helpers if needed."""
+    existing = kitconfig.config_path(repo)
+    if existing.exists() and not force:
+        raise _ConfigExists(existing)
+    root = find_root(repo=repo)
+    # The profile loader resolves shipped journals, personal keys and paths relative to the paper.
+    profile = kitconfig.profile(journal, repo)
     cfg = {
         "root": str(root) if root else None,
         "reviews_dir": "reviews",
         # Unless one is named, no interpreter is written down: the paper then follows its own
         # environment as it comes and goes (pyenv.automatic), where a path found today (the
         # one `quarto check` reports is the system's, often without Jupyter) would pin it.
-        "python": a.python,
-        "journal": a.journal,
-        "style_guide": a.style_guide,
-        "figures": {"dir": "figures", "formats": ["pdf", "png"], "data_dirs": a.data_dir or [],
+        "python": python,
+        "journal": journal,
+        "style_guide": style_guide,
+        "figures": {"dir": "figures", "formats": ["pdf", "png"], "data_dirs": data_dirs or [],
                     "lib": "code/figlib.py", "max_cell_seconds": 10},
         "journal_profile": profile,
     }
     cfg_path = repo / kitconfig.CONFIG_NAME
-    cfg_path.write_text("# Scriptorium settings for this paper. See scriptorium/config.py for every key.\n\n"
-                        + toml_dump(cfg) + "\n")
-    chosen = pyenv.describe(kitconfig.load(repo))
-    how = "" if a.python else f", chosen automatically: {chosen['why']}; `scriptorium env use` names another"
-    print(f"wrote {cfg_path.name} (python: {chosen['python']}{how})")
     lib = repo / cfg["figures"]["lib"]
-    if lib.exists():
-        print(f"kept the existing {lib.relative_to(repo)}")
-    else:
+    figlib_created = not lib.exists()
+    if figlib_created:
         lib.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(TEMPLATE, lib)
-        print(f"copied the figure helpers to {lib.relative_to(repo)}")
+    try:
+        with cfg_path.open("w" if force else "x") as f:
+            f.write("# Scriptorium settings for this paper. See scriptorium/config.py for every key.\n\n"
+                    + toml_dump(cfg) + "\n")
+    except FileExistsError as e:
+        raise _ConfigExists(cfg_path) from e
+    return {"config": cfg_path.name, "figlib_created": figlib_created, "figlib": lib.relative_to(repo).as_posix(),
+            "journal": journal}
+
+
+def cmd_init(a) -> int:
+    repo = Path.cwd()
+    try:
+        made = init_paper(repo, journal=a.journal, data_dirs=a.data_dir, python=a.python, style_guide=a.style_guide,
+                          force=a.force)
+    except _ConfigExists as e:
+        print(f"{e.path.name} exists; pass --force to rewrite it")
+        return 1
+    chosen = pyenv.describe(kitconfig.load(repo))
+    how = "" if a.python else f", chosen automatically: {chosen['why']}; `scriptorium env use` names another"
+    print(f"wrote {made['config']} (python: {chosen['python']}{how})")
+    if made["figlib_created"]:
+        print(f"copied the figure helpers to {made['figlib']}")
+    else:
+        print(f"kept the existing {made['figlib']}")
     print("\nAdd to _quarto.yml (and remove any `freeze:`, which ignores edits to included files):\n"
           "  execute:\n    cache: true\n"
           "and, under each format, the image type an extension-less `figures/<label>` resolves to:\n"

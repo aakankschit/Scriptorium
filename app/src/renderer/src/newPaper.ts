@@ -3,7 +3,7 @@
 
 import type { NewPaperAnswers, NewPaperOffer, NewPaperResult } from '@shared/types'
 import { notify, openPaper } from './actions'
-import { afterNote, fieldErrors, firstAnswers, folderName, layoutKey } from './lib/newPaper'
+import { afterNote, fieldErrors, firstAnswers, folderBaseName, folderName, layoutKey } from './lib/newPaper'
 import { get, set } from './store'
 import { unwrapped } from './lib/errors'
 
@@ -64,7 +64,7 @@ export function listenToNewPaper(): () => void {
 
 /** Open the window, and ask the backend what a new paper can be asked for. A window already open, or
  * still asking, is left as it is, with what has been typed in it; one that could not ask asks again. */
-export async function openNewPaper(): Promise<void> {
+export async function openNewPaper(options?: { inPlace?: boolean; parent?: string }): Promise<void> {
   const now = state()
   if (now && !now.error) return
   const seq = ++openSeq
@@ -73,9 +73,11 @@ export async function openNewPaper(): Promise<void> {
     newPaper: { offer: null, error: null, answers: null, folderTyped: false, folderProblem: null, tree: null, treeError: null, pressed: false, phase: 'form', log: '', result: null },
   })
   try {
-    const offer = await api.newPaperOffer()
+    const offer = await api.newPaperOffer(options?.parent)
     if (seq !== openSeq || !state()) return
-    change({ offer, answers: firstAnswers(offer) })
+    const answers = firstAnswers(offer, Boolean(options?.inPlace))
+    change({ offer, answers })
+    if (answers.in_place) checkFolderSoon()
     loadTree()
   } catch (e) {
     if (seq === openSeq) change({ error: message(e) })
@@ -86,6 +88,7 @@ export function closeNewPaper(): void {
   if (state()?.phase === 'creating') return // it is stopped first, by its own button
   clearTimeout(treeTimer)
   clearTimeout(checkTimer)
+  checkSeq++
   set({ newPaper: null })
 }
 
@@ -98,19 +101,20 @@ export function setAnswer<K extends keyof NewPaperAnswers>(key: K, value: NewPap
   if (key === 'folder') folderTyped = true
   if (key === 'title' && !folderTyped) answers.folder = folderName(String(value))
   change({ answers, folderTyped })
-  if (key === 'title' || key === 'folder' || key === 'parent') checkFolderSoon()
+  if (key === 'title' || key === 'folder' || key === 'parent' || key === 'in_place') checkFolderSoon()
   loadTree()
 }
 
 export async function pickParent(): Promise<void> {
   const now = state()
   if (!now?.answers) return
-  const folder = await api.pickNewPaperParent(now.answers.parent)
+  const folder = await api.pickNewPaperParent(now.answers.parent, now.answers.in_place)
   if (folder) setAnswer('parent', folder)
 }
 
 function checkFolderSoon(): void {
   clearTimeout(checkTimer)
+  checkSeq++
   checkTimer = setTimeout(() => void checkFolder(), 250)
 }
 
@@ -119,8 +123,9 @@ async function checkFolder(): Promise<string | null> {
   const answers = state()?.answers
   if (!answers) return null
   const seq = ++checkSeq
-  // an empty name is said by the field itself; the disk is asked only about a folder that could be made
-  const problem = answers.folder.trim() ? await api.newPaperCheck(answers.parent, answers.folder).catch(message) : null
+  const problem = answers.in_place || answers.folder.trim()
+    ? await api.newPaperCheck(answers.parent, answers.folder, answers.in_place).catch(message)
+    : null
   if (seq === checkSeq) change({ folderProblem: problem })
   return problem
 }
@@ -129,7 +134,8 @@ async function checkFolder(): Promise<string | null> {
 function loadTree(): void {
   const now = state()
   if (!now?.offer || !now.answers) return
-  const key = layoutKey(now.answers, now.offer.layout_keys)
+  const folder = now.answers.in_place ? folderBaseName(now.answers.parent) : ''
+  const key = JSON.stringify([openSeq, layoutKey(now.answers, now.offer.layout_keys), folder])
   if (key === treeFor) return
   treeFor = key
   clearTimeout(treeTimer)
@@ -179,11 +185,12 @@ export async function createPaper(): Promise<void> {
   }
 }
 
-/** Open the paper that was made: here if this window has none, else in a window of its own. */
+/** Open in this window if it is already showing the destination or has no paper. */
 export async function openMade(result: NewPaperResult, answers: NewPaperAnswers): Promise<void> {
   const note = afterNote(result, answers)
   set({ newPaper: null })
-  if (get().phase === 'ready') api.newWindow(result.path)
+  const { phase, info } = get()
+  if (phase === 'ready' && info?.repo !== result.path) api.newWindow(result.path)
   else {
     await openPaper(result.path)
     if (note) notify(note, 'info')

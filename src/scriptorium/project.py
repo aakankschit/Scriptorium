@@ -15,30 +15,31 @@ from pathlib import Path
 INCLUDE_RE = re.compile(r"\{\{<\s*include\s+([^\s>]+)\s*>\}\}")
 
 
-def settings() -> dict:
+def settings(start: Path | None = None) -> dict:
     """The paper's config, or {} when it cannot be read. A paper that names a journal
     this computer lacks keeps everything else it sets (its root, its coauthors, where
     its reviews are): only the journal's own values are missing."""
     try:
         from . import config
-        return config.load(strict=False)
+        return config.load(start, strict=False)
     except (ImportError, SystemExit, OSError, ValueError):
         return {}
 
 
-def find_root(explicit: str | None = None) -> Path | None:
-    """The root .qmd, relative to the current folder: the explicit one, the config's
+def find_root(explicit: str | None = None, *, repo: Path | None = None) -> Path | None:
+    """The root .qmd, relative to the given folder or cwd: the explicit one, the config's
     `root`, `manuscript.qmd`, or the one with includes."""
     if explicit:
         return Path(explicit)
-    configured = settings().get("root")
-    if configured and Path(configured).exists():
+    folder = repo if repo is not None else Path(".")
+    configured = settings(repo).get("root")
+    if configured and (folder / configured).exists():
         return Path(configured)
-    if Path("manuscript.qmd").exists():
+    if (folder / "manuscript.qmd").exists():
         return Path("manuscript.qmd")
-    for p in sorted(Path(".").glob("*.qmd")):
+    for p in sorted(folder.glob("*.qmd")):
         if not p.name.startswith("_") and INCLUDE_RE.search(p.read_text(errors="ignore")):
-            return p
+            return p.relative_to(folder)
     return None
 
 

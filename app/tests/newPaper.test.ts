@@ -52,6 +52,15 @@ describe('the New Paper window’s fields', () => {
     expect(fieldErrors({ ...ANSWERS, python: 'conda', conda: '' }).conda).toBeTruthy()
   })
 
+  it('requires the title and skips folder name validation when writing into an existing folder', () => {
+    expect(firstAnswers(OFFER).in_place).toBe(false)
+    expect(firstAnswers(OFFER, true)).toMatchObject({ in_place: true, folder: '' })
+    expect(fieldErrors({ ...ANSWERS, in_place: true, folder: '' })).toEqual({})
+    expect(fieldErrors({ ...ANSWERS, in_place: true, folder: '../other', title: '' })).toEqual({
+      title: 'Give the paper a working title. It can be changed later.',
+    })
+  })
+
   it('asks for the tree again only when an answer the layout depends on changes', () => {
     const key = layoutKey(ANSWERS, OFFER.layout_keys)
     expect(key).toBe('journal=generic&include_si=true&use_lfs=true')
@@ -127,6 +136,14 @@ describe('the arguments for scriptorium new', () => {
   it('lists what a folder whose name starts with a dash would hold, without taking the name for an option', () => {
     expect(treeArgs({ ...ANSWERS, folder: '-draft' }).slice(0, 3)).toEqual(['new', './-draft', '--tree'])
     expect(treeArgs({ ...ANSWERS, folder: '' }).slice(0, 3)).toEqual(['new', 'paper', '--tree'])
+  })
+
+  it('uses the existing folder as the destination and shows its basename in the tree', () => {
+    const answers = { ...ANSWERS, parent: '/Users/ada/my paper/', in_place: true }
+    expect(newArgs(answers).slice(0, 3)).toEqual(['new', '/Users/ada/my paper/', '--defaults'])
+    expect(treeArgs(answers).slice(0, 3)).toEqual(['new', 'my paper', '--tree'])
+    expect(treeArgs({ ...answers, parent: '/' }).slice(0, 3)).toEqual(['new', 'paper', '--tree'])
+    expect(treeArgs({ ...answers, parent: '/Users/ada/-draft' }).slice(0, 3)).toEqual(['new', './-draft', '--tree'])
   })
 })
 
@@ -205,6 +222,26 @@ describe('the folder a paper is made in', () => {
     chmodSync(path.join(parent, 'locked'), 0o555)
     expect(await folderProblem(path.join(parent, 'locked'), 'x')).toBe(`You are not allowed to make a folder in ${path.join(parent, 'locked')}.`)
     chmodSync(path.join(parent, 'locked'), 0o755)
+  })
+
+  it('in place, checks the selected folder itself and ignores Finder metadata', async () => {
+    const empty = path.join(parent, 'empty')
+    expect(await folderProblem(empty, '', true)).toBeNull()
+    writeFileSync(path.join(empty, '.DS_Store'), '')
+    expect(await folderProblem(empty, 'ignored/subfolder', true)).toBeNull()
+    expect(await folderProblem(path.join(parent, 'taken'), 'unused', true)).toBe(
+      'This folder already has things in it. Choose an empty folder, or uncheck putting files straight into it.',
+    )
+    expect(await folderProblem('', '', true)).toBe('Choose where to put the paper.')
+    expect(await folderProblem('relative', '', true)).toMatch(/whole path/)
+    expect(await folderProblem(path.join(parent, 'missing'), '', true)).toMatch(/does not exist/)
+    expect(await folderProblem(path.join(parent, 'a-file'), '', true)).toMatch(/is not a folder/)
+    chmodSync(empty, 0o555)
+    try {
+      expect(await folderProblem(empty, '', true)).toBe(`You are not allowed to write files in ${empty}.`)
+    } finally {
+      chmodSync(empty, 0o755)
+    }
   })
 
   it('is looked at afterwards for what was made', async () => {

@@ -136,6 +136,7 @@ export interface AppState {
   journals: JournalsState | null
   /** The New Paper window, while it is open. */
   newPaper: NewPaperState | null
+  initOpen: boolean
   /** What a command run for the author has printed (the fix for the paper's Python); null when there is none to show. */
   taskLog: string | null
   taskRunning: boolean
@@ -305,6 +306,7 @@ export const useStore = create<AppState>(() => ({
   exporting: null,
   journals: null,
   newPaper: null,
+  initOpen: false,
   taskLog: null,
   taskRunning: false,
   doctor: null,

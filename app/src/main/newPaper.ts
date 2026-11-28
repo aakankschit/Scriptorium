@@ -80,33 +80,49 @@ export function answerData(a: NewPaperAnswers): string[] {
     .flatMap(([key, value]) => ['-d', `${key}=${value}`])
 }
 
+function targetFolder(a: NewPaperAnswers): string {
+  return a.in_place ? a.parent : path.join(a.parent, a.folder)
+}
+
 /** The arguments that make the paper. The environment is built only if asked for; a conda
  * environment or none yet is named with --python, which leaves uv alone. */
 export function newArgs(a: NewPaperAnswers): string[] {
   const python = a.python === 'conda' ? ['--python', a.conda] : a.python === 'later' ? ['--python', ''] : a.build ? [] : ['--no-sync']
-  return ['new', path.join(a.parent, a.folder), '--defaults', ...answerData(a), ...python]
+  return ['new', targetFolder(a), '--defaults', ...answerData(a), ...python]
 }
 
-/** The arguments that list what the answers would make. The folder's name is given as `./name`, so
- * that a name starting with `-` is not taken for an option. */
+/** The arguments that list what the answers would make. Prefix names that could be options. */
 export function treeArgs(a: NewPaperAnswers): string[] {
-  return ['new', a.folder ? `./${a.folder}` : 'paper', '--tree', ...answerData(a)]
+  const name = a.in_place ? (path.basename(a.parent) || 'paper') : (a.folder ? `./${a.folder}` : 'paper')
+  return ['new', name.startsWith('-') ? `./${name}` : name, '--tree', ...answerData(a)]
 }
 
 export function tree(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswers): Promise<string[]> {
   return ask<string[]>(command, env, treeArgs(a))
 }
 
-/** Whether a paper can be made in `parent/name`: null, or what is in the way, in a sentence. */
-export async function folderProblem(parent: string, name: string): Promise<string | null> {
+/** Whether a paper can be made in the chosen folder or a folder inside it. */
+export async function folderProblem(parent: string, name: string, inPlace = false): Promise<string | null> {
   if (!parent.trim()) return 'Choose where to put the paper.'
   if (!path.isAbsolute(parent)) return 'Give the whole path of the folder to put it in.'
-  if (!name.trim()) return 'Give the paper’s folder a name.'
-  if (/[/\\:]/.test(name) || name === '.' || name === '..') return 'A folder’s name cannot have / or : in it.'
+  if (!inPlace) {
+    if (!name.trim()) return 'Give the paper’s folder a name.'
+    if (/[/\\:]/.test(name) || name === '.' || name === '..') return 'A folder’s name cannot have / or : in it.'
+  }
   const up = await fs.stat(parent).catch(() => null)
   if (!up) return `${parent} does not exist.`
   if (!up.isDirectory()) return `${parent} is not a folder.`
-  if (!(await fs.access(parent, fsConstants.W_OK).then(() => true, () => false))) return `You are not allowed to make a folder in ${parent}.`
+  const mode = inPlace ? fsConstants.W_OK | fsConstants.X_OK : fsConstants.W_OK
+  if (!(await fs.access(parent, mode).then(() => true, () => false))) {
+    return inPlace ? `You are not allowed to write files in ${parent}.` : `You are not allowed to make a folder in ${parent}.`
+  }
+  if (inPlace) {
+    const inside = await fs.readdir(parent).catch(() => null)
+    if (!inside) return `Could not read the contents of ${parent}.`
+    return inside.some((entry) => entry !== '.DS_Store')
+      ? 'This folder already has things in it. Choose an empty folder, or uncheck putting files straight into it.'
+      : null
+  }
   const target = path.join(parent, name)
   const there = await fs.stat(target).catch(() => null)
   if (!there) return null
@@ -137,11 +153,12 @@ export interface Creation {
 
 /** Run `scriptorium new` with the answers, handing on what it prints as it goes. */
 export function create(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswers, onLog: (text: string) => void): Creation {
-  const folder = path.join(a.parent, a.folder)
+  const folder = targetFolder(a)
+  const cwd = a.in_place ? path.dirname(a.parent) : a.parent
   let child: ChildProcess | null = null
   let stopped = false
   const done = (async (): Promise<NewPaperResult> => {
-    const problem = await folderProblem(a.parent, a.folder)
+    const problem = await folderProblem(a.parent, a.folder, a.in_place)
     if (problem) return { ok: false, code: null, stopped: false, path: folder, error: problem, made: await whatWasMade(folder) }
     // stopped while the folder was being looked at: nothing is run
     if (stopped) return { ok: false, code: null, stopped, path: folder, error: null, made: await whatWasMade(folder) }
@@ -150,7 +167,7 @@ export function create(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswe
     onLog(`$ scriptorium ${newArgs(a).map((word) => (/[\s"']/.test(word) || word === '' ? JSON.stringify(word) : word)).join(' ')}\n`)
     const code = await new Promise<number | null>((resolve) => {
       // a process group of its own, so that Stop stops the uv or git it is running too
-      child = spawn(program, all, { cwd: a.parent, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+      child = spawn(program, all, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
       const log = (chunk: string): void => onLog(chunk.replace(ANSI, ''))
       child.stdout!.setEncoding('utf8').on('data', log)
       child.stderr!.setEncoding('utf8').on('data', log)
@@ -161,7 +178,9 @@ export function create(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswe
       child.on('exit', (exit) => resolve(exit))
     })
     const made = await whatWasMade(folder)
-    return { ok: code === 0 && made.paper, code, stopped, path: folder, error: null, made }
+    // The backend reports open folders by their real path, including when one was chosen through a symlink.
+    const openedFolder = a.in_place ? await fs.realpath(folder).catch(() => folder) : folder
+    return { ok: code === 0 && made.paper, code, stopped, path: openedFolder, error: null, made }
   })()
   return {
     done,

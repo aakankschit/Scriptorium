@@ -554,18 +554,19 @@ function registerIpc(): void {
     else clipboard.writeText(String(text))
   })
   // a new paper: the backend is asked as a command each time, since no paper (and so no `serve`) is open for it
-  ipcMain.handle('new:offer', async () => {
+  ipcMain.handle('new:offer', async (_event, defaultParent?: string) => {
     // beside the paper worked on last, else in Documents
     const last = settings.get().recent.find((p) => existsSync(path.dirname(p)))
-    return newPaper.offer(settings.get().backendCommand, await env, last ? path.dirname(last) : path.join(os.homedir(), 'Documents'))
+    const parent = defaultParent && isFolder(defaultParent) ? defaultParent : last ? path.dirname(last) : path.join(os.homedir(), 'Documents')
+    return newPaper.offer(settings.get().backendCommand, await env, parent)
   })
   ipcMain.handle('new:tree', async (_event, answers: NewPaperAnswers) => newPaper.tree(settings.get().backendCommand, await env, answers))
-  ipcMain.handle('new:check', (_event, parent: string, name: string) => newPaper.folderProblem(String(parent), String(name)))
-  ipcMain.handle('new:pick-parent', async (event, from: string) => {
+  ipcMain.handle('new:check', (_event, parent: string, name: string, inPlace?: boolean) => newPaper.folderProblem(String(parent), String(name), Boolean(inPlace)))
+  ipcMain.handle('new:pick-parent', async (event, from: string, inPlace?: boolean) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     const options = {
       title: 'Where to Put the Paper',
-      message: 'Choose the folder to make the paper’s folder in',
+      message: inPlace ? 'Choose an empty folder for the paper’s files' : 'Choose the folder to make the paper’s folder in',
       defaultPath: isFolder(from) ? from : undefined,
       properties: ['openDirectory' as const, 'createDirectory' as const],
     }

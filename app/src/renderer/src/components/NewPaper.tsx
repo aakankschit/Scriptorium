@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import type { NewPaperAnswers, NewPaperOffer } from '@shared/types'
-import { extraRows, fieldErrors, homePath, madeWords, treeRows, type FieldErrors, type TreeRow } from '../lib/newPaper'
+import { extraRows, fieldErrors, folderBaseName, homePath, madeWords, treeRows, type FieldErrors, type TreeRow } from '../lib/newPaper'
 import { backToForm, closeNewPaper, createPaper, openMade, pickParent, setAnswer, stopCreating, type NewPaperState } from '../newPaper'
 import { useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
@@ -75,10 +75,11 @@ function Row({ row }: { row: TreeRow }) {
 /** The folder the answers would make, as the backend's template lays it out. */
 function Tree({ state, offer, answers }: { state: NewPaperState; offer: NewPaperOffer; answers: NewPaperAnswers }) {
   const rows = state.tree ? treeRows(state.tree) : null
+  const folder = answers.in_place ? folderBaseName(answers.parent) || 'the folder' : answers.folder || 'the paper’s folder'
   return (
     <aside className="np-tree" aria-label="What will be made">
       <div className="np-heading">What will be made</div>
-      <div className="np-tree-root">{answers.folder || 'the paper’s folder'}/</div>
+      <div className="np-tree-root">{folder}/</div>
       {state.treeError ? (
         <p className="np-error">{state.treeError}</p>
       ) : !rows ? (
@@ -106,17 +107,24 @@ function Form({ state, offer, answers }: { state: NewPaperState; offer: NewPaper
       <Field label="Title" error={errors.title} wide>
         <Text name="title" value={answers.title} placeholder="A working title; it can be changed later" autoFocus />
       </Field>
-      <Field label="Put it in" wide>
+      <Field label="Put it in" error={answers.in_place ? state.folderProblem : null} wide>
         <span className="np-row">
           <input className="np-input" name="parent" value={answers.parent} spellCheck={false} onChange={(e) => setAnswer('parent', e.target.value)} />
           <button type="button" className="button" onClick={() => void pickParent()}>
             Choose…
           </button>
         </span>
+        {answers.in_place && <span className="np-hint">The paper’s files will go straight into {homePath(answers.parent)}</span>}
       </Field>
-      <Field label="Folder name" error={errors.folder ?? state.folderProblem} hint={where ? `The paper will be ${where}` : 'Offered from the title'} wide>
-        <Text name="folder" value={answers.folder} placeholder="my-paper" />
-      </Field>
+      <label className="np-check">
+        <input type="checkbox" name="in_place" checked={!!answers.in_place} onChange={(e) => setAnswer('in_place', e.target.checked)} />
+        <span>Put files straight into this folder</span>
+      </label>
+      {!answers.in_place && (
+        <Field label="Folder name" error={errors.folder ?? state.folderProblem} hint={where ? `The paper will be ${where}` : 'Offered from the title'} wide>
+          <Text name="folder" value={answers.folder} placeholder="my-paper" />
+        </Field>
+      )}
       <Field label="Journal’s name" hint="As you would write it. Optional.">
         <Text name="journal_name" value={answers.journal_name} placeholder={offer.templates.find((t) => t.id === answers.journal)?.full_name ?? ''} />
       </Field>
@@ -216,9 +224,10 @@ function Progress({ state, answers }: { state: NewPaperState; answers: NewPaperA
   }, [state.log])
   const result = state.result
   const failed = state.phase === 'failed' && result
+  const folder = answers.in_place ? folderBaseName(answers.parent) || 'the folder' : answers.folder
   return (
     <div className="np-progress">
-      <div className="np-heading">{failed ? (result.stopped ? 'Stopped' : 'The paper was not made') : `Making ${answers.folder}…`}</div>
+      <div className="np-heading">{failed ? (result.stopped ? 'Stopped' : 'The paper was not made') : `Making ${folder}…`}</div>
       {failed ? (
         <div className="np-failure" role="alert">
           {result.error && <p>{result.error}</p>}

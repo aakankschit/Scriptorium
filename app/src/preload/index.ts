@@ -62,12 +62,12 @@ const api = {
   /** What the backend prints while it works on a slow call. */
   onBackendLog: (fn: (text: string) => void) => on('backend:log', fn),
   /** What a new paper can be asked for: the templates, the defaults, the conda environments here. */
-  newPaperOffer: (): Promise<NewPaperOffer> => ipcRenderer.invoke('new:offer'),
+  newPaperOffer: (defaultParent?: string): Promise<NewPaperOffer> => ipcRenderer.invoke('new:offer', defaultParent),
   /** The files the answers would make, from the backend's template. Nothing is written. */
   newPaperTree: (answers: NewPaperAnswers): Promise<string[]> => ipcRenderer.invoke('new:tree', answers),
   /** What is in the way of making a paper in `parent/name`, or null. */
-  newPaperCheck: (parent: string, name: string): Promise<string | null> => ipcRenderer.invoke('new:check', parent, name),
-  pickNewPaperParent: (from: string): Promise<string | null> => ipcRenderer.invoke('new:pick-parent', from),
+  newPaperCheck: (parent: string, name: string, inPlace?: boolean): Promise<string | null> => ipcRenderer.invoke('new:check', parent, name, inPlace),
+  pickNewPaperParent: (from: string, inPlace?: boolean): Promise<string | null> => ipcRenderer.invoke('new:pick-parent', from, inPlace),
   /** Make the paper. What `scriptorium new` prints arrives through `onNewPaperLog`. */
   createPaper: (answers: NewPaperAnswers): Promise<NewPaperResult> => ipcRenderer.invoke('new:create', answers),
   stopCreatingPaper: (): Promise<void> => ipcRenderer.invoke('new:stop'),

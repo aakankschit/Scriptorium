@@ -7,6 +7,7 @@ import { CitePalette } from './components/CitePalette'
 import { CommentMargin } from './components/CommentMargin'
 import { Dock } from './components/Dock'
 import { EditorPane } from './components/EditorPane'
+import { InitPaper } from './components/InitPaper'
 import { AssistantIcon, CommentIcon, DockIcon, SidebarIcon } from './components/icons'
 import { currentAssistant } from './lib/assistants'
 import { NewPaper } from './components/NewPaper'
@@ -127,6 +128,7 @@ function TitleBar() {
 function Welcome() {
   const phase = useStore((s) => s.phase)
   const error = useStore((s) => s.openError)
+  const notice = useStore((s) => s.notice)
   const recent = useStore((s) => s.settings?.recent ?? NONE)
   if (phase === 'loading' || phase === 'opening') {
     return <div className="welcome">{phase === 'opening' && <p className="welcome-note">Opening the paper…</p>}</div>
@@ -141,6 +143,7 @@ function Welcome() {
           {error}
         </p>
       )}
+      {notice && <p className="welcome-note" role="status">{notice}</p>}
       <div className="welcome-buttons">
         <button className="button primary" onClick={() => void pickPaper()}>
           Open Paper…
@@ -223,6 +226,7 @@ export function App() {
         </>
       )}
       <NewPaper />
+      <InitPaper />
     </div>
   )
 }

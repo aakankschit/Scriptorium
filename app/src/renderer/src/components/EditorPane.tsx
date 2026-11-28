@@ -5,6 +5,7 @@ import { closeFile, keepMine, openFile, reloadFromDisk } from '../actions'
 import { answerAsk, hideProposal } from '../chat'
 import { editor } from '../editor/controller'
 import { currentAssistant } from '../lib/assistants'
+import { openNewPaper } from '../newPaper'
 import { selectAtLine } from '../reviews'
 import { dockTab, documentOf, get, set, useStore } from '../store'
 import { preview } from './PreviewPane'
@@ -92,6 +93,7 @@ function syncPreview(): void {
 export function EditorPane() {
   const host = useRef<HTMLDivElement>(null)
   const active = useStore((s) => s.active)
+  const info = useStore((s) => s.info)
   const conflict = useStore((s) => (s.active ? !!s.conflicts[s.active] : false))
   const proposal = useStore((s) => s.proposal)
 
@@ -123,7 +125,27 @@ export function EditorPane() {
       {proposal && proposal.path === active && <Proposal askId={proposal.askId} path={proposal.path} />}
       {active && !(proposal && proposal.path === active) && <CompareBanner path={active} />}
       <div className="editor-host" ref={host} style={{ display: active ? undefined : 'none' }} />
-      {!active && <div className="empty">Choose a file in the sidebar, or press ⌘P.</div>}
+      {!active && (
+        <div className="empty">
+          {info && !info.documents.length && !info.has_config ? (
+            info.empty ? (
+              <>
+                <p>This folder has no paper yet.</p>
+                <button className="button primary" onClick={() => void openNewPaper({ parent: info.repo, inPlace: true })}>
+                  New Paper in This Folder…
+                </button>
+              </>
+            ) : (
+              <>
+                <p>This folder is not set up for Scriptorium yet.</p>
+                <button className="button primary" onClick={() => set({ initOpen: true })}>Set Up This Folder…</button>
+              </>
+            )
+          ) : (
+            'Choose a file in the sidebar, or press ⌘P.'
+          )}
+        </div>
+      )}
     </div>
   )
 }

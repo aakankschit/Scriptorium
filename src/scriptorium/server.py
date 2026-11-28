@@ -158,9 +158,19 @@ def paper_open(_: dict) -> dict:
         "reviews_dir": cfg.get("reviews_dir") or "reviews",
         "plugin_dir": plugin_dir(),
         "has_config": kitconfig.config_path(repo).exists(),
+        "empty": not any(p.name != ".DS_Store" for p in repo.iterdir()),
         "journal_problem": checks.journal_problem(cfg),
         "config": {k: v for k, v in cfg.items() if k not in ("journal_profile", "journal_problem")},
     }
+
+
+@method("paper.init")
+def paper_init(p: dict) -> dict:
+    """Write Scriptorium's settings and figure helpers into the open paper."""
+    from . import kit
+    return kit.init_paper(Path(settings()["repo"]), journal=p.get("journal") or None,
+                          data_dirs=list(p.get("data_dirs") or []), python=p.get("python") or None,
+                          force=bool(p.get("force")))
 
 
 # ---------------------------------------------------------------------------

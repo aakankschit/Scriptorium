@@ -25,6 +25,8 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
       label: 'File',
       submenu: [
         { label: 'New Paper…', accelerator: 'CmdOrCtrl+N', click: send('new-paper') },
+        { label: 'New Paper in This Folder…', click: send('new-paper-in-folder') },
+        { label: 'Set Up This Folder…', click: send('init-paper') },
         { label: 'Open Paper…', accelerator: 'CmdOrCtrl+O', click: send('open-paper') },
         { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: options.newWindow },
         { label: 'Go to File…', accelerator: 'CmdOrCtrl+P', click: send('quick-open') },

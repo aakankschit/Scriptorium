@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -271,6 +271,81 @@ test('with a paper open, File › New Paper… offers the window too', async () 
     await expect(field(page, 'title')).toBeVisible({ timeout: 30_000 })
     await page.keyboard.press('Escape')
     await expect(dialog(page)).toHaveCount(0)
+  } finally {
+    await quit(running)
+  }
+})
+
+test('creates a paper directly in the empty folder already open in the window', async () => {
+  const folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'scriptorium-in-place-')))
+  writeFileSync(path.join(folder, '.DS_Store'), '')
+  const running = await launch(folder)
+  try {
+    const page = running.page
+    await expect(page.locator('.empty').first()).toContainText('This folder has no paper yet.')
+    await page.getByRole('button', { name: 'New Paper in This Folder…' }).click()
+    await expect(field(page, 'parent')).toHaveValue(folder, { timeout: 30_000 })
+    await expect(dialog(page).getByLabel('Put files straight into this folder')).toBeChecked()
+    await expect(field(page, 'folder')).toHaveCount(0)
+    await expect(dialog(page).locator('.np-tree-root')).toHaveText(`${path.basename(folder)}/`)
+    const conflict = dialog(page).getByRole('alert').filter({ hasText: 'This folder already has things in it.' })
+    await field(page, 'parent').fill(path.dirname(folder))
+    await expect(conflict).toBeVisible()
+    await field(page, 'parent').fill(`${folder}/`)
+    await expect(conflict).toHaveCount(0)
+    await field(page, 'title').fill('My working title')
+    await dialog(page).getByLabel(/^Decide later/).check()
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click()
+
+    await expect(page.locator('.tab.active')).toContainText('manuscript.qmd', { timeout: 60_000 })
+    await expect(page.locator('.cm-content')).toContainText('My working title')
+    expect(readFileSync(path.join(folder, 'manuscript.qmd'), 'utf8')).toContain('My working title')
+    expect(existsSync(path.join(folder, 'my-working-title'))).toBe(false)
+    expect(running.app.windows()).toHaveLength(1)
+  } finally {
+    await quit(running)
+  }
+})
+
+test('sets up a folder with a draft and refreshes its setup in the app', async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-init-'))
+  const draft = path.join(folder, 'draft.qmd')
+  const original = '# My draft\n\nThe existing text.\n'
+  writeFileSync(draft, original)
+  const running = await launch(folder)
+  try {
+    const page = running.page
+    const setup = page.getByRole('dialog', { name: 'Set up this folder' })
+    await expect(page.locator('.empty').first()).toContainText('This folder is not set up for Scriptorium yet.')
+    await page.getByRole('button', { name: 'Set Up This Folder…' }).click()
+    await expect(setup.getByRole('option', { name: 'Journal of Chemical Theory and Computation' })).toBeAttached({ timeout: 30_000 })
+    await setup.getByLabel('Journal').selectOption('jctc')
+    await setup.getByLabel('Data folders').fill('data, , results')
+    await expect(setup.getByLabel('Overwrite existing scriptorium.toml')).toHaveCount(0)
+    await setup.getByRole('button', { name: 'Set Up', exact: true }).click()
+
+    await expect(page.locator('.status-notice')).toHaveText('This folder is set up for Scriptorium.', { timeout: 30_000 })
+    await expect(page.locator('.file-row', { hasText: 'scriptorium.toml' })).toBeVisible()
+    expect(readFileSync(path.join(folder, 'scriptorium.toml'), 'utf8')).toContain('data_dirs = ["data", "results"]')
+    expect(readFileSync(path.join(folder, 'scriptorium.toml'), 'utf8')).toContain('journal = "jctc"')
+    expect(existsSync(path.join(folder, 'code', 'figlib.py'))).toBe(true)
+    expect(readFileSync(draft, 'utf8')).toBe(original)
+    await page.locator('.file-row', { hasText: 'draft.qmd' }).click()
+    await page.locator('.cm-content').press('Meta+ArrowDown')
+    await page.keyboard.type('Unsaved edits stay open.')
+    await expect(page.locator('.tab.active .tab-close.dirty')).toBeVisible()
+    await menu(running.app, 'init-paper')
+    const overwrite = setup.getByLabel('Overwrite existing scriptorium.toml')
+    await expect(overwrite).toBeVisible()
+    await expect(setup.getByRole('button', { name: 'Set Up', exact: true })).toBeDisabled()
+    await overwrite.check()
+    await setup.getByLabel('Data folders').fill('revised')
+    await setup.getByRole('button', { name: 'Set Up', exact: true }).click()
+    await expect(setup).toHaveCount(0)
+    await expect(page.locator('.cm-content')).toContainText('Unsaved edits stay open.')
+    await expect(page.locator('.tab.active .tab-close.dirty')).toBeVisible()
+    expect(readFileSync(draft, 'utf8')).toBe(original)
+    expect(readFileSync(path.join(folder, 'scriptorium.toml'), 'utf8')).toContain('data_dirs = ["revised"]')
   } finally {
     await quit(running)
   }

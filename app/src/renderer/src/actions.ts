@@ -112,20 +112,31 @@ let openSeq = 0
 
 export async function openPaper(folder: string): Promise<void> {
   const seq = ++openSeq
-  set({ phase: 'opening', openError: null })
+  const reopening = get().phase === 'ready' && get().info?.repo === folder
+  set({ phase: 'opening', openError: null, initOpen: false })
   try {
     const opened = await api.openPaper(folder)
     if (seq !== openSeq) return
     const info = opened.info
     const texts = await loadTexts(allFiles(info))
     if (seq !== openSeq) return
-    editor.closeAll()
+    const previous = get()
+    const conflicts = reopening ? { ...previous.conflicts } : {}
+    // Setting up the open folder can change the settings file while an editor buffer still has it open.
+    if (reopening) {
+      for (const path of editor.paths()) {
+        if (texts[path] === undefined || texts[path] === editor.savedText(path)) continue
+        if (editor.isDirty(path)) conflicts[path] = true
+        else editor.replaceFromDisk(path, texts[path])
+      }
+    } else editor.closeAll()
     resetFigures()
     const memory = get().settings?.papers[info.repo]
     const known = new Set(allFiles(info))
     const tabs = (memory?.open ?? []).filter((p) => known.has(p))
     const firstDoc = info.documents[0]?.path ?? null
-    const previewDoc = info.documents.some((d) => d.path === memory?.previewDoc) ? memory!.previewDoc : firstDoc
+    const wantedPreview = reopening ? previous.previewDoc : memory?.previewDoc
+    const previewDoc = info.documents.find((d) => d.path === wantedPreview)?.path ?? firstDoc
     set({
       phase: 'ready',
       info,
@@ -133,11 +144,11 @@ export async function openPaper(folder: string): Promise<void> {
       renders: Object.fromEntries(opened.renders.map((r) => [renderKey(r), r])),
       logs: {},
       texts,
-      drafts: {},
-      tabs: [],
-      active: null,
-      dirty: {},
-      conflicts: {},
+      drafts: reopening ? previous.drafts : {},
+      tabs: reopening ? previous.tabs : [],
+      active: reopening ? previous.active : null,
+      dirty: reopening ? previous.dirty : {},
+      conflicts,
       previewDoc,
       previewFormat: 'html',
       formats: [],
@@ -158,12 +169,14 @@ export async function openPaper(folder: string): Promise<void> {
     loadEnvironment(info)
     void loadFormats()
     void loadChat()
-    api.setDirty(0)
+    reportDirty()
     void loadReviews()
     void loadHistory()
-    for (const path of tabs) await openFile(path, undefined, false)
-    const active = memory?.active && tabs.includes(memory.active) ? memory.active : (tabs[0] ?? firstDoc)
-    if (active) await openFile(active)
+    if (!reopening) {
+      for (const path of tabs) await openFile(path, undefined, false)
+      const active = memory?.active && tabs.includes(memory.active) ? memory.active : (tabs[0] ?? firstDoc)
+      if (active) await openFile(active)
+    } else if (!previous.active && firstDoc) await openFile(firstDoc)
     if (previewDoc) requestRender('html')
   } catch (e) {
     if (seq === openSeq) set({ phase: 'welcome', openError: message(e) })
@@ -406,13 +419,21 @@ function remember(): void {
 // ---------------------------------------------------------------------------
 
 async function onMenu(action: MenuAction): Promise<void> {
-  const { layout, active, phase } = get()
+  const { layout, active, phase, info } = get()
   switch (action) {
     case 'open-paper':
       await pickPaper()
       break
     case 'new-paper':
       if (phase !== 'loading' && phase !== 'opening') await openNewPaper()
+      break
+    case 'new-paper-in-folder':
+      if (phase === 'ready' && info?.repo) void openNewPaper({ parent: info.repo, inPlace: !!info.empty })
+      else void openNewPaper()
+      break
+    case 'init-paper':
+      if (phase === 'ready') set({ initOpen: true })
+      else if (phase === 'welcome') notify('Open a folder first to set it up for Scriptorium.')
       break
     case 'save':
       await save()

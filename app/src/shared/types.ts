@@ -34,6 +34,7 @@ export interface PaperInfo {
   /** The scriptorium plugin for Claude Code, when the backend runs from a checkout that has it. */
   plugin_dir: string | null
   has_config: boolean
+  empty?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -213,9 +214,10 @@ export interface NewPaperAnswers {
   /** The template: a `journal` id. */
   journal: string
   title: string
-  /** The folder the paper's own folder is made in, and that folder's name. */
+  /** The paper's parent folder, or the destination itself when in_place is set. */
   parent: string
   folder: string
+  in_place?: boolean
   journal_name: string
   author_name: string
   author_email: string
@@ -1162,6 +1164,8 @@ export interface InitialState {
 
 export type MenuAction =
   | 'open-paper'
+  | 'new-paper-in-folder'
+  | 'init-paper'
   | 'save'
   | 'save-all'
   | 'close-tab'

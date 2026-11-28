@@ -20,19 +20,24 @@ export function homePath(path: string): string {
   return path.replace(/^\/(Users|home)\/[^/]+/, '~')
 }
 
+export function folderBaseName(path: string): string {
+  return path.replace(/\/+$/, '').split('/').pop() ?? ''
+}
+
 function text(value: unknown, fallback = ''): string {
   // the template's own placeholders ("TODO lead author") are for the file, not for a field
   return typeof value === 'string' && !value.startsWith('TODO') ? value : fallback
 }
 
 /** The fields as the window first shows them: the template's defaults, the author from git. */
-export function firstAnswers(offer: NewPaperOffer): NewPaperAnswers {
+export function firstAnswers(offer: NewPaperOffer, inPlace = false): NewPaperAnswers {
   const d = offer.defaults
   return {
     journal: text(d.journal) || offer.templates[0]?.id || 'generic',
     title: '',
     parent: offer.parent,
     folder: '',
+    in_place: inPlace,
     journal_name: '',
     author_name: offer.identity.author_name ?? text(d.author_name),
     author_email: offer.identity.author_email ?? text(d.author_email),
@@ -56,8 +61,10 @@ export type FieldErrors = Partial<Record<keyof NewPaperAnswers, string>>
 export function fieldErrors(a: NewPaperAnswers): FieldErrors {
   const errors: FieldErrors = {}
   if (!a.title.trim()) errors.title = 'Give the paper a working title. It can be changed later.'
-  if (!a.folder.trim()) errors.folder = 'Give the paper’s folder a name.'
-  else if (/[/\\:]/.test(a.folder)) errors.folder = 'A folder’s name cannot have / or : in it.'
+  if (!a.in_place) {
+    if (!a.folder.trim()) errors.folder = 'Give the paper’s folder a name.'
+    else if (/[/\\:]/.test(a.folder)) errors.folder = 'A folder’s name cannot have / or : in it.'
+  }
   if (a.author_orcid.trim() && !/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(a.author_orcid.trim())) errors.author_orcid = 'An ORCID looks like 0000-0002-1825-0097.'
   if (a.author_email.trim() && !/^\S+@\S+\.\S+$/.test(a.author_email.trim())) errors.author_email = 'This does not look like an email address.'
   if (a.pi_name.trim() && a.pi_email.trim() && !/^\S+@\S+\.\S+$/.test(a.pi_email.trim())) errors.pi_email = 'This does not look like an email address.'
