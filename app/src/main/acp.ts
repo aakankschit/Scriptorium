@@ -16,6 +16,7 @@
 import { execFile } from 'node:child_process'
 import { RpcFailure } from '@shared/jsonrpc'
 import type { ChatAnswer, ChatAsk, ChatModel, ChatPast, ChatPhase, EditPreview, EffortLevel } from '@shared/types'
+import { version } from '../../package.json'
 import { appPrompt, clip, paperFile, preview, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
 
@@ -32,7 +33,7 @@ export const ACP_OLD =
   'The Antigravity command-line agent on this Mac is too old to be driven from another app. Run "agy update" in Terminal, then choose Check again.'
 export const ACP_SIGN_IN = 'Antigravity is not signed in. Open Terminal, run "agy", and sign in with your Google account; then choose Check again.'
 
-const CLIENT = { name: 'scriptorium', title: 'Scriptorium', version: '0.1.0' }
+const CLIENT = { name: 'scriptorium', title: 'Scriptorium', version }
 
 interface ConfigOption {
   id: string

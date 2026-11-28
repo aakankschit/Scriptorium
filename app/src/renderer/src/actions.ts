@@ -43,6 +43,7 @@ export function notify(text: string, tone: 'error' | 'info' = 'error'): void {
 export async function boot(): Promise<void> {
   const initial = await api.initial()
   set({
+    appVersion: initial.appVersion,
     settings: initial.settings,
     previewPreload: initial.previewPreload,
     layout: { ...DEFAULT_LAYOUT, ...initial.settings.layout },

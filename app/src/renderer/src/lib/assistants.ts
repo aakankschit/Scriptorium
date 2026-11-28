@@ -2,7 +2,47 @@
  * the picker shows, worked out from what the main process knows. */
 
 import { modeChoices, modeInForce, modelInForce, type ModeChoice } from '@shared/modes'
-import type { AssistantInfo, ChatMode, ChatModel, ChatStatus, EffortLevel } from '@shared/types'
+import type { AssistantId, AssistantInfo, ChatMode, ChatModel, ChatStatus, EffortLevel } from '@shared/types'
+
+interface SetupGuide {
+  url: string
+  siteLabel: string
+  install?: string
+  login?: string
+  note?: string
+}
+
+const SETUP_GUIDES: Record<AssistantId, SetupGuide> = {
+  claude: {
+    url: 'https://claude.com/product/claude-code',
+    siteLabel: 'Claude Code',
+    install: 'curl -fsSL https://claude.ai/install.sh | bash',
+    login: 'claude',
+  },
+  chatgpt: {
+    url: 'https://developers.openai.com/codex/cli',
+    siteLabel: 'Codex CLI',
+    install: 'brew install --cask codex',
+    login: 'codex login',
+  },
+  gemini: {
+    url: 'https://antigravity.google/product/antigravity-cli',
+    siteLabel: 'Antigravity CLI',
+    install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    login: 'agy',
+    note: 'If you use the installer script, add ~/.local/bin to your PATH.',
+  },
+  local: {
+    url: 'https://ollama.com/download/mac',
+    siteLabel: 'Ollama for macOS',
+    install: 'brew install ollama',
+    note: 'Local models also need Codex CLI.',
+  },
+}
+
+export function setupGuide(id: AssistantId): SetupGuide {
+  return { ...SETUP_GUIDES[id] }
+}
 
 const EFFORT_NAMES: Record<string, string> = {
   none: 'None',

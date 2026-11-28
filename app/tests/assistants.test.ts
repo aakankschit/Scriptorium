@@ -2,13 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { version } from '../package.json'
 import { acpModels, acpTool, helpMentionsAcp, parseModelList } from '../src/main/acp'
 import { applyUnifiedDiff, appPrompt, readOnlyCommand, withoutContext } from '../src/main/assistant'
 import { claudeEnv, runsOn } from '../src/main/claude'
 import { changePreview, codexModels, codexRunsOn, pastOf } from '../src/main/codex'
 import { describeLocal } from '../src/main/ollama'
 import { DEFAULT_SETTINGS, layoutNow, SettingsStore } from '../src/main/settings'
-import { currentAssistant, currentEffort, currentRow, draftMessage, effortName, effortNote, fixMessage, modelRows, pickerLabel, standing, usable } from '../src/renderer/src/lib/assistants'
+import { currentAssistant, currentEffort, currentRow, draftMessage, effortName, effortNote, fixMessage, modelRows, pickerLabel, setupGuide, standing, usable } from '../src/renderer/src/lib/assistants'
 import { JsonRpcClient } from '../src/shared/jsonrpc'
 import type { AssistantInfo, ChatModel, ChatStatus } from '../src/shared/types'
 
@@ -177,6 +178,7 @@ describe('what every assistant is started with', () => {
   it('gives Claude one way in: the key, or the sign-in Claude Code keeps', () => {
     const mine = { PATH: '/usr/bin', CLAUDE_CODE_OAUTH_TOKEN: 'a plan token', ANTHROPIC_AUTH_TOKEN: 'a bearer', ANTHROPIC_BASE_URL: 'http://elsewhere', ANTHROPIC_API_KEY: 'a stray key', CLAUDE_CODE_USE_VERTEX: '1', CLAUDECODE: '1' }
     const onPlan = claudeEnv(mine, null)
+    expect(onPlan.CLAUDE_AGENT_SDK_CLIENT_APP).toBe(`scriptorium/${version}`)
     // no key, gateway or cloud provider is left to speak for the chat; the plan's own token, if the author set one, stays
     expect(Object.keys(onPlan).filter((name) => /API_KEY|^ANTHROPIC_AUTH_TOKEN$|BASE_URL|USE_VERTEX|^CLAUDECODE$/.test(name))).toEqual([])
     expect(onPlan.CLAUDE_CODE_OAUTH_TOKEN).toBe('a plan token')
@@ -239,6 +241,18 @@ describe('what every assistant is started with', () => {
   it('takes the window’s context block off a message', () => {
     expect(withoutContext('Tighten this.\n\n<scriptorium-context>\nfile: a.qmd\nline: 3\n</scriptorium-context>')).toBe('Tighten this.')
     expect(withoutContext('  Just words. ')).toBe('Just words.')
+  })
+})
+
+describe('assistant setup guides', () => {
+  it('uses the official sites and the commands from the install guide', () => {
+    expect(setupGuide('claude')).toMatchObject({ url: 'https://claude.com/product/claude-code', siteLabel: 'Claude Code', install: 'curl -fsSL https://claude.ai/install.sh | bash', login: 'claude' })
+    expect(setupGuide('chatgpt')).toMatchObject({ url: 'https://developers.openai.com/codex/cli', siteLabel: 'Codex CLI', install: 'brew install --cask codex', login: 'codex login' })
+    expect(setupGuide('gemini')).toMatchObject({ url: 'https://antigravity.google/product/antigravity-cli', siteLabel: 'Antigravity CLI', install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', login: 'agy' })
+    expect(setupGuide('gemini').note).toContain('~/.local/bin')
+    expect(setupGuide('local')).toMatchObject({ url: 'https://ollama.com/download/mac', siteLabel: 'Ollama for macOS', install: 'brew install ollama' })
+    expect(setupGuide('local').login).toBeUndefined()
+    expect(setupGuide('local').note).toContain('Codex CLI')
   })
 })
 

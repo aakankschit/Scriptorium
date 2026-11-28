@@ -160,8 +160,12 @@ def now_at(c: dict, with_diff: bool) -> str:
     if d:
         return f"diff p. {d['page']}" + (f", l. {d['line']}" if d.get("line") else "") + \
             (" (removed)" if d.get("view") == "removed" else "")
+    if c["status"] not in ("applied", "partial"):
+        return "-"
+    if (c.get("current") or {}).get("state") == "gone":
+        return "removed"
     f, line = L.where(c)
-    return f"{f}:{line}" if f and line and c["status"] in ("applied", "partial") else "-"
+    return f"{f}:{line}" if f and line else "-"
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +424,8 @@ def write_round(p: Paper, rd: Path, data: dict, *, diff: bool, docx: bool, autho
             out["diff"] = rd / "diff.pdf"
         else:
             print(f"  {r['prefix']}: no diff, so *Now at* gives source lines")
+    elif review.relocate_comments(data, review.working_index(p.repo, p.root, p.docs), every=True):
+        L.save(rd, data)
     registry = sends.load_registry(p.reviews_dir)
     t = Target("round", [(rd, data)], sends.round_send(r, registry["sends"]), registry)
     has_diff = bool(out["diff"] or (not diff and r.get("diff") and (rd / "diff.pdf").exists()))
@@ -440,10 +446,14 @@ def write_round(p: Paper, rd: Path, data: dict, *, diff: bool, docx: bool, autho
 
 def write_send(p: Paper, t: Target, *, diff: bool, docx: bool, rebuild: bool) -> dict:
     """The combined table for everyone who commented on one send, with one diff
-    carrying all their IDs. The rounds' own files are not touched."""
+    carrying all their IDs. Only the source locations are updated in each ledger."""
     from . import review
     stem = f"responses-{t.send['id']}"
     out: dict = {"md": p.reviews_dir / f"{stem}.md", "docx": None, "diff": None}
+    index = review.working_index(p.repo, p.root, p.docs)
+    for rd, data in t.rounds:
+        if review.relocate_comments(data, index, every=True):
+            L.save(rd, data)
     datas = [copy.deepcopy(d) for _, d in t.rounds]
     diff_name = None
     if diff and p.can_diff():

@@ -507,6 +507,7 @@ async function answer<T>(call: Promise<T>): Promise<BackendAnswer<T>> {
 
 function registerIpc(): void {
   ipcMain.handle('app:initial', (event): InitialState => ({
+    appVersion: app.getVersion(),
     paper: initialPaper.get(event.sender.id) ?? null,
     previewPreload: pathToFileURL(previewPreload).href,
     settings: settings.get(),

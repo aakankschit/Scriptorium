@@ -54,6 +54,7 @@ export interface AppState {
   /** Why the last attempt to open a paper failed. */
   openError: string | null
   info: PaperInfo | null
+  appVersion: string
   backend: BackendStatus
   settings: Settings | null
   previewPreload: string
@@ -253,6 +254,7 @@ export const useStore = create<AppState>(() => ({
   phase: 'loading',
   openError: null,
   info: null,
+  appVersion: '',
   backend: { state: 'starting' },
   settings: null,
   previewPreload: '',

@@ -83,6 +83,11 @@ def test_respond_writes_the_table_the_diff_and_the_replied_pdf(paper, diffs, cap
     assert set(ids) == {"WJ1.01", "WJ1.02"} and all(c >> 8 & 255 > 100 and c >> 16 & 255 < 50 for c in ids.values()), \
         f"both IDs green now that both are resolved: {ids}"
 
+    ledger_file = rd / "comments.json"
+    inode = ledger_file.stat().st_ino
+    assert review.main(["diff", "WJ1"]) == 0
+    assert len(diffs) == n and ledger_file.stat().st_ino == inode
+
     edit_and_commit(paper, "The warmup scores", "The warmup first scores", "sections/si/_extra.qmd")
     assert respond.main(["respond", "WJ1", "--no-docx"]) == 0
     assert len(diffs) > n, "the text changed, so the diff is built again"
@@ -116,6 +121,55 @@ def test_everyone_who_read_a_send_gets_one_table(paper, diffs, capsys):
     md = combined.read_text()
     assert "Now at* is the source file and line" in md
     assert table_rows(md)[0][6] == "sections/_intro.qmd:3", "applied, so Now at gives its line"
+
+    intro = paper / "sections" / "_intro.qmd"
+    intro.write_text("\n" + intro.read_text())
+    assert respond.main(["respond", TODAY, "--no-docx", "--no-diff"]) == 0
+    assert table_rows(combined.read_text())[0][6] == "sections/_intro.qmd:4"
+    assert ledger.load(dm)["comments"][0]["current"]["line"] == 4
+    assert ledger.load(round_dir(paper, "WJ1"))["comments"][0]["current"]["line"] == 5
+
+
+def test_respond_refreshes_applied_and_open_comments_without_diff(paper, diffs):
+    assert send("--to", "WJ") == 0
+    annotate(first_send_copy(paper), paper / "a.pdf", "recovery window widens", "Which window?")
+    annotate(paper / "a.pdf", paper / "wj.pdf", "random sample", "How random?")
+    intake(paper / "wj.pdf", "WJ")
+    set_("WJ1.01", "--status", "applied", "--response", "Clarified the window.")
+    rd = round_dir(paper, "WJ1")
+    comments = ledger.load(rd)["comments"]
+    for c in comments:
+        src = paper / c["anchor"]["file"]
+        src.write_text("\n" + src.read_text())
+
+    t, _ = respond.respond("WJ1", paper / "reviews", diff=False, docx=False)
+    updated = t.rounds[0][1]["comments"]
+    assert [(c["status"], c["current"]["state"], c["current"]["line"]) for c in updated] == [
+        ("applied", "moved", comments[0]["anchor"]["line"] + 1),
+        ("open", "moved", comments[1]["anchor"]["line"] + 1),
+    ]
+    rows = table_rows((rd / "response.md").read_text())
+    assert rows[0][-1] == "sections/_intro.qmd:5" and rows[1][-1] == "-"
+    ledger_file = rd / "comments.json"
+    inode = ledger_file.stat().st_ino
+    assert respond.main(["respond", "WJ1", "--no-diff", "--no-docx"]) == 0
+    assert ledger_file.stat().st_ino == inode
+
+
+@pytest.mark.parametrize("status, expected", [("applied", "removed"), ("partial", "removed"), ("open", "-")])
+def test_respond_shows_removed_anchors_without_diff(paper, diffs, status, expected):
+    assert send("--to", "WJ") == 0
+    annotate(first_send_copy(paper), paper / "wj.pdf", "recovery window widens", "Which window?")
+    intake(paper / "wj.pdf", "WJ")
+    set_("WJ1.01", "--status", status)
+    rd = round_dir(paper, "WJ1")
+    anchor = ledger.load(rd)["comments"][0]["anchor"]
+    src = paper / anchor["file"]
+    src.write_text(src.read_text().replace(anchor["text"] + "\n", ""))
+
+    assert respond.main(["respond", "WJ1", "--no-diff", "--no-docx"]) == 0
+    assert ledger.load(rd)["comments"][0]["current"]["state"] == "gone"
+    assert table_rows((rd / "response.md").read_text())[0][-1] == expected
 
 
 def test_a_round_with_no_stamp_has_no_diff_and_cites_source_lines(paper, diffs, capsys):

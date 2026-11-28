@@ -28,6 +28,7 @@ import type {
 import { z } from 'zod'
 import { MODE_TITLES } from '@shared/modes'
 import type { AppToolName, ChatAnswer, ChatAsk, ChatBlock, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
+import { version } from '../../package.json'
 import { appPrompt, clip, preview, readNow, withoutContext, type ChatSession, type ChatSetup } from './assistant'
 
 /** The parts of the SDK used here. A test gives its own `query`. */
@@ -161,7 +162,7 @@ export function callEdit(cwd: string, tool: string, input: Record<string, unknow
  * Without one, every key and gateway is taken out, so that what is left is the sign-in
  * Claude Code itself keeps (in the Keychain, where only it reads it). */
 export function claudeEnv(env: NodeJS.ProcessEnv, apiKey: string | null): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = { ...env, CLAUDE_AGENT_SDK_CLIENT_APP: 'scriptorium/0.1.0' }
+  const out: Record<string, string | undefined> = { ...env, CLAUDE_AGENT_SDK_CLIENT_APP: `scriptorium/${version}` }
   const others = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']
   // a login or token from elsewhere must not be what pays for, or speaks in, a chat on the key; nor a stray key in a chat on the plan
   for (const name of [...others, ...(apiKey ? ['CLAUDE_CODE_OAUTH_TOKEN'] : ['ANTHROPIC_API_KEY'])]) delete out[name]

@@ -558,6 +558,24 @@ def test_an_interpreter_chosen_by_hand_is_listed_too(world, paper):
     assert (found["setting"], found["source"]) == ("~/envs/elsewhere/bin/python", "setting")
 
 
+def test_scriptorium_conda_does_not_leak_a_conda_activated_on_path(world, paper, monkeypatch):
+    world.conda({"paper-env": []})
+    host_base = world.tmp / "host-conda" / "base"
+    standins.make_venv(host_base)
+    (host_base / "conda-meta").mkdir()
+    (host_base / "condabin").mkdir()
+    monkeypatch.setenv("PATH", os.pathsep.join([str(host_base / "bin"), str(world.bin), "/usr/bin", "/bin"]))
+
+    found = pyenv.environments(config.load(paper))
+    assert [r["setting"] for r in rows(found, "conda")] == ["conda:paper-env"]
+
+    # An explicit setting pointing at that environment still lists it as current.
+    (paper / "scriptorium.toml").write_text(f'python = "conda:{host_base}"\n')
+    explicit = pyenv.environments(config.load(paper))
+    mine = [r for r in rows(explicit, "conda") if r["current"]]
+    assert len(mine) == 1 and Path(mine[0]["python"]).parent == host_base / "bin"
+
+
 def test_choosing_writes_the_form_that_travels(world, paper):
     world.conda({"paper-env": []})
     standins.make_venv(paper / ".venv", uv=True)

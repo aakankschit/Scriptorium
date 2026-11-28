@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Backend } from '../src/main/backend'
+import { backendVersionMismatch } from '../src/renderer/src/lib/backend'
 import { RpcFailure } from '../src/shared/jsonrpc'
 
 // a program that is on no PATH, so that nothing is ever run
@@ -26,5 +27,23 @@ describe('the backend', () => {
     await expect(backend.call('format.prepare', { folder: '/cache/shadow' })).rejects.toThrow('The backend was stopped.')
     await expect(backend.call('reply.diff')).rejects.toBeInstanceOf(RpcFailure)
     expect(start).not.toHaveBeenCalled()
+  })
+})
+
+describe('the app and backend versions', () => {
+  it('accepts the same version', () => {
+    expect(backendVersionMismatch('0.2.0', '0.2.0')).toBe(false)
+  })
+
+  it('warns when either version is newer, including a prerelease difference', () => {
+    expect(backendVersionMismatch('0.2.0', '0.1.0')).toBe(true)
+    expect(backendVersionMismatch('0.2.0', '0.3.0')).toBe(true)
+    expect(backendVersionMismatch('0.2.0', '0.2.0-beta.1')).toBe(true)
+  })
+
+  it('waits until it has both versions', () => {
+    expect(backendVersionMismatch('', '0.2.0')).toBe(false)
+    expect(backendVersionMismatch('0.2.0', undefined)).toBe(false)
+    expect(backendVersionMismatch('0.2.0', '')).toBe(false)
   })
 })

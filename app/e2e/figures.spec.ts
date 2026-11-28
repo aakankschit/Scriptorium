@@ -332,7 +332,11 @@ test('a paper of prose is not told to set up for figures', async () => {
     await menu(running.app, 'show-checks')
     const checks = page.getByRole('dialog', { name: 'The paper’s setup' })
     await expect(checks.locator('.checks.later[data-group="figures"]')).toContainText('This paper has no Python cells yet.')
-    await expect(page.locator('.status-doctor')).toHaveCount(0)
+    const fixes = await checks.locator('.checks:not(.later) .check.fix').allTextContents()
+    expect(fixes.every((fix) => /^(quarto|lualatex|latexdiff) not found/.test(fix))).toBe(true)
+    const warning = page.locator('.status-doctor')
+    if (fixes.length) await expect(warning).toHaveText(`${fixes.length} setup ${fixes.length === 1 ? 'warning' : 'warnings'}`)
+    else await expect(warning).toHaveCount(0)
     expect(existsSync(rendered(running, 'manuscript.html'))).toBe(true)
   } finally {
     await quit(running)
@@ -381,9 +385,11 @@ test('with a real Python: the preview runs the paper’s cells and a cell runs a
     // a cell run alone writes only in the paper's working folder, which its .gitignore lists
     expect(existsSync(path.join(paper, '.scriptorium/preview/fig-demo.png'))).toBe(true)
     expect(gitStatus(paper).split('\n').filter((line) => !line.includes('figures/fig-demo.') && !line.includes('__pycache__'))).toEqual([])
-    // doctor has nothing to say against a paper set up as `scriptorium init` says to
+    // The paper itself passes the checks from `scriptorium init`.
     await menu(running.app, 'show-checks')
-    await expect(page.getByRole('dialog', { name: 'The paper’s setup' })).toContainText('Nothing needs fixing.', { timeout: 30_000 })
+    const checks = page.getByRole('dialog', { name: 'The paper’s setup' })
+    await expect(checks.locator('.checks[data-group="paper"] .check-passed')).toBeVisible({ timeout: 30_000 })
+    await expect(checks.locator('.check.fix').filter({ hasNotText: /^(quarto|lualatex|latexdiff) not found/ })).toHaveCount(0)
   } finally {
     await quit(running)
   }

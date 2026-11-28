@@ -1,14 +1,17 @@
 import { AppliedDialog, ChangesDialog, HistoryStatusItem, UndoDialog } from './HistoryParts'
 import { ComparePicker, LayersDialog, PushDialog, RestorePaperDialog, SaveDialog, VersionStatusItems } from './VersionParts'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { renderKey, type RenderFormat } from '@shared/types'
 import { setLayout } from '../actions'
 import { showChat } from '../chat'
 import { currentAssistant } from '../lib/assistants'
+import { backendVersionMismatch } from '../lib/backend'
 import { money } from '../lib/transcript'
 import { describeReply, summarize } from '../lib/replyStatus'
 import { showReply } from '../reply'
 import { previewJob, set, useStore } from '../store'
+import { CopyButton } from './CopyButton'
+import { useDialogFocus } from './dialogFocus'
 import { ExportDialog } from './ExportDialog'
 import { JournalsDialog } from './JournalsDialog'
 import { CloseIcon } from './icons'
@@ -47,13 +50,53 @@ function RenderStatus() {
   )
 }
 
-function BackendStatusItem() {
+interface BackendVersions {
+  appVersion: string
+  backendVersion: string
+}
+
+function BackendStatusItem({ showVersions }: { showVersions: (versions: BackendVersions) => void }) {
   const backend = useStore((s) => s.backend)
+  const appVersion = useStore((s) => s.appVersion)
+  const backendVersion = backend.version
+  if (backend.state === 'ready' && backendVersion && backendVersionMismatch(appVersion, backendVersion)) {
+    return (
+      <button className="status-item status-backend" data-tone="warn" onClick={() => showVersions({ appVersion, backendVersion })}>
+        <span className="status-dot" />
+        Backend version mismatch
+      </button>
+    )
+  }
   const text = backend.state === 'ready' ? 'Backend ready' : backend.state === 'starting' ? 'Backend starting…' : 'Backend stopped'
   return (
     <span className="status-item" data-status={backend.state === 'down' ? 'failed' : 'idle'} title={backend.error ?? `scriptorium ${backend.version ?? ''}`}>
       {text}
     </span>
+  )
+}
+
+const REINSTALL_BACKEND = 'uv tool install --reinstall "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
+
+function BackendVersionDialog({ appVersion, backendVersion, close }: BackendVersions & { close: () => void }) {
+  const box = useDialogFocus(true)
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label="Backend version mismatch" ref={box} tabIndex={-1} onKeyDown={(e) => e.key === 'Escape' && close()}>
+        <header className="dialog-head">
+          <span>Backend version mismatch</span>
+          <span className="spacer" />
+          <button className="icon-button" aria-label="Close" onClick={close}><CloseIcon /></button>
+        </header>
+        <div className="dialog-body">
+          <p className="dialog-text">Scriptorium app {appVersion} is running with backend {backendVersion}.</p>
+          <p className="dialog-text">Reinstall the backend in Terminal, then reopen the paper.</p>
+          <div className="copy-command">
+            <code>{REINSTALL_BACKEND}</code>
+            <CopyButton text={REINSTALL_BACKEND} />
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -106,6 +149,7 @@ export function StatusBar() {
   const envOpen = useStore((s) => s.envOpen)
   const checksOpen = useStore((s) => s.checksOpen)
   const referencesOpen = useStore((s) => s.references !== null)
+  const [versions, setVersions] = useState<BackendVersions | null>(null)
   return (
     <>
       <footer className="statusbar">
@@ -123,7 +167,7 @@ export function StatusBar() {
         <ReferencesStatusItem />
         <DoctorStatusItem />
         <EnvStatusItem />
-        <BackendStatusItem />
+        <BackendStatusItem showVersions={setVersions} />
         {active && cursor && (
           <span className="status-item">
             Ln {cursor.line}, Col {cursor.column}
@@ -144,6 +188,7 @@ export function StatusBar() {
       <ComparePicker />
       <RestorePaperDialog />
       <LayersDialog />
+      {versions && <BackendVersionDialog {...versions} close={() => setVersions(null)} />}
     </>
   )
 }

@@ -991,29 +991,44 @@ def intake_text(a, got: dict) -> int:
 # locate
 # ---------------------------------------------------------------------------
 
+def working_index(repo: Path, root: Path, docs: list[Path]) -> list[Src]:
+    """Working-tree sources with the relative paths used by the ledger."""
+    files = L.source_files(Path(os.path.relpath(root, repo)))
+    for doc in docs[1:]:
+        walk_includes(Path(os.path.relpath(doc, repo)), order=files)
+    return build_index(files, read_at(None))
+
+
+def relocate_comments(data: dict, index: list[Src], every: bool = False) -> list[dict]:
+    """Refresh the comments in memory and return the locations that changed."""
+    moved = []
+    for c in data["comments"]:
+        if not c.get("anchor") or (not every and c["status"] in L.CLOSED):
+            continue
+        cur = relocate(c["anchor"], index)
+        old = c.get("current") or {}
+        if all(old.get(k) == v for k, v in cur.items()):
+            continue
+        c["current"] = {**cur, "checked": date.today().isoformat()}
+        moved.append({"id": c["id"], "from": {"file": old.get("file"), "line": old.get("line")},
+                      "to": {"file": cur["file"], "line": cur["line"]}, "state": cur["state"]})
+    return moved
+
+
 def locate(reviews_dir: Path, root: Path | None = None, round_ref: str | None = None,
            every: bool = False) -> list[dict]:
     """Move each anchor to where its sentence sits now, and save the rounds touched.
     Closed comments are left alone unless `every`. Returns the anchors that changed."""
-    index = build_index(L.source_files(root), read_at(None))
+    index = build_index(L.source_files(Path(os.path.relpath(root)) if root else None), read_at(None))
     moved = []
     for rd in L.rounds(reviews_dir):
         data = L.load(rd)
         if round_ref and round_ref not in (rd.name, data["round"]["prefix"]):
             continue
-        changed = False
-        for c in data["comments"]:
-            if not c.get("anchor") or (not every and c["status"] in L.CLOSED):
-                continue
-            cur = {**relocate(c["anchor"], index), "checked": date.today().isoformat()}
-            old = c.get("current") or {}
-            if (old.get("file"), old.get("line"), old.get("state")) != (cur["file"], cur["line"], cur["state"]):
-                moved.append({"id": c["id"], "from": {"file": old.get("file"), "line": old.get("line")},
-                              "to": {"file": cur["file"], "line": cur["line"]}, "state": cur["state"]})
-            c["current"] = cur
-            changed = True
+        changed = relocate_comments(data, index, every=every)
         if changed:
             L.save(rd, data)
+            moved.extend(changed)
     return moved
 
 
@@ -1322,16 +1337,19 @@ def mark_diff(plain: Path, datas: list[dict], out: Path, base_label: str) -> lis
     return results
 
 
-def record_diff(rd: Path, data: dict, p: dict) -> tuple[list, list]:
+def record_diff(rd: Path, data: dict, p: dict, *, locations_changed: bool = False) -> tuple[list, list]:
     """Mark a round's comments in the plain diff `p`, write the result to the round's
     diff.pdf, and record the diff and each comment's place in it in the ledger.
     Returns the comments found in it and the IDs of those that were not."""
     rnd = data["round"]
+    old_diff = rnd.get("diff")
+    old_locations = [c.get("diff") for c in data["comments"]]
     ((located, missing),) = mark_diff(p["pdf"], [data], rd / "diff.pdf", p["label"])
     rnd["diff"] = {"pdf": "diff.pdf", "base": p["label"], "new": p["tag"], "built": p["built"],
                    "added": p["added"], "deleted": p["deleted"], "documents": p["documents"],
                    "sources": L.source_hash(), "key": p["key"], "marked": L.status_key(data)}
-    L.save(rd, data)
+    if locations_changed or old_diff != rnd["diff"] or old_locations != [c.get("diff") for c in data["comments"]]:
+        L.save(rd, data)
     return located, missing
 
 
@@ -1341,13 +1359,16 @@ def diff_round(rd: Path, data: dict, repo: Path, cfg: dict, root: Path, docs: li
     margin, written to the round's diff.pdf; each comment's place in it goes in the
     ledger. False when the round does not record that version."""
     rnd = data["round"]
+    moved = relocate_comments(data, working_index(repo, root, docs), every=True)
     base = since or sent_commit(rnd)
     if not base:
+        if moved:
+            L.save(rd, data)
         print(f"error: {rnd['prefix']} does not record which commit the reviewer read (its PDF had no "
               "Scriptorium stamp). Pass --since COMMIT, or --since path/to/the-sent.tex.", file=sys.stderr)
         return False
     p = plain_diff(base, repo, cfg, root, docs, reviews_dir, lineno=lineno, rebuild=rebuild)
-    located, missing = record_diff(rd, data, p)
+    located, missing = record_diff(rd, data, p, locations_changed=bool(moved))
 
     live = [c for c in data["comments"] if c["status"] != "duplicate"]
     print(f"{rnd['prefix']}: diff.pdf -> {rd}/diff.pdf; {len([c for c in located if c['status'] != 'duplicate'])} "

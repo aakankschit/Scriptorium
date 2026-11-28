@@ -77,6 +77,10 @@ test.describe('Who the author talks to', () => {
     const card = page.locator('.chat .start-card')
     await expect(card).toContainText('Claude is not set up on this Mac yet.')
     await expect(card).toContainText('run "claude", and sign in with your Claude account')
+    await expect(card.getByRole('link', { name: 'Claude Code' })).toHaveAttribute('href', 'https://claude.com/product/claude-code')
+    await card.getByRole('button', { name: 'Copy', exact: true }).click()
+    await expect(card.getByRole('button', { name: 'Copied' })).toBeVisible()
+    expect(await running.app.evaluate(() => (globalThis as { scriptoriumCopied?: string }).scriptoriumCopied)).toBe('claude')
     await expect(box()).toHaveCount(0)
     await card.getByRole('button', { name: 'Check again' }).click()
     await expect(card).toContainText('Claude is not set up on this Mac yet.') // still nobody signed in
@@ -88,8 +92,30 @@ test.describe('Who the author talks to', () => {
     await expect(rows.nth(3)).toHaveText(/^On this Mac.*not set up.*Ollama is not running on this Mac\.$/)
     // what to do about each is said in full where there is room for it
     await page.locator('.picker-panel').getByRole('button', { name: 'Sign-in and keys…' }).click()
-    await expect(page.locator('.dialog')).toContainText('run "codex login", and sign in with your ChatGPT account')
-    await expect(page.locator('.dialog')).toContainText('Install it from antigravity.google')
+    const dialog = page.getByRole('dialog', { name: 'Sign-in and keys' })
+    await expect(dialog).toContainText('run "codex login", and sign in with your ChatGPT account')
+    await expect(dialog).toContainText('Install it from antigravity.google')
+    const codex = dialog.getByRole('listitem').filter({ hasText: 'ChatGPT' })
+    await expect(codex.locator('code')).toHaveText(['codex login'])
+    await codex.getByRole('button', { name: 'Copy', exact: true }).click()
+    await expect(codex.getByRole('button', { name: 'Copied' })).toBeVisible()
+    expect(await running.app.evaluate(() => (globalThis as { scriptoriumCopied?: string }).scriptoriumCopied)).toBe('codex login')
+
+    const gemini = dialog.getByRole('listitem').filter({ hasText: 'Gemini' })
+    await expect(gemini.locator('code')).toHaveText(['curl -fsSL https://antigravity.google/cli/install.sh | bash', 'agy'])
+    const site = gemini.getByRole('link', { name: 'Antigravity CLI' })
+    const url = 'https://antigravity.google/product/antigravity-cli'
+    await expect(site).toHaveAttribute('href', url)
+    // Watch what the click opens without opening a browser on the test machine.
+    await page.evaluate(() => {
+      window.open = (url) => {
+        document.body.dataset.opened = String(url)
+        return null
+      }
+    })
+    await site.click()
+    await expect(page.locator('body')).toHaveAttribute('data-opened', url)
+    await expect(dialog).toBeVisible()
   })
 
   test('ChatGPT, through Codex: on its own sign-in, with its models, and every change waiting for a say', async () => {

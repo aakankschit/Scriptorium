@@ -11,7 +11,7 @@ const PDF_ROUND = {
       comment: 'Better say "A schematic overview of"', quote: 'schematic rather than benchmark data',
       anchor: { file: 'sections/_methods.qmd', line: 2 },
       current: { file: 'sections/_methods.qmd', line: 2, state: 'same' },
-      response: '', links: { related: ['DM2.37'] }, crop: null, crop_size: null, flags: [],
+      response: '', links: { related: ['DM2.37'] }, crop: 'crops/WJ3.01.png', crop_size: [1400, 300], flags: [],
       diff: { page: 3, line: 12, view: 'now' },
     },
     {
@@ -78,8 +78,8 @@ const PANE = {
 
 function repo(on: On, runs: (readonly string[])[], statuses: (string | undefined)[], cli = true): void {
   // Calls on `$` answer `{ value }`; these stand in for the engine's own, over
-  // a fake paper at /home/me/paper, the session started in its sections/ folder.
-  const rel = (p: string): string => (p === '/home/me/paper' ? '.' : p.replace(/^\/home\/me\/paper\//, ''))
+  // a fake paper at /Users/me/paper, the session started in its sections/ folder.
+  const rel = (p: string): string => (p === '/Users/me/paper' ? '.' : p.replace(/^\/Users\/me\/paper\//, ''))
   on('fs.exists', (_$, e) => ({ value: rel(e.path) in FILES || rel(e.path) in DIRS }))
   on('fs.read', (_$, e) => {
     const text = FILES[rel(e.path)]
@@ -90,7 +90,7 @@ function repo(on: On, runs: (readonly string[])[], statuses: (string | undefined
   on('fs.stat', (_$, e) => ({
     value: { kind: rel(e.path) in DIRS ? ('dir' as const) : ('file' as const), size: 1, mtimeMs: 1, isLink: false },
   }))
-  on('session.cwd', () => ({ value: '/home/me/paper/sections' }))
+  on('session.cwd', () => ({ value: '/Users/me/paper/sections' }))
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.status', (_$, e) => {
     statuses.push(e.text)
@@ -99,7 +99,7 @@ function repo(on: On, runs: (readonly string[])[], statuses: (string | undefined
   on('ui.toast', () => ({ value: undefined }))
   on('process.run', (_$, e) => {
     runs.push(e.argv)
-    expect(e.init?.cwd).toBe('/home/me/paper')
+    expect(e.init?.cwd).toBe('/Users/me/paper')
     const missing = !cli && e.argv.includes('--version')
     return {
       value: {
@@ -110,9 +110,12 @@ function repo(on: On, runs: (readonly string[])[], statuses: (string | undefined
   })
 }
 
-async function openPane($: Engine, surface: 'terminal' | 'desktop', args = '') {
+async function openPane($: Engine, surface: 'terminal' | 'desktop', args = '', focused = true) {
   await $.command.run({ command: 'comments', args, origin: { kind: 'composer' }, presentation: SHOWN })
-  return $.ui.mount({ plugin: 'scriptorium', surface, component: 'Pane', requestId: 'review-comments', props: PANE })
+  return $.ui.mount({
+    plugin: 'scriptorium', surface, component: 'Pane', requestId: 'review-comments',
+    props: { ...PANE, isFocused: focused },
+  })
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
@@ -137,6 +140,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(hits.length).toBeGreaterThan(0)
   })
 
+  // A PDF comment's page crop is drawn as an image in the terminal (an earlier
+  // version named a local `h` here, hid the JSX factory, and the pane drew nothing)
+  test(`a PDF comment with a page crop draws the crop (${surface})`, async ($, on) => {
+    repo(on, [], [])
+    const ui = await openPane($, surface, 'WJ3.01')
+    expect((await ui.findAll({ type: 'Text', text: /Better say/ })).length).toBeGreaterThan(0)
+    const images = await ui.findAll({ type: 'Image' })
+    expect(images.length).toBe(surface === 'terminal' ? 1 : 0)
+  })
+
   test(`a Word suggestion shows its document and both versions of the sentence (${surface})`, async ($, on) => {
     repo(on, [], [])
     const ui = await openPane($, surface, 'DM1.01')
@@ -153,6 +166,36 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const call = runs.find(argv => argv.includes('set'))
     expect(call).toEqual(['scriptorium', 'ledger', 'set', 'WJ3.01', '--status', 'applied'])
   })
+
+  // In the pilot a fix was sent, the keyboard went back to the prompt, and
+  // the next `f` was typed to Claude: the pane says when its keys are off.
+  test(`without the keyboard the pane says how to get its keys back (${surface})`, async ($, on) => {
+    repo(on, [], [])
+    const off = await openPane($, surface, 'WJ3.01', false)
+    expect((await off.findAll({ type: 'Text', text: /ctrl\+x tab/ })).length).toBeGreaterThan(0)
+    await off.unmount()
+    const focused = await $.ui.mount({
+      plugin: 'scriptorium', surface, component: 'Pane', requestId: 'review-comments', props: PANE,
+    })
+    expect((await focused.findAll({ type: 'Text', text: /ctrl\+x tab/ })).length).toBe(0)
+  })
+
+  test(`fix sends the comment to Claude and the pane keeps working while Claude is busy (${surface})`,
+    async ($, on) => {
+      repo(on, [], [])
+      const sent: string[] = []
+      // Claude is mid-turn: a plugin's prompt waits, so the submit never settles here
+      on('prompt.submit', (_$, e) => {
+        sent.push(e.text)
+        return new Promise(() => undefined)
+      })
+      const ui = await openPane($, surface, 'WJ3.01')
+      await ui.press({ key: 'fix with Claude' })
+      expect(sent).toEqual(['Use the scriptorium:review-walk skill to address review comment WJ3.01.'])
+      await ui.press({ key: 'next' })
+      expect((await ui.findAll({ type: 'Text', text: /suggested: The warmup first scores/ })).length)
+        .toBeGreaterThan(0)
+    })
 
   test(`without the CLI it says how to install it and changes nothing (${surface})`, async ($, on) => {
     const runs: (readonly string[])[] = []

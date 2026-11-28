@@ -317,9 +317,16 @@ async function setStatus($: EngineInterface, id: string, status: string): Promis
   if (CLOSED.has(status) && after) await update($, selected, () => after.id)
 }
 
-async function fix($: EngineInterface, id: string): Promise<void> {
-  await $.prompt.submit({ text: `Use the scriptorium:review-walk skill to address review comment ${id}.` })
-  $.ui.toast(`Sent ${id} to Claude`)
+// A plugin's prompt runs once Claude is free, so a press while Claude works
+// queues it. Not awaited: the press returns at once and the pane stays usable.
+function fix($: EngineInterface, id: string): void {
+  $.ui.toast(`${id} sent to Claude (it starts once Claude is free)`)
+  void $.prompt
+    .submit({ text: `Use the scriptorium:review-walk skill to address review comment ${id}.` })
+    .then(r => {
+      if (r.drop) $.ui.toast(`${id} was not sent: ${r.drop}`)
+    })
+    .catch(err => $.ui.toast(`${id} was not sent: ${String(err).slice(0, 160)}`))
 }
 
 // --------------------------------------------------------------------------
@@ -418,8 +425,9 @@ export const register: Register = on => {
     if (cur?.crop && e.surface === 'terminal') {
       const { Image } = $.ui.resolve(e)
       const columns = Math.min(width, 110)
-      const [w, h] = cur.cropSize ?? [1400, 300]
-      const rows = Math.max(3, Math.min(24, Math.round((columns * ((h ?? 300) / (w ?? 1400))) / 2)))
+      // not `h`: JSX compiles to the global `h`, and a local one hides it
+      const [cropW, cropH] = cur.cropSize ?? [1400, 300]
+      const rows = Math.max(3, Math.min(24, Math.round((columns * ((cropH ?? 300) / (cropW ?? 1400))) / 2)))
       picture = (
         <Image
           key="crop"
@@ -463,6 +471,11 @@ export const register: Register = on => {
         {cur.sourceNow ? <Text dimColor>{clip(cur.sourceNow, 480)}</Text> : null}
         {cur.links ? <Text color={cur.hasConflict ? 'warning' : 'subtle'}>{cur.links}</Text> : null}
         {cur.response ? <Text color="success">reply: {cur.response}</Text> : null}
+        {e.props.isFocused ? null : (
+          <Box paddingTop={1}>
+            <Text color="warning">Keys work while the pane has the keyboard: press ctrl+x tab, or click a button.</Text>
+          </Box>
+        )}
         <Box flexDirection="row" columnGap={2} flexWrap="wrap" paddingTop={1}>
           <Button plain hotkey="f" label="fix with Claude" onPress={() => fix($, cur.id)} />
           <Button plain hotkey="a" label="applied" onPress={() => setStatus($, cur.id, 'applied')} />

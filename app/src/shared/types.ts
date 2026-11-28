@@ -1152,6 +1152,7 @@ export interface Settings {
 }
 
 export interface InitialState {
+  appVersion: string
   /** The paper to open at launch, if any. */
   paper: string | null
   /** file:// URL of the preload script the preview runs. */

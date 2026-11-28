@@ -2168,6 +2168,25 @@ input:focus-visible {
 .start-card .button + .button {
   margin-top: 6px;
 }
+.chat .start-card {
+  width: 100%;
+  min-width: 0;
+  justify-content: safe center;
+  overflow-y: auto;
+}
+.assistant-setup {
+  width: 100%;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.assistant-setup a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.dialog-list .assistant-setup {
+  margin: 4px 0 10px;
+}
 
 /* the chat's bar: the picker keeps its words; the price gives way first; the buttons never wrap */
 .chat .dock-bar .picker {
@@ -2379,15 +2398,18 @@ input:focus-visible {
   background: var(--ok);
 }
 .status-env[data-tone='warn'] .status-dot,
-.status-doctor .status-dot {
+.status-doctor .status-dot,
+.status-backend .status-dot {
   background: var(--busy);
 }
 .status-env-trouble,
-.status-doctor {
+.status-doctor,
+.status-backend {
   color: var(--warn-text);
 }
 .status-env:hover,
-.status-doctor:hover {
+.status-doctor:hover,
+.status-backend:hover {
   color: var(--text);
 }
 .dialog.wide {
@@ -2457,13 +2479,15 @@ input:focus-visible {
 .env-problem p {
   margin: 0;
 }
-.env-fix {
+.env-fix,
+.copy-command {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   margin: 8px 0 4px;
 }
-.env-fix code {
+.env-fix code,
+.copy-command code {
   flex: 1;
   min-width: 0;
   padding: 5px 8px;
@@ -2473,11 +2497,17 @@ input:focus-visible {
   color: var(--text);
   font: 11.5px/1.5 var(--font-mono);
   overflow-wrap: anywhere;
+  white-space: normal;
   user-select: all;
 }
-.env-fix .chip-button {
+.env-fix .chip-button,
+.copy-command .chip-button {
   flex: none;
   color: var(--text);
+}
+.assistant-setup .copy-command {
+  margin: 4px 0;
+  text-align: left;
 }
 .env-fix-note {
   opacity: 0.85;

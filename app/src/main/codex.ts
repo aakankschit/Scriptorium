@@ -20,6 +20,7 @@
  */
 
 import type { ChatAnswer, ChatAsk, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
+import { version } from '../../package.json'
 import { appPrompt, applyUnifiedDiff, clip, paperFile, preview, readNow, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
 
@@ -36,7 +37,7 @@ export const CODEX_MISSING =
   'Codex is not installed on this Mac. Install it (brew install codex, or npm install -g @openai/codex), run "codex login" in Terminal and sign in with ChatGPT; then choose Check again.'
 export const CODEX_SIGN_IN = 'Codex is not signed in. Open Terminal, run "codex login", and sign in with your ChatGPT account; then choose Check again.'
 
-const CLIENT = { name: 'scriptorium', title: 'Scriptorium', version: '0.1.0' }
+const CLIENT = { name: 'scriptorium', title: 'Scriptorium', version }
 
 interface CodexAccount {
   account: { type: string; planType?: string } | null

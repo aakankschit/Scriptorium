@@ -3,6 +3,7 @@ import type { EnvNeed, EnvRow, PythonEnv } from '@shared/types'
 import { codeParts, doctorSections, envTitle, envTone, fixCount, kindWords, needsWords, shortPath, shownGroups, sourceWords, typeset } from '../lib/pyenv'
 import { checkPaper, chooseEnv, closePython, lookAgain, openChecks, openPython, pickInterpreter, runFix } from '../python'
 import { set, useStore } from '../store'
+import { CopyButton } from './CopyButton'
 import { useDialogFocus } from './dialogFocus'
 import { CloseIcon } from './icons'
 
@@ -48,20 +49,6 @@ export function DoctorStatusItem() {
     <button className="status-item status-doctor" data-tone="warn" title="What `scriptorium doctor` found in this paper’s setup. Click to see the list." onClick={openChecks}>
       <span className="status-dot" />
       {count} setup {count === 1 ? 'warning' : 'warnings'}
-    </button>
-  )
-}
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 1800)
-    return () => clearTimeout(timer)
-  }, [copied])
-  return (
-    <button className="chip-button" title="Copy the command, to paste into Terminal" onClick={() => void window.api.copy(text).then(() => setCopied(true))}>
-      {copied ? 'Copied' : 'Copy'}
     </button>
   )
 }

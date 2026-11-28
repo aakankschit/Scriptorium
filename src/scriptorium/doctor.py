@@ -2,6 +2,7 @@
 repository hygiene a paper with data needs.
 
     scriptorium doctor
+    scriptorium doctor --system
 
 Figure cells: caching rather than freeze, the paper's Python environment (`scriptorium env`
 says more about it), figlib, setup cells, export() calls and figure blocks. Repository: Git LFS installed and
@@ -307,6 +308,57 @@ def journal_problem(cfg: dict) -> str | None:
     return own["problem"] if own else cfg["journal_problem"]
 
 
+def check_render_tools(rep: Report) -> None:
+    tex = texdiff.tex_env()
+    rep.check(bool(shutil.which("quarto")), "quarto found",
+              "quarto not found: install it from https://quarto.org/docs/get-started/ or run `brew install --cask quarto`")
+    rep.check(bool(texdiff.which("lualatex", tex)), "lualatex found (PDF rendering)",
+              "lualatex not found for PDF rendering: run `quarto install tinytex --update-path` or install TeX Live")
+    rep.check(bool(texdiff.which("latexdiff", tex)), "latexdiff found (scriptorium diff)",
+              "latexdiff not found, so `scriptorium diff` cannot mark changes: run `tlmgr install latexdiff` "
+              "or `~/Library/TinyTeX/bin/universal-darwin/tlmgr install latexdiff` if tlmgr is not on PATH")
+
+
+def check_antigravity(rep: Report) -> None:
+    agy = shutil.which("agy")
+    if not agy:
+        rep.note("agy not found (optional, for Gemini): install it from https://antigravity.google/product/antigravity-cli")
+        return
+    try:
+        result = subprocess.run([agy, "--help"], capture_output=True, text=True, errors="replace", timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        rep.note("agy found, but `agy --help` could not be read to check for ACP support")
+        return
+    if re.search(r"(^|\s)acp(\s|$)", result.stdout + "\n" + result.stderr):
+        rep.ok("agy found with ACP support (Gemini)")
+    else:
+        rep.note("agy found, but `agy --help` does not list acp (needed for Gemini): run `agy update`")
+
+
+def run_system_checks(rep: Report) -> Report:
+    """The required tools and optional integrations, independent of any paper."""
+    rep.group = "system"
+    check_render_tools(rep)
+    for tool, fix in (
+        ("uv", "install it from https://docs.astral.sh/uv/getting-started/installation/ or run `brew install uv`"),
+        ("git", "install Git from https://git-scm.com/downloads"),
+        ("git-lfs", "install it from https://git-lfs.com or run `brew install git-lfs`, then run `git lfs install`"),
+    ):
+        rep.check(bool(shutil.which(tool)), f"{tool} found", f"{tool} not found: {fix}")
+
+    if all(shutil.which(tool) for tool in ("pdftotext", "pdfimages")):
+        rep.ok("poppler found (pdftotext and pdfimages)")
+    else:
+        rep.note("poppler tools not found (optional, for `scriptorium fig check`): `brew install poppler`")
+    for tool, who in (("claude", "Claude"), ("codex", "ChatGPT and local models"), ("ollama", "local models")):
+        if shutil.which(tool):
+            rep.ok(f"{tool} found ({who})")
+        else:
+            rep.note(f"{tool} not found (optional, for {who})")
+    check_antigravity(rep)
+    return rep
+
+
 def run_checks(cfg: dict, rep: Report, python: bool = True) -> Report:
     """Every check, in the order doctor prints them. `python=False` leaves the
     interpreter out: the desktop app shows that by itself, all the time."""
@@ -334,9 +386,7 @@ def run_checks(cfg: dict, rep: Report, python: bool = True) -> Report:
               f".gitignore should list {work}/ and .jupyter_cache/")
 
     rep.group = "paper"
-    tex = texdiff.tex_env()
-    rep.check(bool(texdiff.which("latexdiff", tex)), "latexdiff found (scriptorium diff)",
-              "latexdiff not found, so `scriptorium diff` cannot mark changes: `tlmgr install latexdiff`")
+    check_render_tools(rep)
     rep.group = "figures"
     check_cells(repo, root, rep)
 
@@ -353,9 +403,13 @@ def run_checks(cfg: dict, rep: Report, python: bool = True) -> Report:
 
 
 def cmd_doctor(a) -> int:
-    cfg = kitconfig.load(strict=False)   # a journal that is not on this computer is one finding, not the end
-    print(f"scriptorium doctor: {cfg['repo']}")
-    rep = run_checks(cfg, Report())
+    if a.system:
+        print("scriptorium doctor: system tools")
+        rep = run_system_checks(Report())
+    else:
+        cfg = kitconfig.load(strict=False)   # a journal that is not on this computer is one finding, not the end
+        print(f"scriptorium doctor: {cfg['repo']}")
+        rep = run_checks(cfg, Report())
     n = len(rep.problems)
     print(f"\n{n} thing(s) to fix" if n else "\nall good")
     return 1 if n else 0
@@ -363,4 +417,5 @@ def cmd_doctor(a) -> int:
 
 def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     ap = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--system", action="store_true", help="check installed tools without opening a paper")
     return cmd_doctor(ap.parse_args(argv))

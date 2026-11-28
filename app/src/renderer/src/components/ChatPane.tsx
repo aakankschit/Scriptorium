@@ -22,7 +22,8 @@ import {
   stopChat,
   warmChat,
 } from '../chat'
-import { currentAssistant, currentEffort, currentRow, effortName, effortNote, modelRows, modesOf, pickerLabel, standing, usable } from '../lib/assistants'
+import { currentAssistant, currentEffort, currentRow, effortName, effortNote, modelRows, modesOf, pickerLabel, setupGuide, standing, usable } from '../lib/assistants'
+import { CopyButton } from './CopyButton'
 import { diffCount, diffLines, type DiffLine } from '../lib/diff'
 import { Markdown } from '../lib/markdown'
 import { when } from '../lib/replyStatus'
@@ -689,6 +690,7 @@ export function ChatSettings() {
               .map((a) => (
                 <li key={a.id}>
                   <b>{a.name}</b>: {standing(status, a)}
+                  <AssistantSetup assistant={a} />
                 </li>
               ))}
           </ul>
@@ -712,6 +714,26 @@ export function ChatSettings() {
   )
 }
 
+function AssistantSetup({ assistant }: { assistant: AssistantInfo }) {
+  const guide = setupGuide(assistant.id)
+  const commands = [
+    assistant.state === 'missing' ? guide.install : undefined,
+    assistant.state === 'missing' || assistant.state === 'signed-out' ? guide.login : undefined,
+  ]
+  return (
+    <div className="assistant-setup">
+      <a href={guide.url} onClick={(e) => (e.preventDefault(), window.open(guide.url))}>{guide.siteLabel}</a>
+      {commands.map((command) => command && (
+        <div className="copy-command" key={command}>
+          <code>{command}</code>
+          <CopyButton text={command} />
+        </div>
+      ))}
+      {assistant.state === 'missing' && guide.note && <p>{guide.note}</p>}
+    </div>
+  )
+}
+
 /** In place of the chat, when the assistant chosen cannot be talked to yet: what is missing, and the ways on. */
 function NotReady({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
   const needsKey = a.id === 'claude' && status.claudeAuth === 'key'
@@ -729,9 +751,12 @@ function NotReady({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
           </button>
         </>
       ) : (
-        <button className="button primary" onClick={() => void lookAgain()}>
-          Check again
-        </button>
+        <>
+          <AssistantSetup assistant={a} />
+          <button className="button primary" onClick={() => void lookAgain()}>
+            Check again
+          </button>
+        </>
       )}
     </div>
   )

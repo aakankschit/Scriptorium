@@ -21,7 +21,8 @@ Paper setup
   new PATH             scaffold a new paper repository from the template
   update               merge template changes into this paper, keeping your edits
   init                 set an existing paper up: scriptorium.toml, code/figlib.py
-  doctor               check the env, caching, figure cells, Git LFS and secrets
+  doctor               check rendering tools, the env, caching, figure cells, Git LFS and secrets
+  doctor --system      check installed tools without opening a paper
   env                  the Python that runs the paper's cells: what it is and what it lacks
                        (env list: the others on this computer; env use uv|conda:NAME|PATH)
   preview              quarto preview that also re-renders when a section is saved

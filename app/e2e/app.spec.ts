@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { gitStatus, inPreview, launch, makePaper, menu, quit, rendered, shot, type Running } from './helpers'
+import { version } from '../package.json'
+import { gitStatus, inPreview, launch, makePaper, menu, quit, rendered, REPO_DIR, shot, type Running } from './helpers'
 
 const renderStatus = (page: Page) => page.locator('.status-render')
 
@@ -24,6 +25,7 @@ test.describe('a paper in the window', () => {
 
   test('lists the files in include order and previews the manuscript', async () => {
     await expect(page.locator('.titlebar-title')).toHaveText('test-paper')
+    await expect(page.getByText('Backend ready', { exact: true })).toBeVisible()
     await expect(page.locator('.file-row .file-name')).toHaveText([
       'manuscript.qmd',
       '_introduction.qmd',
@@ -165,6 +167,31 @@ test.describe('a paper in the window', () => {
     await expect(page.locator('.tab.active')).toContainText('_results.qmd', { timeout: 30_000 })
     await expect(page.locator('.tab')).toHaveCount(2)
   })
+})
+
+test('a backend with a different version identifies both versions and gives the reinstall command', async () => {
+  const data = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-data-'))
+  const script = path.join(data, 'backend.py')
+  writeFileSync(script, 'from scriptorium import cli, server\nserver.__version__ = "0.0.1"\nraise SystemExit(cli.main())\n')
+  writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ backendCommand: `uv run --project "${REPO_DIR}" python "${script}"` }))
+  const running = await launch(makePaper(), data)
+  try {
+    const page = running.page
+    const warning = page.getByRole('button', { name: 'Backend version mismatch' })
+    await expect(warning).toHaveAttribute('data-tone', 'warn')
+    await warning.click()
+    const dialog = page.getByRole('dialog', { name: 'Backend version mismatch' })
+    await expect(dialog).toContainText(`Scriptorium app ${version} is running with backend 0.0.1.`)
+    const command = 'uv tool install --reinstall "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
+    await expect(dialog.locator('code')).toHaveText(command)
+    await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
+    await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
+    expect(await running.app.evaluate(() => (globalThis as { scriptoriumCopied?: string }).scriptoriumCopied)).toBe(command)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+  } finally {
+    await quit(running)
+  }
 })
 
 test('with no paper, the window offers to open one', async () => {

@@ -990,14 +990,24 @@ def environments(cfg: dict, env: dict | None = None) -> dict:
     prefixes, why = conda_envs(have["conda"], env)
     conda = [row(interpreter(p)) for p in prefixes if not _inside(p, repo) and os.path.lexists(interpreter(p))]
     other = []
+    explicit_conda = (os.environ if env is None else env).get("SCRIPTORIUM_CONDA") is not None
     for exe in _path_pythons(env):
         d = classify(exe, repo, env, known)
         # an activated environment's python is on PATH too: it goes with its own kind
-        (conda if d["kind"] == "conda" else paper if d["in_paper"] else other).append(row(exe))
+        if d["kind"] == "conda":
+            if not explicit_conda:
+                conda.append(row(exe))
+        elif d["in_paper"]:
+            paper.append(row(exe))
+        else:
+            other.append(row(exe))
     groups = {"paper": [r for r in paper if r], "conda": [r for r in conda if r], "other": [r for r in other if r]}
     if current and os.path.normcase(os.path.abspath(current)) not in listed:
-        mine = row(Path(current))   # chosen by hand, from somewhere the search does not look
-        groups["conda" if mine["kind"] == "conda" else "paper" if mine["in_paper"] else "other"].append(mine)
+        cur_d = classify(Path(current), repo, env, known)
+        if not (explicit_conda and cur_d["kind"] == "conda" and cfg.get("python_source") != "setting"):
+            mine = row(Path(current))   # chosen by hand, from somewhere the search does not look
+            if mine:
+                groups["conda" if mine["kind"] == "conda" else "paper" if mine["in_paper"] else "other"].append(mine)
     # by name, then conda's own `base` (seldom a paper's environment), then those known only by a path
     groups["conda"].sort(key=lambda r: (r["setting"].startswith(("conda:/", "conda:~")), r["name"] == "base", r["name"].lower()))
 

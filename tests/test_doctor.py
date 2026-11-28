@@ -1,5 +1,4 @@
-"""doctor's repository checks: secrets, large files, Git LFS. Needs git; the LFS
-storage check also needs git-lfs."""
+"""Doctor's setup and repository checks. The LFS storage check needs git-lfs."""
 
 from __future__ import annotations
 
@@ -9,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from scriptorium import config, doctor
+from scriptorium import cli, config, doctor
 
 pytestmark = pytest.mark.skipif(not shutil.which("git"), reason="needs git")
 LFS_RULES = "figures/**/*.png filter=lfs diff=lfs merge=lfs -text\ndata/**/*.parquet filter=lfs diff=lfs merge=lfs -text\n"
@@ -106,4 +105,66 @@ def test_resolve_python(tmp_path):
     assert config.resolve_python(tmp_path, "/usr/bin/python3") == "/usr/bin/python3"
     assert config.resolve_python(tmp_path, "python3") == "python3"
     assert config.resolve_python(tmp_path, "~/env/bin/python") == str(Path.home() / "env/bin/python")
+
+
+@pytest.mark.parametrize("installed", [True, False], ids=["found", "missing"])
+def test_paper_render_tools(tmp_path, monkeypatch, installed):
+    (tmp_path / "scriptorium.toml").write_text('root = "manuscript.qmd"\n')
+    (tmp_path / "manuscript.qmd").write_text("A paper.\n")
+    cfg = config.load(tmp_path)
+    monkeypatch.setattr(doctor.shutil, "which", lambda tool: "/bin/quarto" if installed and tool == "quarto" else None)
+    tex = {"PATH": "/tinytex/bin"}
+    monkeypatch.setattr(doctor.texdiff, "tex_env", lambda: tex)
+
+    def which(tool, env):
+        assert env is tex
+        return f"/tinytex/bin/{tool}" if installed else None
+
+    monkeypatch.setattr(doctor.texdiff, "which", which)
+    rep = doctor.run_checks(cfg, doctor.Report(quiet=True), python=False)
+    findings = [(i["level"], i["text"]) for i in rep.items if i["group"] == "paper"][1:]
+    if installed:
+        assert findings == [("ok", "quarto found"), ("ok", "lualatex found (PDF rendering)"),
+                            ("ok", "latexdiff found (scriptorium diff)")]
+    else:
+        assert [level for level, _ in findings] == ["fix"] * 3
+        quarto, lua, diff = (msg for _, msg in findings)
+        assert "https://quarto.org/docs/get-started/" in quarto and "`brew install --cask quarto`" in quarto
+        assert "`quarto install tinytex --update-path`" in lua and "TeX Live" in lua
+        assert "`~/Library/TinyTeX/bin/universal-darwin/tlmgr install latexdiff`" in diff
+
+
+@pytest.mark.parametrize("missing, help_text, acp_level", [
+    ((), "Available commands:\n  acp     Run as a server\n", "ok"),
+    (("pdfimages", "claude", "codex", "ollama"), "Available flags:\n  --acp     Enable something\n", "note"),
+    (("quarto", "lualatex", "latexdiff", "uv", "git", "git-lfs", "agy"), "", "note"),
+])
+def test_doctor_system_runs_outside_a_paper(tmp_path, monkeypatch, capsys, missing, help_text, acp_level):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scriptorium.toml").write_text("invalid TOML, which must not be read")
+
+    def which(tool, path=None):
+        return None if tool in missing else f"/test/bin/{tool}"
+
+    def run(args, **kwargs):
+        assert args == ["/test/bin/agy", "--help"] and kwargs["timeout"] == 10
+        return subprocess.CompletedProcess(args, 0, "", help_text)
+
+    monkeypatch.setattr(doctor.shutil, "which", which)
+    monkeypatch.setattr(doctor.subprocess, "run", run)
+    rep = doctor.run_system_checks(doctor.Report(quiet=True))
+    assert {i["group"] for i in rep.items} == {"system"}
+    assert len(rep.items) == 11
+    assert [i["text"].split()[0] for i in rep.items if i["level"] == "fix"] == [
+        name for name in ("quarto", "lualatex", "latexdiff", "uv", "git", "git-lfs") if name in missing
+    ]
+    for name in ("poppler", "claude", "codex", "ollama"):
+        assert next(i["level"] for i in rep.items if i["text"].startswith(name + " ")) == (
+            "note" if name in missing or (name == "poppler" and "pdfimages" in missing) else "ok"
+        )
+    assert next(i["level"] for i in rep.items if i["text"].startswith("agy ")) == acp_level
+    assert cli.main(["doctor", "--system"]) == int(bool(rep.problems))
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "scriptorium doctor: system tools"
+    assert lines[-1] == ("6 thing(s) to fix" if rep.problems else "all good")
     assert config.resolve_python(tmp_path, None) is None
