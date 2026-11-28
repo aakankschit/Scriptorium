@@ -261,7 +261,7 @@ def test_relocate_follows_unsaved_text_and_writes_nothing(client, ledger, paper)
 
     # in the editor, not saved: two new lines above, the second sentence reworded, the first cut
     draft = "# Introduction {#sec-intro}\n\nA new opening sentence.\n\nThe advantage grows as the top-N window widens.\n"
-    live = client.result("ledger.relocate", buffers={"sections/_intro.qmd": draft})
+    live = client.result("ledger.relocate", buffers={r"sections\_intro.qmd": draft})
     assert live["WJ1.02"] == {"file": "sections/_intro.qmd", "line": 5, "state": "edited"}
     assert live["WJ1.01"]["state"] == "gone"
 
@@ -301,7 +301,7 @@ def test_ledger_set_refuses_what_the_cli_refuses(client, ledger):
 
 
 def test_ledger_anchor_pins_a_comment_to_a_line(client, ledger):
-    pinned = client.result("ledger.anchor", id="WJ1.03", file="sections/_intro.qmd", line=4)
+    pinned = client.result("ledger.anchor", id="WJ1.03", file=r"sections\_intro.qmd", line=4)
     assert pinned["where"] == {"file": "sections/_intro.qmd", "line": 4, "state": "same"}
     assert pinned["anchor"]["text"] == WIDENS
     assert "does not exist" in client.call("ledger.anchor", id="WJ1.03", file="sections/_intro.qmd", line=99)["error"]["message"]

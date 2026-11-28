@@ -83,7 +83,7 @@ def test_each_recipient_is_diffed_against_the_version_they_last_had(paper, fake_
     assert {k: v["since"] for k, v in third["diffs"].items()} == {"WJ": second["id"], "DM": first["id"]}
     assert "XY (Xavier Young): the first version they get" in out
     assert len(fake_tex) == 4, "WJ and DM last had different versions: a diff each, per document"
-    si_for_dm = next(b for b in fake_tex if b["name"] == "diff-SI" and first["dir"] in str(b["old_path"]))
+    si_for_dm = next(b for b in fake_tex if b["name"] == "diff-SI" and first["dir"] in b["old_path"].as_posix())
     assert "small random" in si_for_dm["new"] and "small random" not in si_for_dm["old"]
     pdf = pymupdf.open(paper / "reviews" / third["dir"] / third["diffs"]["DM"]["pdf"])
     assert pdf.page_count == 2 and "the version you last read" in pdf[0].get_text()
