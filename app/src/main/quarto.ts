@@ -1,11 +1,11 @@
 /** Running Quarto in the paper's shadow folder. */
 
-import { spawn } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { PREPRINT, type PythonEnv, type RenderJob } from '@shared/types'
-import { mergePath, which } from './env'
+import { envWithPath, findPathKey, mergePath, which } from './env'
+import { spawnTool } from './proc'
 import type { Runner, RunResult } from './renderQueue'
 
 // eslint-disable-next-line no-control-regex
@@ -54,7 +54,8 @@ export function quartoArgs(job: RenderJob, numberSections: boolean): string[] {
 export function outputPath(shadow: string, job: RenderJob, projectMeta: Meta = {}): string {
   const outputDir = asMeta(projectMeta.project)['output-dir']
   const base = typeof outputDir === 'string' && outputDir ? path.join(shadow, outputDir) : shadow
-  return path.join(base, job.doc.replace(/\.[^./]+$/, `.${job.format}`))
+  const extension = process.platform === 'win32' ? /\.[^./\\]+$/ : /\.[^./]+$/
+  return path.join(base, job.doc.replace(extension, `.${job.format}`))
 }
 
 async function readMeta(file: string): Promise<Meta> {
@@ -112,7 +113,7 @@ export function renderEnv(base: NodeJS.ProcessEnv, python: Pick<PythonEnv, 'pyth
   env.PYTHONDONTWRITEBYTECODE = '1'
   if (python.activate) {
     Object.assign(env, python.activate.vars)
-    env.PATH = mergePath(python.activate.path, env.PATH)
+    return envWithPath(env, mergePath(python.activate.path, env[findPathKey(env)]))
   }
   return env
 }
@@ -141,8 +142,9 @@ export function quartoRunner(options: QuartoOptions): Runner {
     if (job.format === 'pdf') onLog(styled ? `  set as ${job.style}\n` : job.style && job.style !== PREPRINT ? `  ${job.doc} is set in the paper’s own format for ${job.style}\n` : '  set in the paper’s own format\n')
     for (const note of styled?.notes ?? []) onLog(`  note: ${note}\n`)
     if (python?.python) onLog(`  with ${python.python}\n`)
+    if (process.platform === 'win32' && signal.aborted) return { code: null }
     const code = await new Promise<number | null>((resolve) => {
-      const child = spawn(quarto, args, { cwd: options.shadow, env, signal })
+      const child = spawnTool(quarto, args, { cwd: options.shadow, env, signal, ...(process.platform === 'win32' ? { windowsHide: true } : {}) })
       child.stdout.setEncoding('utf8')
       child.stderr.setEncoding('utf8')
       const log = (chunk: string): void => onLog(chunk.replace(ANSI, ''))
@@ -152,7 +154,7 @@ export function quartoRunner(options: QuartoOptions): Runner {
         if (e.name !== 'AbortError') onLog(`\n${e.message}\n`)
         resolve(null)
       })
-      child.on('exit', (exit) => resolve(exit))
+      child.on(process.platform === 'win32' ? 'close' : 'exit', (exit) => resolve(process.platform === 'win32' && signal.aborted ? null : exit))
     })
     if (code === 0 && !existsSync(output)) {
       onLog(`\nQuarto finished, but ${path.basename(output)} was not written.\n`)

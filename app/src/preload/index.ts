@@ -56,7 +56,7 @@ const api = {
   /** The MANIFEST.txt of a submission bundle the backend has written. */
   exportManifest: (folder: string): Promise<string> => ipcRenderer.invoke('export:manifest', folder),
   showInFinder: (file: string): Promise<void> => ipcRenderer.invoke('shell:show', file),
-  /** Open a file in the program the Mac opens it with (a PDF in Preview). */
+  /** Open a file in the system's default program for its type. */
   openFile: (file: string): Promise<void> => ipcRenderer.invoke('shell:open', file),
   /** The marked-up PDF of what changed since a version. */
   versionDiff: (rev: string, rebuild = false): Promise<BackendAnswer<{ pdf: string | null; label: string; same?: boolean }>> =>
@@ -77,7 +77,7 @@ const api = {
   /** Run the command that fixes the paper's Python: `shown` is that command as the author was shown it, and
    * nothing else is run. What it prints arrives through `onTaskLog`. Its exit code. */
   runFix: (shown: string): Promise<number | null> => ipcRenderer.invoke('env:fix', shown),
-  /** Put text on the clipboard (a command to paste into Terminal). */
+  /** Put text on the clipboard. */
   copy: (text: string): Promise<void> => ipcRenderer.invoke('clipboard:write', text),
   /** Choose an interpreter's file, for a Python the app did not find itself. */
   pickInterpreter: (): Promise<string | null> => ipcRenderer.invoke('env:pick'),
