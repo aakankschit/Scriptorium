@@ -70,7 +70,7 @@ function change(part: Partial<ExportState>): void {
 /** Open the Export Submission window, on the paper's own journal if it has one. A window already open is
  * left as it is: an export running in it goes on, and choices made in it stay. */
 export function openExport(): void {
-  const { formats, info, exporting } = get()
+  const { formats, info, exporting, platform } = get()
   if (!info || exporting) return
   const choices = journalChoices(formats)
   if (!choices.length) {
@@ -82,7 +82,7 @@ export function openExport(): void {
     exporting: {
       journal: first.journal,
       format: sentLayout(first)?.id ?? first.layouts[0].id,
-      folder: proposedFolder(info.repo, first.journal),
+      folder: proposedFolder(info.repo, first.journal, platform),
       folderTyped: false,
       zip: true,
       phase: 'form',
@@ -99,10 +99,10 @@ export function closeExport(): void {
 }
 
 export function setExportJournal(journal: string): void {
-  const { formats, info, exporting } = get()
+  const { formats, info, exporting, platform } = get()
   const choice = journalChoices(formats).find((c) => c.journal === journal)
   if (!choice || !info || !exporting) return
-  change({ journal, format: sentLayout(choice)?.id ?? choice.layouts[0].id, ...(exporting.folderTyped ? {} : { folder: proposedFolder(info.repo, journal) }) })
+  change({ journal, format: sentLayout(choice)?.id ?? choice.layouts[0].id, ...(exporting.folderTyped ? {} : { folder: proposedFolder(info.repo, journal, platform) }) })
 }
 
 /** A field was changed. What was wrong with the folder, said when Export was pressed, goes with the folder. */
@@ -121,9 +121,9 @@ export async function pickExportFolder(): Promise<void> {
  * and writes nothing if it does not compile: that comes back as an error with the lines of the
  * LaTeX log that say why. */
 export async function runExport(): Promise<void> {
-  const { exporting: now, info, formats } = get()
+  const { exporting: now, info, formats, platform } = get()
   if (!now || !info || now.phase === 'running') return
-  const problem = exportFolderProblem(now.folder, info.repo)
+  const problem = exportFolderProblem(now.folder, info.repo, platform)
   if (problem) {
     change({ error: problem })
     return

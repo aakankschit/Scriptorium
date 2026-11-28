@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import { terminalName } from '../lib/platform'
+import { useStore } from '../store'
 
 export function CopyButton({ text }: { text: string }) {
+  const platform = useStore((s) => s.platform)
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -8,7 +11,7 @@ export function CopyButton({ text }: { text: string }) {
     return () => clearTimeout(timer)
   }, [copied])
   return (
-    <button className="chip-button" title="Copy the command, to paste into Terminal" onClick={() => void window.api.copy(text).then(() => setCopied(true))}>
+    <button className="chip-button" title={`Copy the command, to paste into ${terminalName(platform)}`} onClick={() => void window.api.copy(text).then(() => setCopied(true))}>
       {copied ? 'Copied' : 'Copy'}
     </button>
   )

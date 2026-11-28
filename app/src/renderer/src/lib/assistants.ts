@@ -3,6 +3,7 @@
 
 import { modeChoices, modeInForce, modelInForce, type ModeChoice } from '@shared/modes'
 import type { AssistantId, AssistantInfo, ChatMode, ChatModel, ChatStatus, EffortLevel } from '@shared/types'
+import { isMac, isWindows, thisMachine } from './platform'
 
 interface SetupGuide {
   url: string
@@ -12,7 +13,7 @@ interface SetupGuide {
   note?: string
 }
 
-const SETUP_GUIDES: Record<AssistantId, SetupGuide> = {
+const MAC_GUIDES: Record<AssistantId, SetupGuide> = {
   claude: {
     url: 'https://claude.com/product/claude-code',
     siteLabel: 'Claude Code',
@@ -40,8 +41,43 @@ const SETUP_GUIDES: Record<AssistantId, SetupGuide> = {
   },
 }
 
-export function setupGuide(id: AssistantId): SetupGuide {
-  return { ...SETUP_GUIDES[id] }
+const NPM_CODEX = { ...MAC_GUIDES.chatgpt, install: 'npm install -g @openai/codex' }
+
+const WINDOWS_GUIDES: Record<AssistantId, SetupGuide> = {
+  claude: {
+    ...MAC_GUIDES.claude,
+    install: 'irm https://claude.ai/install.ps1 | iex',
+    note: 'Requires Git for Windows (Git Bash) from git-scm.com/downloads/win.',
+  },
+  chatgpt: NPM_CODEX,
+  gemini: {
+    url: MAC_GUIDES.gemini.url,
+    siteLabel: MAC_GUIDES.gemini.siteLabel,
+    login: 'agy',
+    note: 'Install Antigravity CLI from antigravity.google, make sure agy is on your PATH, and run agy once to sign in.',
+  },
+  local: {
+    url: 'https://ollama.com/download/windows',
+    siteLabel: 'Ollama for Windows',
+    install: 'winget install Ollama.Ollama',
+    note: MAC_GUIDES.local.note,
+  },
+}
+
+const LINUX_GUIDES: Record<AssistantId, SetupGuide> = {
+  ...MAC_GUIDES,
+  chatgpt: NPM_CODEX,
+  local: {
+    url: 'https://ollama.com/download/linux',
+    siteLabel: 'Ollama for Linux',
+    install: 'curl -fsSL https://ollama.com/install.sh | sh',
+    note: MAC_GUIDES.local.note,
+  },
+}
+
+export function setupGuide(id: AssistantId, platform: NodeJS.Platform = 'darwin'): SetupGuide {
+  const guides = isMac(platform) ? MAC_GUIDES : isWindows(platform) ? WINDOWS_GUIDES : LINUX_GUIDES
+  return { ...guides[id] }
 }
 
 const EFFORT_NAMES: Record<string, string> = {
@@ -152,18 +188,22 @@ export function usable(status: ChatStatus, a: AssistantInfo): boolean {
 
 /** Where an assistant stands. `brief` keeps to the first sentence, for its row in the picker;
  * the whole of it, with what to do, is for where there is room. */
-export function standing(status: ChatStatus, a: AssistantInfo, brief = false): string {
-  const whole = whereItStands(status, a)
+export function standing(a: AssistantInfo, platform?: NodeJS.Platform): string
+export function standing(status: ChatStatus, a: AssistantInfo, brief?: boolean, platform?: NodeJS.Platform): string
+export function standing(statusOrAssistant: ChatStatus | AssistantInfo, assistantOrPlatform: AssistantInfo | NodeJS.Platform = 'darwin', brief = false, platform: NodeJS.Platform = 'darwin'): string {
+  if ('id' in statusOrAssistant && typeof assistantOrPlatform === 'string') return whereItStands(statusOrAssistant, assistantOrPlatform)
+  if ('id' in statusOrAssistant || typeof assistantOrPlatform === 'string') throw new TypeError('Expected a chat status and assistant')
+  const whole = whereItStands(assistantOrPlatform, platform, statusOrAssistant)
   return brief ? (/^.*?[.:](?=\s|$)/.exec(whole)?.[0].replace(/:$/, '.') ?? whole) : whole
 }
 
-function whereItStands(status: ChatStatus, a: AssistantInfo): string {
-  if (a.id === 'claude' && status.claudeAuth === 'key') {
+function whereItStands(a: AssistantInfo, platform: NodeJS.Platform, status?: ChatStatus): string {
+  if (a.id === 'claude' && status?.claudeAuth === 'key') {
     return status.key.present ? `Runs on your Anthropic API key (ending ${status.key.hint}), billed for what it uses.` : 'Needs your Anthropic API key, or your Claude plan.'
   }
   if (a.state === 'ready') return `Runs on ${a.account ?? 'your own sign-in'}, through ${a.engine}.`
-  if (a.state === 'unknown') return a.help ?? `Through ${a.engine}, with the sign-in it has on this Mac.`
-  return a.help ?? `${a.engine} is not set up on this Mac.`
+  if (a.state === 'unknown') return a.help ?? `Through ${a.engine}, with the sign-in it has on ${thisMachine(platform)}.`
+  return a.help ?? `${a.engine} is not set up on ${thisMachine(platform)}.`
 }
 
 /** What the picker's button says: who, on what, thinking how hard. */

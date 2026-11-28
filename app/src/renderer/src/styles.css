@@ -1,8 +1,8 @@
 :root {
   color-scheme: light dark;
-  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
-  --font-prose: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
-  --font-mono: 'SF Mono', ui-monospace, Menlo, Monaco, monospace;
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'Segoe UI', system-ui, sans-serif;
+  --font-prose: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, Menlo, Monaco, 'Cascadia Mono', Consolas, monospace;
 
   --bg: #ffffff;
   --bg-raised: #f6f6f7;
@@ -156,6 +156,12 @@ input:focus-visible {
 .titlebar-lights {
   width: 78px;
   flex: none;
+}
+[data-platform]:not([data-platform="darwin"]) .titlebar {
+  padding: 0 10px;
+}
+[data-platform]:not([data-platform="darwin"]) .titlebar-lights {
+  display: none;
 }
 .titlebar-title {
   flex: 1;

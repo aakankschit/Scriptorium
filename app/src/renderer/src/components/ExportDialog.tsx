@@ -3,17 +3,19 @@ import { closeExport, exportAgain, pickExportFolder, runExport, setExportField, 
 import { openJournals } from '../journals'
 import { exportFolderProblem, journalChoices, layoutName, layoutNote, missingWords } from '../lib/formats'
 import { homePath } from '../lib/newPaper'
+import { fileManagerLabel } from '../lib/platform'
 import { get, useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
 import { CloseIcon } from './icons'
 
 function Form({ state }: { state: ExportState }) {
   const formats = useStore((s) => s.formats)
+  const platform = useStore((s) => s.platform)
   const repo = useStore((s) => s.info?.repo ?? '')
   const choices = journalChoices(formats)
   const choice = choices.find((c) => c.journal === state.journal)
   const layout = choice?.layouts.find((f) => f.id === state.format)
-  const problem = state.error ?? (state.folderTyped ? exportFolderProblem(state.folder, repo) : null)
+  const problem = state.error ?? (state.folderTyped ? exportFolderProblem(state.folder, repo, platform) : null)
   return (
     <div className="dialog-body export-form">
       <p className="dialog-text">
@@ -46,7 +48,7 @@ function Form({ state }: { state: ExportState }) {
             </option>
           ))}
         </select>
-        {layout && <span className={layout.available ? 'np-hint' : 'np-error'}>{layout.available ? layoutNote({ ...layout, sends: false }) : missingWords(layout)}</span>}
+        {layout && <span className={layout.available ? 'np-hint' : 'np-error'}>{layout.available ? layoutNote({ ...layout, sends: false }) : missingWords(layout, platform)}</span>}
       </label>
       <label className="np-field">
         <span className="np-label">Write it in</span>
@@ -75,6 +77,7 @@ function Form({ state }: { state: ExportState }) {
 /** While the backend builds the bundle, and what came of it: the manifest and what is left to fix, or why nothing was written. */
 function Outcome({ state }: { state: ExportState }) {
   const body = useRef<HTMLPreElement>(null)
+  const platform = useStore((s) => s.platform)
   useEffect(() => {
     if (body.current) body.current.scrollTop = body.current.scrollHeight
   }, [state.log])
@@ -105,7 +108,7 @@ function Outcome({ state }: { state: ExportState }) {
   return (
     <div className="dialog-body export-outcome">
       <p className="dialog-text export-where">
-        The bundle is in <b title={result.folder}>{homePath(result.folder)}</b>
+        The bundle is in <b title={result.folder}>{homePath(result.folder, platform)}</b>
         {result.zip ? ', with the .zip to upload beside it' : ''}: {result.files.length} files.
       </p>
       {(result.problems.length > 0 || failed.length > 0) && (
@@ -138,6 +141,7 @@ function Outcome({ state }: { state: ExportState }) {
 /** Export Submission: which journal and layout, where to write the bundle, and what came of it. */
 export function ExportDialog() {
   const state = useStore((s) => s.exporting)
+  const platform = useStore((s) => s.platform)
   const running = state?.phase === 'running'
   const box = useDialogFocus(!!state)
   useEffect(() => {
@@ -185,7 +189,7 @@ export function ExportDialog() {
               <span className="spacer" />
               {state.phase === 'done' && (
                 <button className="button" onClick={showExported}>
-                  Show in Finder
+                  Show in {fileManagerLabel(platform)}
                 </button>
               )}
               <button className="button primary" onClick={closeExport}>

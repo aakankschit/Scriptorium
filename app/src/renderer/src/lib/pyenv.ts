@@ -1,6 +1,9 @@
 /** The paper's Python in words: what the status bar and the Python environment dialog say of it. */
 
 import type { DoctorItem, DoctorReport, EnvGroup, EnvList, PythonEnv } from '@shared/types'
+import { homePath } from './newPaper'
+import { withForwardSlashes } from './paths'
+import { isMac, isWindows, thisMachine } from './platform'
 
 /** A sentence from the backend with its apostrophes as the window's own text has them (the
  * backend writes plain ones, for the terminal). Quotation marks around a name are left alone. */
@@ -29,7 +32,7 @@ export function envTitle(env: PythonEnv | null): string {
 }
 
 /** What kind of thing the interpreter belongs to, to finish "This is …". */
-export function kindWords(env: Pick<PythonEnv, 'kind' | 'name' | 'project' | 'in_paper'>): string {
+export function kindWords(env: Pick<PythonEnv, 'kind' | 'name' | 'project' | 'in_paper'>, platform: NodeJS.Platform = 'darwin'): string {
   switch (env.kind) {
     case 'uv':
       return env.project ? 'this paper’s own environment, which uv builds from its pyproject.toml' : env.in_paper ? 'an environment in this paper’s folder, made by uv' : 'a virtual environment made by uv'
@@ -38,11 +41,9 @@ export function kindWords(env: Pick<PythonEnv, 'kind' | 'name' | 'project' | 'in
     case 'conda':
       return `the conda environment ${env.name}`
     case 'system':
-      return env.name === 'Homebrew'
-        ? 'Homebrew’s Python, which is shared by everything on this Mac and is not an environment'
-        : env.name === 'macOS'
-          ? 'the Python that comes with macOS, which is not an environment'
-          : 'a Python that belongs to no environment'
+      if (env.name === 'Homebrew') return `Homebrew’s Python, which is shared by everything on ${thisMachine(platform)} and is not an environment`
+      if (env.name === 'macOS') return 'the Python that comes with macOS, which is not an environment'
+      return isMac(platform) ? 'a Python that belongs to no environment' : `a Python installed on ${thisMachine(platform)} outside a virtual or conda environment`
     default:
       return 'a Python that is not there'
   }
@@ -73,9 +74,12 @@ export function shownGroups(list: EnvList | null): EnvGroup[] {
 }
 
 /** A path as the dialog shows it: from the paper's folder when inside it, with ~ for the home folder. */
-export function shortPath(path: string, repo: string): string {
-  if (path.startsWith(repo + '/')) return path.slice(repo.length + 1)
-  return path.replace(/^\/(Users|home)\/[^/]+/, '~')
+export function shortPath(path: string, repo: string, platform: NodeJS.Platform = 'darwin'): string {
+  if (isWindows(platform)) {
+    const root = withForwardSlashes(repo).replace(/\/+$/, '')
+    if (root && withForwardSlashes(path).toLowerCase().startsWith(`${root.toLowerCase()}/`)) return path.slice(root.length + 1)
+  } else if (path.startsWith(repo + '/')) return path.slice(repo.length + 1)
+  return homePath(path, platform)
 }
 
 // ---------------------------------------------------------------------------

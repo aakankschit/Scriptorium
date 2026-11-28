@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import type { HistoryFile, Layer, TimelineEntry } from '@shared/types'
 import { compareWith } from '../history'
+import { shortcut, terminalName } from '../lib/platform'
 import { revealComment } from '../reviews'
 import { useStore } from '../store'
 import {
@@ -173,6 +174,7 @@ export function SaveDialog() {
 export function PushDialog() {
   const state = useStore((s) => s.pushing)
   const remote = useStore((s) => s.remote)
+  const terminal = useStore((s) => terminalName(s.platform))
   if (!state) return null
   const close = cancelPush
   const ahead = remote ? (remote.ahead ?? remote.unpushed.length) : 0
@@ -208,7 +210,7 @@ export function PushDialog() {
         <section>
           <p>This paper has no remote, so its versions are only on this computer.</p>
           <p className="np-hint">
-            To keep a copy on GitHub: make a private repository there, then in Terminal, in the paper’s folder, run <code>git remote add origin</code> followed by the repository’s address.
+            To keep a copy on GitHub: make a private repository there, then in {terminal}, in the paper’s folder, run <code>git remote add origin</code> followed by the repository’s address.
             Push from here after that.
           </p>
         </section>
@@ -240,7 +242,7 @@ export function PushDialog() {
           )}
           {behind > 0 && (
             <p className="version-error" role="alert">
-              The remote has {count(behind, 'version')} this computer does not have. Bring {behind === 1 ? 'it' : 'them'} in first, in Terminal in the paper’s folder: <code>git pull</code>.
+              The remote has {count(behind, 'version')} this computer does not have. Bring {behind === 1 ? 'it' : 'them'} in first, in {terminal} in the paper’s folder: <code>git pull</code>.
             </p>
           )}
           {remote.fetched && behind === 0 && <p className="np-hint">Checked: the remote has nothing this computer lacks.</p>}
@@ -265,6 +267,7 @@ export function VersionStatusItems() {
   const remote = useStore((s) => s.remote)
   const ok = useStore((s) => s.history?.ok)
   const changed = useStore((s) => s.history?.changed.length ?? 0)
+  const saveShortcut = useStore((s) => shortcut('saveVersion', s.platform))
   if (!ok || !remote) return null
   const last = remote.last_version
   const ahead = remote.ahead ?? (remote.remote ? remote.unpushed.length : 0)
@@ -272,7 +275,7 @@ export function VersionStatusItems() {
     <>
       <button
         className="status-item status-button"
-        title={last ? `The last version: “${last.subject}” (${last.short}), ${when(last.time)}. Save a version (⇧⌘S).` : 'No version saved yet. Save a version (⇧⌘S).'}
+        title={`${last ? `The last version: “${last.subject}” (${last.short}), ${when(last.time)}.` : 'No version saved yet.'} Save a version (${saveShortcut}).`}
         onClick={() => void openSave()}
         disabled={!changed}
       >
@@ -512,6 +515,7 @@ export function HistorySection() {
   const timeline = useStore((s) => s.timeline)
   const scope = useStore((s) => s.timelineScope)
   const active = useStore((s) => s.active)
+  const platform = useStore((s) => s.platform)
   const [picked, setPicked] = useState<string | null>(null)
   const [more, setMore] = useState(false)
   useEffect(() => {
@@ -537,7 +541,7 @@ export function HistorySection() {
                   This file
                 </button>
                 <span className="spacer" />
-                <button className="chip-button" title="Save a version (⇧⌘S)" onClick={() => void openSave()}>
+                <button className="chip-button" title={`Save a version (${shortcut('saveVersion', platform)})`} onClick={() => void openSave()}>
                   Save…
                 </button>
               </div>

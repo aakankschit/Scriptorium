@@ -254,6 +254,54 @@ describe('assistant setup guides', () => {
     expect(setupGuide('local').login).toBeUndefined()
     expect(setupGuide('local').note).toContain('Codex CLI')
   })
+
+  it('uses the same guides on macOS as when no platform is given', () => {
+    for (const id of ['claude', 'chatgpt', 'gemini', 'local'] as const) {
+      expect(setupGuide(id, 'darwin')).toEqual(setupGuide(id))
+    }
+  })
+
+  it('uses Windows installation and sign-in instructions', () => {
+    expect(setupGuide('claude', 'win32')).toEqual({
+      url: 'https://claude.com/product/claude-code',
+      siteLabel: 'Claude Code',
+      install: 'irm https://claude.ai/install.ps1 | iex',
+      login: 'claude',
+      note: 'Requires Git for Windows (Git Bash) from git-scm.com/downloads/win.',
+    })
+    expect(setupGuide('chatgpt', 'win32')).toEqual({
+      url: 'https://developers.openai.com/codex/cli',
+      siteLabel: 'Codex CLI',
+      install: 'npm install -g @openai/codex',
+      login: 'codex login',
+    })
+    expect(setupGuide('gemini', 'win32')).toEqual({
+      url: 'https://antigravity.google/product/antigravity-cli',
+      siteLabel: 'Antigravity CLI',
+      login: 'agy',
+      note: 'Install Antigravity CLI from antigravity.google, make sure agy is on your PATH, and run agy once to sign in.',
+    })
+    expect(setupGuide('local', 'win32')).toEqual({
+      url: 'https://ollama.com/download/windows',
+      siteLabel: 'Ollama for Windows',
+      install: 'winget install Ollama.Ollama',
+      note: 'Local models also need Codex CLI.',
+    })
+  })
+
+  it('uses Linux installation instructions for Codex and Ollama', () => {
+    expect(setupGuide('chatgpt', 'linux').install).toBe('npm install -g @openai/codex')
+    expect(setupGuide('local', 'linux')).toMatchObject({ url: 'https://ollama.com/download/linux', install: 'curl -fsSL https://ollama.com/install.sh | sh' })
+  })
+
+  it('uses the platform in status messages when the assistant offers no help', () => {
+    const missing = info('chatgpt', { state: 'missing' })
+    const unknown = info('local', { state: 'unknown' })
+    expect(standing(missing)).toBe('Codex is not set up on this Mac.')
+    expect(standing(missing, 'win32')).toBe('Codex is not set up on this PC.')
+    expect(standing(unknown, 'win32')).toBe('Through Ollama, with the sign-in it has on this PC.')
+    expect(standing(status(), missing, true, 'win32')).toBe('Codex is not set up on this PC.')
+  })
 })
 
 describe('a patch, as the file it would leave', () => {

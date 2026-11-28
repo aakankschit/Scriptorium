@@ -26,6 +26,7 @@ import { currentAssistant, currentEffort, currentRow, effortName, effortNote, mo
 import { CopyButton } from './CopyButton'
 import { diffCount, diffLines, type DiffLine } from '../lib/diff'
 import { Markdown } from '../lib/markdown'
+import { isMac, shortcut, terminalName, thisMachine } from '../lib/platform'
 import { when } from '../lib/replyStatus'
 import { appliedEdits, contextLabel, money, toolName, toolSummary, type ChatItem } from '../lib/transcript'
 import { setLayout } from '../actions'
@@ -455,6 +456,7 @@ function Composer() {
 
 /** One assistant in the picker: who it is, what it runs on, and what to do if it is not set up. */
 function AssistantRow({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
+  const platform = useStore((s) => s.platform)
   const on = status.current === a.id
   const ready = usable(status, a) && a.state !== 'unknown'
   return (
@@ -467,7 +469,7 @@ function AssistantRow({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
             {ready ? 'ready' : a.state === 'unknown' && usable(status, a) ? 'not checked yet' : a.state === 'signed-out' ? 'not signed in' : 'not set up'}
           </span>
         </span>
-        <span className="pick-note">{standing(status, a, true)}</span>
+        <span className="pick-note">{standing(status, a, true, platform)}</span>
       </span>
     </button>
   )
@@ -475,6 +477,7 @@ function AssistantRow({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
 
 /** The panel behind the picker's button: three choices, each said in a sentence. */
 function PickerPanel({ status, close }: { status: ChatStatus; close: () => void }) {
+  const platform = useStore((s) => s.platform)
   const a = currentAssistant(status)
   const [older, setOlder] = useState(false)
   const rows = useMemo(() => modelRows(a?.models ?? []), [a?.models])
@@ -489,7 +492,7 @@ function PickerPanel({ status, close }: { status: ChatStatus; close: () => void 
     <div className="picker-panel" role="dialog" aria-label="Assistant, model and effort" onKeyDown={(e) => e.key === 'Escape' && close()}>
       <section>
         <h4>Assistant</h4>
-        <p className="pick-about">Each runs through its maker’s own program on this Mac, on the plan you are signed in to there.</p>
+        <p className="pick-about">Each runs through its maker’s own program on {thisMachine(platform)}, on the plan you are signed in to there.</p>
         <div role="radiogroup" aria-label="Assistant">
           {status.assistants.map((x) => (
             <AssistantRow key={x.id} status={status} a={x} />
@@ -596,6 +599,8 @@ function Picker() {
 /** How each assistant signs in. Only Claude's key is ever given to the app; the rest is done in each maker's own program. */
 export function ChatSettings() {
   const status = useStore((s) => s.assist)
+  const platform = useStore((s) => s.platform)
+  const terminal = terminalName(platform)
   const [key, setKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -627,9 +632,9 @@ export function ChatSettings() {
               <span className="pick-text">
                 <span className="pick-title">Your Claude plan</span>
                 <span className="pick-note">
-                  Uses the sign-in Claude Code already has on this Mac, and counts against that plan’s limits. Scriptorium never sees the sign-in.
+                  Uses the sign-in Claude Code already has on {thisMachine(platform)}, and counts against that plan’s limits. Scriptorium never sees the sign-in.
                   {!byKey && claude?.state === 'ready' && claude.account ? ` Signed in: ${claude.account.replace(/^your /, '')}.` : ''}
-                  {!byKey && claude?.state === 'signed-out' ? ' Not signed in: open Terminal, run “claude”, and sign in.' : ''}
+                  {!byKey && claude?.state === 'signed-out' ? ` Not signed in: open ${terminal}, run “claude”, and sign in.` : ''}
                 </span>
               </span>
             </button>
@@ -638,7 +643,7 @@ export function ChatSettings() {
               <span className="pick-text">
                 <span className="pick-title">An Anthropic API key</span>
                 <span className="pick-note">
-                  Charged to your Anthropic account for what it uses. The key is encrypted with your Mac’s Keychain, kept on this computer only,
+                  Charged to your Anthropic account for what it uses. The key is encrypted with {isMac(platform) ? 'your Mac’s Keychain' : 'your operating system’s secure storage'}, kept on this computer only,
                   and given to Claude’s own process and to nothing else.
                 </span>
               </span>
@@ -682,14 +687,14 @@ export function ChatSettings() {
           )}
           <h4 className="dialog-section">The others</h4>
           <p className="dialog-text">
-            ChatGPT, Gemini and local models sign in inside their own programs, in Terminal, and Scriptorium only starts those programs:
+            ChatGPT, Gemini and local models sign in inside their own programs, in {terminal}, and Scriptorium only starts those programs:
           </p>
           <ul className="dialog-list">
             {status?.assistants
               .filter((a) => a.id !== 'claude')
               .map((a) => (
                 <li key={a.id}>
-                  <b>{a.name}</b>: {standing(status, a)}
+                  <b>{a.name}</b>: {standing(status, a, false, platform)}
                   <AssistantSetup assistant={a} />
                 </li>
               ))}
@@ -715,7 +720,8 @@ export function ChatSettings() {
 }
 
 function AssistantSetup({ assistant }: { assistant: AssistantInfo }) {
-  const guide = setupGuide(assistant.id)
+  const platform = useStore((s) => s.platform)
+  const guide = setupGuide(assistant.id, platform)
   const commands = [
     assistant.state === 'missing' ? guide.install : undefined,
     assistant.state === 'missing' || assistant.state === 'signed-out' ? guide.login : undefined,
@@ -736,11 +742,12 @@ function AssistantSetup({ assistant }: { assistant: AssistantInfo }) {
 
 /** In place of the chat, when the assistant chosen cannot be talked to yet: what is missing, and the ways on. */
 function NotReady({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
+  const platform = useStore((s) => s.platform)
   const needsKey = a.id === 'claude' && status.claudeAuth === 'key'
   return (
     <div className="empty start-card">
-      <p className="reply-start-title">{needsKey ? 'Claude needs your Anthropic API key.' : `${a.name} is not set up on this Mac yet.`}</p>
-      <p>{needsKey ? 'It runs in this window on your own key, charged to your Anthropic account for what it uses. The key stays on this computer.' : standing(status, a)}</p>
+      <p className="reply-start-title">{needsKey ? 'Claude needs your Anthropic API key.' : `${a.name} is not set up on ${thisMachine(platform)} yet.`}</p>
+      <p>{needsKey ? 'It runs in this window on your own key, charged to your Anthropic account for what it uses. The key stays on this computer.' : standing(status, a, false, platform)}</p>
       {needsKey ? (
         <>
           <button className="button primary" onClick={() => set({ chatSettingsOpen: true })}>
@@ -816,6 +823,7 @@ export function ChatPane() {
  * at work or waiting for a say, and the chat. */
 export function AssistantPane() {
   const who = useName()
+  const platform = useStore((s) => s.platform)
   const asking = useStore((s) => s.chat.items.some((item) => item.kind === 'ask' && item.state === 'waiting'))
   const working = useStore((s) => s.chat.phase === 'running')
   return (
@@ -824,7 +832,7 @@ export function AssistantPane() {
         <span className="assistant-name">{who}</span>
         {(asking || working) && <span className={'tab-dot' + (asking ? ' asking' : '')} title={asking ? `${who} is waiting for your say` : `${who} is at work`} />}
         <span className="spacer" />
-        <button className="icon-button" title="Hide the assistant (⌥⌘K)" aria-label="Hide the assistant" onClick={() => setLayout({ chatOpen: false })}>
+        <button className="icon-button" title={`Hide the assistant (${shortcut('assistant', platform)})`} aria-label="Hide the assistant" onClick={() => setLayout({ chatOpen: false })}>
           <CloseIcon />
         </button>
       </div>

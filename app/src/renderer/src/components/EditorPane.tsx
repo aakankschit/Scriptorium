@@ -5,6 +5,7 @@ import { closeFile, keepMine, openFile, reloadFromDisk } from '../actions'
 import { answerAsk, hideProposal } from '../chat'
 import { editor } from '../editor/controller'
 import { currentAssistant } from '../lib/assistants'
+import { shortcut } from '../lib/platform'
 import { openNewPaper } from '../newPaper'
 import { selectAtLine } from '../reviews'
 import { dockTab, documentOf, get, set, useStore } from '../store'
@@ -92,6 +93,7 @@ function syncPreview(): void {
 
 export function EditorPane() {
   const host = useRef<HTMLDivElement>(null)
+  const platform = useStore((s) => s.platform)
   const active = useStore((s) => s.active)
   const info = useStore((s) => s.info)
   const conflict = useStore((s) => (s.active ? !!s.conflicts[s.active] : false))
@@ -142,7 +144,7 @@ export function EditorPane() {
               </>
             )
           ) : (
-            'Choose a file in the sidebar, or press ⌘P.'
+            `Choose a file in the sidebar, or press ${shortcut('quickOpen', platform)}.`
           )}
         </div>
       )}

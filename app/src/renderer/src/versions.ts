@@ -10,6 +10,7 @@ import { filesChanged, notify, openFile, saveAll } from './actions'
 import { editor } from './editor/controller'
 import { setChangeChipHandler } from './editor/extensions'
 import { unwrapped } from './lib/errors'
+import { shortcut } from './lib/platform'
 import { compareWith, refreshHistory } from './history'
 import { loadReviews } from './reviews'
 import { draftSummary, findNear, when } from './lib/versionText'
@@ -346,7 +347,7 @@ export async function putBackLayer(newest: Layer): Promise<void> {
   if (at < 0 || !newest.new) return notify('The words of that change are not in the text as they were, so they cannot be put back here. Copy the earlier text instead.', 'info')
   editor.replaceRange(path, at, at + newest.new.length, newest.old)
   set({ layers: null })
-  notify(`Put back what ${newest.comment ?? 'the change'} replaced, in ${path}. Undo (⌘Z) takes it back; save to keep it.`, 'info')
+  notify(`Put back what ${newest.comment ?? 'the change'} replaced, in ${path}. Undo (${shortcut('undo', get().platform)}) takes it back; save to keep it.`, 'info')
 }
 
 export function copyLayer(layer: Layer): void {
