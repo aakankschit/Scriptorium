@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { outputPath, quartoArgs } from '../src/main/quarto'
 import { exportFolderProblem, formatName, journalChoices, layoutName, layoutNote, menuGroups, menuOrder, missingWords, proposedFolder, sentLayout } from '../src/renderer/src/lib/formats'
@@ -106,6 +107,6 @@ describe('a PDF set as a journal', () => {
 
   it('leaves the paper’s own render as it was', () => {
     expect(quartoArgs({ doc: 'manuscript.qmd', format: 'pdf', style: 'preprint' }, false)).toEqual(['render', 'manuscript.qmd', '--to', 'pdf'])
-    expect(outputPath('/shadow', { doc: 'manuscript.qmd', format: 'pdf', style: 'jctc-journal' }, { project: { 'output-dir': '_output' } })).toBe('/shadow/_output/manuscript.pdf')
+    expect(outputPath('/shadow', { doc: 'manuscript.qmd', format: 'pdf', style: 'jctc-journal' }, { project: { 'output-dir': '_output' } })).toBe(path.join('/shadow', '_output', 'manuscript.pdf'))
   })
 })

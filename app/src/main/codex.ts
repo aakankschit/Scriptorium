@@ -33,9 +33,12 @@ export interface CodexSetup extends ChatSetup {
   ephemeral?: boolean
 }
 
-export const CODEX_MISSING =
-  'Codex is not installed on this Mac. Install it (brew install codex, or npm install -g @openai/codex), run "codex login" in Terminal and sign in with ChatGPT; then choose Check again.'
-export const CODEX_SIGN_IN = 'Codex is not signed in. Open Terminal, run "codex login", and sign in with your ChatGPT account; then choose Check again.'
+export const CODEX_MISSING = process.platform === 'win32'
+  ? 'Codex is not installed on this PC. In PowerShell or Windows Terminal, run "npm install -g @openai/codex", then run "codex login" and sign in with ChatGPT. Choose Check again.'
+  : 'Codex is not installed on this Mac. Install it (brew install codex, or npm install -g @openai/codex), run "codex login" in Terminal and sign in with ChatGPT; then choose Check again.'
+export const CODEX_SIGN_IN = process.platform === 'win32'
+  ? 'Codex is not signed in. Open PowerShell or Windows Terminal, run "codex login", and sign in with your ChatGPT account; then choose Check again.'
+  : 'Codex is not signed in. Open Terminal, run "codex login", and sign in with your ChatGPT account; then choose Check again.'
 
 const CLIENT = { name: 'scriptorium', title: 'Scriptorium', version }
 
@@ -94,12 +97,12 @@ const PLANS: Record<string, string> = {
 }
 
 /** What Codex says it is signed in with, in the words the window uses; null when it is signed in to nothing. */
-export function codexRunsOn(answer: CodexAccount): string | null {
+export function codexRunsOn(answer: CodexAccount, platform = process.platform): string | null {
   const account = answer.account
   if (!account) return null
   if (account.type === 'chatgpt') return PLANS[account.planType ?? ''] ? `your ChatGPT ${PLANS[account.planType ?? '']} plan` : 'your ChatGPT account'
   if (account.type === 'apiKey') return 'an OpenAI API key set up in Codex, billed for what it uses'
-  return `${account.type}, as Codex is set up on this Mac`
+  return `${account.type}, as Codex is set up on this ${platform === 'win32' ? 'PC' : 'Mac'}`
 }
 
 export function codexModels(list: CodexModel[]): ChatModel[] {

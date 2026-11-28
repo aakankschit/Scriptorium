@@ -1,10 +1,10 @@
 /** The environment child processes run in. An app started from Finder gets a bare
  * PATH, without Homebrew, uv's tools or Quarto, so the login shell is asked for its own. */
 
-import { execFile } from 'node:child_process'
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execTool } from './proc'
 
 const USUAL = [
   '/opt/homebrew/bin',
@@ -32,7 +32,7 @@ export function mergePath(...lists: (string | undefined)[]): string {
 /** The PATH an interactive login shell has, or undefined if the shell does not answer in time. */
 export function shellPath(shell = process.env.SHELL || '/bin/zsh', timeout = 5000): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(
+    execTool(
       shell,
       ['-ilc', 'printf "__SCRIPTORIUM_PATH__%s__END__" "$PATH"'],
       { timeout, env: process.env },
@@ -44,22 +44,63 @@ export function shellPath(shell = process.env.SHELL || '/bin/zsh', timeout = 500
   })
 }
 
-export async function resolveEnv(): Promise<NodeJS.ProcessEnv> {
-  const fromShell = await shellPath()
-  return { ...process.env, PATH: mergePath(fromShell, process.env.PATH, USUAL.join(path.delimiter)) }
+export function findPathKey(env: NodeJS.ProcessEnv, platform = process.platform): string {
+  if (platform !== 'win32' || env.PATH !== undefined) return 'PATH'
+  return Object.keys(env).find((key) => key.toUpperCase() === 'PATH' && env[key] !== undefined) ?? 'PATH'
 }
 
-/** Where `command` is on the PATH of `env`, or null. A path with a slash is checked as it is. */
-export function which(command: string, env: NodeJS.ProcessEnv): string | null {
-  const candidates = command.includes('/')
+/** Node passes only one spelling of a case-insensitive environment key to Windows children. */
+export function envWithPath(env: NodeJS.ProcessEnv, value: string, platform = process.platform): NodeJS.ProcessEnv {
+  const key = findPathKey(env, platform)
+  const next = { ...env }
+  if (platform === 'win32') {
+    for (const name of Object.keys(next)) {
+      if (name.toUpperCase() === 'PATH') delete next[name]
+    }
+  }
+  return { ...next, [key]: value }
+}
+
+export async function resolveEnv(): Promise<NodeJS.ProcessEnv> {
+  if (process.platform === 'win32') {
+    const { LOCALAPPDATA, APPDATA } = process.env
+    const usual = [
+      LOCALAPPDATA && path.join(LOCALAPPDATA, 'Programs', 'Quarto', 'bin'),
+      APPDATA && path.join(APPDATA, 'TinyTeX', 'bin', 'windows'),
+      LOCALAPPDATA && path.join(LOCALAPPDATA, 'TinyTeX', 'bin', 'windows'),
+      path.join(os.homedir(), '.local', 'bin'),
+      LOCALAPPDATA && path.join(LOCALAPPDATA, 'Programs', 'Ollama'),
+      LOCALAPPDATA && path.join(LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'),
+      'C:\\Program Files\\Git\\cmd',
+    ]
+    return envWithPath(process.env, mergePath(process.env[findPathKey(process.env)], ...usual))
+  }
+  const fromShell = await shellPath()
+  return envWithPath(process.env, mergePath(fromShell, process.env.PATH, ...USUAL))
+}
+
+/** Where `command` is on the PATH of `env`, or null. An explicit path skips the PATH search. */
+export function which(command: string, env: NodeJS.ProcessEnv, platform = process.platform): string | null {
+  const win = platform === 'win32'
+  const paths = win ? path.win32 : path.posix
+  const direct = command.includes('/') || (win && command.includes('\\'))
+  const candidates = direct
     ? [command]
-    : (env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, command))
-  for (const candidate of candidates) {
+    : (env[findPathKey(env, platform)] ?? '').split(paths.delimiter).filter(Boolean)
+      .map((dir) => paths.join(win ? dir.replace(/^"(.*)"$/, '$1') : dir, command))
+  const extensions = win ? (env.PATHEXT || env.Pathext || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : []
+  const isExecutable = (file: string): boolean => {
     try {
-      accessSync(candidate, constants.X_OK)
-      return candidate
+      accessSync(file, win ? constants.F_OK : constants.X_OK)
+      return statSync(file).isFile()
     } catch {
-      // not here
+      return false
+    }
+  }
+  for (const candidate of candidates) {
+    if (isExecutable(candidate)) return candidate
+    for (const ext of extensions) {
+      if (isExecutable(candidate + ext)) return candidate + ext
     }
   }
   return null

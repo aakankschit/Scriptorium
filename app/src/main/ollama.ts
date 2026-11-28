@@ -3,10 +3,12 @@
 import type { ChatModel } from '@shared/types'
 import type { Found } from './assistant'
 
-export const OLLAMA_MISSING =
-  'Ollama is not running on this Mac. Open the Ollama app (or install it from ollama.com), then choose Check again.'
-export const OLLAMA_EMPTY =
-  'Ollama has no models yet. In Terminal, run "ollama pull qwen3.5" (or another model that can use tools), then choose Check again.'
+export const OLLAMA_MISSING = process.platform === 'win32'
+  ? 'Ollama is not running on this PC. Open Ollama from the Start menu (or install it from ollama.com), then choose Check again.'
+  : 'Ollama is not running on this Mac. Open the Ollama app (or install it from ollama.com), then choose Check again.'
+export const OLLAMA_EMPTY = process.platform === 'win32'
+  ? 'Ollama has no models yet. In PowerShell or Windows Terminal, run "ollama pull qwen3.5" (or another model that can use tools), then choose Check again.'
+  : 'Ollama has no models yet. In Terminal, run "ollama pull qwen3.5" (or another model that can use tools), then choose Check again.'
 
 interface Tag {
   name: string
@@ -51,5 +53,5 @@ export async function lookAtOllama(url: string): Promise<Found> {
       return { value: tag.name, name: tag.name.replace(/:latest$/, ''), description: describeLocal(tag, shown?.capabilities ?? null), resolved: null, efforts: [], defaultEffort: null }
     }),
   )
-  return { state: 'ready', account: 'this Mac alone: nothing is sent anywhere', help: null, models }
+  return { state: 'ready', account: `this ${process.platform === 'win32' ? 'PC' : 'Mac'} alone: nothing is sent anywhere`, help: null, models }
 }

@@ -1,9 +1,10 @@
 /** A program spoken to in JSON-RPC over its standard input and output: an
  * assistant's command-line agent, started in the paper's folder. */
 
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { JsonRpcClient } from '@shared/jsonrpc'
 import { splitCommand, which } from './env'
+import { killProcessTree, spawnTool } from './proc'
 
 export interface PeerHandlers {
   notification: (method: string, params: unknown) => void
@@ -36,7 +37,7 @@ export class Peer {
 
   start(): void {
     if (this.child) return
-    const child = spawn(this.program, this.args, { cwd: this.cwd, env: this.env })
+    const child = spawnTool(this.program, this.args, { cwd: this.cwd, env: this.env })
     this.child = child
     const rpc = new JsonRpcClient((line) => child.stdin.write(line), this.handlers.notification, this.handlers.request)
     this.rpc = rpc
@@ -75,9 +76,6 @@ export class Peer {
     const child = this.child
     if (!child) return
     child.stdin.end()
-    child.kill()
-    setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    }, 1500).unref()
+    killProcessTree(child, { forceAfterMs: 1500 })
   }
 }

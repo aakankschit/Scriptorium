@@ -6,7 +6,11 @@ function send(action: MenuAction): () => void {
 }
 
 export function buildMenu(options: { newWindow: () => void; dev: boolean }): Menu {
-  const template: MenuItemConstructorOptions[] = [
+  return Menu.buildFromTemplate(buildMenuTemplate(options))
+}
+
+export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean }, platform: NodeJS.Platform = process.platform): MenuItemConstructorOptions[] {
+  const appMenu: MenuItemConstructorOptions[] = platform === 'darwin' ? [
     {
       label: app.name,
       submenu: [
@@ -21,6 +25,13 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
         { role: 'quit' },
       ],
     },
+  ] : []
+  const fileQuit: MenuItemConstructorOptions[] = platform === 'darwin' ? [] : [{ type: 'separator' }, { role: 'quit' }]
+  const developerTools: MenuItemConstructorOptions[] = [{ type: 'separator' }]
+  if (options.dev) developerTools.push({ role: 'reload', accelerator: 'CmdOrCtrl+Alt+R' })
+  developerTools.push({ role: 'toggleDevTools' })
+  return [
+    ...appMenu,
     {
       label: 'File',
       submenu: [
@@ -38,25 +49,24 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
         { type: 'separator' },
         { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: send('close-tab') },
         { label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W', role: 'close' },
+        ...fileQuit,
       ],
     },
     { role: 'editMenu' },
     {
       label: 'View',
       submenu: [
-        { label: 'Toggle Sidebar', accelerator: 'Ctrl+Cmd+S', click: send('toggle-sidebar') },
-        { label: 'Toggle Comments', accelerator: 'Alt+Cmd+C', click: send('toggle-margin') },
-        { label: 'Toggle Preview', accelerator: 'Alt+Cmd+P', click: send('toggle-dock') },
-        { label: 'Toggle Render Log', accelerator: 'Alt+Cmd+L', click: send('toggle-log') },
+        { label: 'Toggle Sidebar', accelerator: platform === 'darwin' ? 'Ctrl+Cmd+S' : 'CmdOrCtrl+B', click: send('toggle-sidebar') },
+        { label: 'Toggle Comments', accelerator: 'CmdOrCtrl+Alt+C', click: send('toggle-margin') },
+        { label: 'Toggle Preview', accelerator: 'CmdOrCtrl+Alt+P', click: send('toggle-dock') },
+        { label: 'Toggle Render Log', accelerator: 'CmdOrCtrl+Alt+L', click: send('toggle-log') },
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },
         { role: 'zoomOut' },
         { type: 'separator' },
         { role: 'togglefullscreen' },
-        ...(options.dev
-          ? ([{ type: 'separator' }, { role: 'reload', accelerator: 'Alt+Cmd+R' }, { role: 'toggleDevTools' }] as MenuItemConstructorOptions[])
-          : ([{ type: 'separator' }, { role: 'toggleDevTools' }] as MenuItemConstructorOptions[])),
+        ...developerTools,
       ],
     },
     {
@@ -82,7 +92,7 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
     {
       label: 'Assistant',
       submenu: [
-        { label: 'Show or Hide Assistant', accelerator: 'Alt+Cmd+K', click: send('toggle-chat') },
+        { label: 'Show or Hide Assistant', accelerator: 'CmdOrCtrl+Alt+K', click: send('toggle-chat') },
         { label: 'New Chat', click: send('new-chat') },
       ],
     },
@@ -91,7 +101,7 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
       submenu: [
         { label: 'Import Review…', click: send('import-review') },
         { type: 'separator' },
-        { label: 'Show Reply', accelerator: 'Alt+Cmd+G', click: send('show-reply') },
+        { label: 'Show Reply', accelerator: 'CmdOrCtrl+Alt+G', click: send('show-reply') },
         { label: 'Update Google Doc Now', click: send('update-reply') },
         { label: 'Build the Diff', click: send('build-diff') },
         { type: 'separator' },
@@ -113,5 +123,4 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
     },
     { role: 'windowMenu' },
   ]
-  return Menu.buildFromTemplate(template)
 }

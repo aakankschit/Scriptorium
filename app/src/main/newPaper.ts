@@ -3,13 +3,14 @@
  * `scriptorium new` itself, handing on what it prints. No paper is open yet, so there is no
  * `scriptorium serve` to ask: each of these is the command, run once. */
 
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { constants as fsConstants, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { EnvList, EnvRow, NewPaperAnswers, NewPaperMade, NewPaperOffer, NewPaperResult } from '@shared/types'
 import { missingBackend } from './backend'
 import { splitCommand, which } from './env'
+import { execTool, killProcessTree, spawnTool } from './proc'
 
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
@@ -31,7 +32,7 @@ async function ask<T>(command: string, env: NodeJS.ProcessEnv, args: string[]): 
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'scriptorium-ask-'))
   try {
     return await new Promise<T>((resolve, reject) => {
-      execFile(program, [...first, ...args], { cwd, env, maxBuffer: 8_000_000, timeout: 120_000 }, (error, stdout, stderr) => {
+      execTool(program, [...first, ...args], { cwd, env, maxBuffer: 8_000_000, timeout: 120_000 }, (error, stdout, stderr) => {
         if (error) return reject(new Error((stderr || stdout || error.message).trim().split('\n').slice(-3).join('\n')))
         try {
           resolve(JSON.parse(stdout) as T)
@@ -108,11 +109,14 @@ export async function folderProblem(parent: string, name: string, inPlace = fals
   if (!inPlace) {
     if (!name.trim()) return 'Give the paper’s folder a name.'
     if (/[/\\:]/.test(name) || name === '.' || name === '..') return 'A folder’s name cannot have / or : in it.'
+    if (process.platform === 'win32' && (/[<>"|?*]|[. ]$/.test(name) || /^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(name))) {
+      return 'Choose a folder name Windows can use.'
+    }
   }
   const up = await fs.stat(parent).catch(() => null)
   if (!up) return `${parent} does not exist.`
   if (!up.isDirectory()) return `${parent} is not a folder.`
-  const mode = inPlace ? fsConstants.W_OK | fsConstants.X_OK : fsConstants.W_OK
+  const mode = inPlace && process.platform !== 'win32' ? fsConstants.W_OK | fsConstants.X_OK : fsConstants.W_OK
   if (!(await fs.access(parent, mode).then(() => true, () => false))) {
     return inPlace ? `You are not allowed to write files in ${parent}.` : `You are not allowed to make a folder in ${parent}.`
   }
@@ -132,16 +136,18 @@ export async function folderProblem(parent: string, name: string, inPlace = fals
 }
 
 /** What is there after `scriptorium new` has stopped, whichever way it stopped. */
-export async function whatWasMade(folder: string): Promise<NewPaperMade> {
+export async function whatWasMade(folder: string, env = process.env): Promise<NewPaperMade> {
   const has = (rel: string): Promise<boolean> =>
     fs.stat(path.join(folder, rel)).then(
       () => true,
       () => false,
     )
   const entries = await fs.readdir(folder).catch(() => [] as string[])
-  const committed = await new Promise<boolean>((resolve) =>
-    execFile('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: folder }, (error) => resolve(!error && entries.includes('.git'))),
-  )
+  const win = process.platform === 'win32'
+  const git = win ? which('git', env) : 'git'
+  const committed = !!git && entries.includes('.git') && await new Promise<boolean>((resolve) => {
+    execTool(git, ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: folder, ...(win ? { env } : {}) }, (error) => resolve(!error))
+  })
   return { folder: entries.length > 0, paper: await has('manuscript.qmd'), environment: await has('.venv/pyvenv.cfg'), commit: committed }
 }
 
@@ -155,19 +161,20 @@ export interface Creation {
 export function create(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswers, onLog: (text: string) => void): Creation {
   const folder = targetFolder(a)
   const cwd = a.in_place ? path.dirname(a.parent) : a.parent
+  const detached = process.platform !== 'win32'
   let child: ChildProcess | null = null
   let stopped = false
   const done = (async (): Promise<NewPaperResult> => {
     const problem = await folderProblem(a.parent, a.folder, a.in_place)
-    if (problem) return { ok: false, code: null, stopped: false, path: folder, error: problem, made: await whatWasMade(folder) }
+    if (problem) return { ok: false, code: null, stopped: false, path: folder, error: problem, made: await whatWasMade(folder, env) }
     // stopped while the folder was being looked at: nothing is run
-    if (stopped) return { ok: false, code: null, stopped, path: folder, error: null, made: await whatWasMade(folder) }
+    if (stopped) return { ok: false, code: null, stopped, path: folder, error: null, made: await whatWasMade(folder, env) }
     const { program, args } = backend(command, env)
     const all = [...args, ...newArgs(a)]
     onLog(`$ scriptorium ${newArgs(a).map((word) => (/[\s"']/.test(word) || word === '' ? JSON.stringify(word) : word)).join(' ')}\n`)
     const code = await new Promise<number | null>((resolve) => {
       // a process group of its own, so that Stop stops the uv or git it is running too
-      child = spawn(program, all, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+      child = spawnTool(program, all, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached })
       const log = (chunk: string): void => onLog(chunk.replace(ANSI, ''))
       child.stdout!.setEncoding('utf8').on('data', log)
       child.stderr!.setEncoding('utf8').on('data', log)
@@ -175,9 +182,9 @@ export function create(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswe
         onLog(`\n${e.message}\n`)
         resolve(null)
       })
-      child.on('exit', (exit) => resolve(exit))
+      child.on(detached ? 'exit' : 'close', (exit) => resolve(stopped && !detached ? null : exit))
     })
-    const made = await whatWasMade(folder)
+    const made = await whatWasMade(folder, env)
     // The backend reports open folders by their real path, including when one was chosen through a symlink.
     const openedFolder = a.in_place ? await fs.realpath(folder).catch(() => folder) : folder
     return { ok: code === 0 && made.paper, code, stopped, path: openedFolder, error: null, made }
@@ -186,11 +193,7 @@ export function create(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswe
     done,
     stop: () => {
       stopped = true
-      try {
-        if (child?.pid) process.kill(-child.pid, 'SIGTERM')
-      } catch {
-        // the group has ended already
-      }
+      killProcessTree(child, { detached })
     },
   }
 }

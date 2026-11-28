@@ -173,17 +173,18 @@ export function claudeEnv(env: NodeJS.ProcessEnv, apiKey: string | null): Record
 }
 
 /** What Claude's process says it is running on, in the words the window uses; null when it is signed in to nothing. */
-export function runsOn(account: { subscriptionType?: string; apiKeySource?: string; apiProvider?: string } | undefined): string | null {
+export function runsOn(account: { subscriptionType?: string; apiKeySource?: string; apiProvider?: string } | undefined, platform = process.platform): string | null {
   const { subscriptionType, apiKeySource, apiProvider } = account ?? {}
-  if (apiProvider && apiProvider !== 'firstParty') return `${apiProvider}, as Claude Code is set up on this Mac`
+  if (apiProvider && apiProvider !== 'firstParty') return `${apiProvider}, as Claude Code is set up on this ${platform === 'win32' ? 'PC' : 'Mac'}`
   if (subscriptionType) return `your ${/plan$/i.test(subscriptionType) ? subscriptionType : subscriptionType + ' plan'}`
   if (apiKeySource === '/login managed key') return 'your Anthropic Console account, billed for what it uses'
   if (apiKeySource && apiKeySource !== 'none') return `an API key set up in Claude Code (${apiKeySource})`
   return null
 }
 
-export const CLAUDE_SIGN_IN =
-  'Claude Code is not signed in on this Mac. Open Terminal, run "claude", and sign in with your Claude account; then choose Check again. Or use an Anthropic API key instead.'
+export const CLAUDE_SIGN_IN = process.platform === 'win32'
+  ? 'Claude Code is not signed in on this PC. Open PowerShell or Windows Terminal, run "claude", and sign in with your Claude account; then choose Check again. Or use an Anthropic API key instead.'
+  : 'Claude Code is not signed in on this Mac. Open Terminal, run "claude", and sign in with your Claude account; then choose Check again. Or use an Anthropic API key instead.'
 
 export class ClaudeSession implements ChatSession {
   phase: ChatPhase = 'off'

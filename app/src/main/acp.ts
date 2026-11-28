@@ -13,12 +13,12 @@
  * to leave commands to, so there is no "auto" here (see `@shared/modes`).
  */
 
-import { execFile } from 'node:child_process'
 import { RpcFailure } from '@shared/jsonrpc'
 import type { ChatAnswer, ChatAsk, ChatModel, ChatPast, ChatPhase, EditPreview, EffortLevel } from '@shared/types'
 import { version } from '../../package.json'
 import { appPrompt, clip, paperFile, preview, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
+import { execTool } from './proc'
 
 export interface AcpSetup extends ChatSetup {
   /** The command that starts the agent in ACP mode: "agy acp". */
@@ -27,11 +27,15 @@ export interface AcpSetup extends ChatSetup {
   engine: string
 }
 
-export const ACP_MISSING =
-  'The Antigravity command-line agent is not installed on this Mac. Install it from antigravity.google, run "agy" once in Terminal and sign in with Google; then choose Check again.'
-export const ACP_OLD =
-  'The Antigravity command-line agent on this Mac is too old to be driven from another app. Run "agy update" in Terminal, then choose Check again.'
-export const ACP_SIGN_IN = 'Antigravity is not signed in. Open Terminal, run "agy", and sign in with your Google account; then choose Check again.'
+export const ACP_MISSING = process.platform === 'win32'
+  ? 'The Antigravity command-line agent is not installed on this PC. Install it from antigravity.google, run "agy" once in PowerShell or Windows Terminal and sign in with Google; then choose Check again.'
+  : 'The Antigravity command-line agent is not installed on this Mac. Install it from antigravity.google, run "agy" once in Terminal and sign in with Google; then choose Check again.'
+export const ACP_OLD = process.platform === 'win32'
+  ? 'The Antigravity command-line agent on this PC is too old to be driven from another app. Run "agy update" in PowerShell or Windows Terminal, then choose Check again.'
+  : 'The Antigravity command-line agent on this Mac is too old to be driven from another app. Run "agy update" in Terminal, then choose Check again.'
+export const ACP_SIGN_IN = process.platform === 'win32'
+  ? 'Antigravity is not signed in. Open PowerShell or Windows Terminal, run "agy", and sign in with your Google account; then choose Check again.'
+  : 'Antigravity is not signed in. Open Terminal, run "agy", and sign in with your Google account; then choose Check again.'
 
 const CLIENT = { name: 'scriptorium', title: 'Scriptorium', version }
 
@@ -132,7 +136,7 @@ export function helpMentionsAcp(help: string): boolean {
 
 function speaksAcp(found: { program: string; args: string[] }, env: NodeJS.ProcessEnv, cwd: string): Promise<boolean> {
   const args = [...found.args.filter((arg) => arg !== 'acp'), '--help']
-  return new Promise((resolve) => execFile(found.program, args, { env, cwd, timeout: 10_000 }, (_error, stdout, stderr) => resolve(helpMentionsAcp(`${stdout ?? ''}\n${stderr ?? ''}`))))
+  return new Promise((resolve) => execTool(found.program, args, { env, cwd, timeout: 10_000 }, (_error, stdout, stderr) => resolve(helpMentionsAcp(`${stdout ?? ''}\n${stderr ?? ''}`))))
 }
 
 /** See whether the agent is here and can be driven; with `modelsCommand`, also ask it which models the account has. */
@@ -167,7 +171,7 @@ export async function lookAtAcp(command: string, env: NodeJS.ProcessEnv, cwd: st
   if (speaks) return speaks
   const lister = modelsCommand ? resolveCommand(modelsCommand, env) : null
   const models = lister
-    ? await new Promise<ChatModel[]>((resolve) => execFile(lister.program, lister.args, { env, cwd, timeout: 20_000 }, (_error, stdout) => resolve(parseModelList(String(stdout ?? '')))))
+    ? await new Promise<ChatModel[]>((resolve) => execTool(lister.program, lister.args, { env, cwd, timeout: 20_000 }, (_error, stdout) => resolve(parseModelList(stdout))))
     : []
   return { state: 'ready', account: 'your Google account', help: null, ...(models.length ? { models } : {}) }
 }

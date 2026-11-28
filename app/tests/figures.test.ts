@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { figureCandidates } from '../src/main/paper'
 import { renderEnv } from '../src/main/quarto'
@@ -182,18 +183,19 @@ describe('figureCandidates', () => {
 })
 
 describe('renderEnv', () => {
-  const base = { PATH: '/usr/bin:/bin', HOME: '/Users/me' }
+  const systemPath = ['/usr/bin', '/bin'].join(path.delimiter)
+  const base = { PATH: systemPath, HOME: '/Users/me' }
 
   it('names the paper’s Python to Quarto and puts its environment in use', () => {
     const env = renderEnv(base, { python: '/paper/.venv/bin/python', activate: { path: '/paper/.venv/bin', vars: { VIRTUAL_ENV: '/paper/.venv' } } })
     expect(env).toEqual({
-      PATH: '/paper/.venv/bin:/usr/bin:/bin',
+      PATH: ['/paper/.venv/bin', systemPath].join(path.delimiter),
       HOME: '/Users/me',
       QUARTO_PYTHON: '/paper/.venv/bin/python',
       VIRTUAL_ENV: '/paper/.venv',
       PYTHONDONTWRITEBYTECODE: '1', // a render leaves no __pycache__ beside the paper's own modules
     })
-    expect(base.PATH).toBe('/usr/bin:/bin')
+    expect(base.PATH).toBe(systemPath)
   })
 
   it('only names a Python that is in no environment, and changes nothing without one', () => {

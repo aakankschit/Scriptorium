@@ -1,19 +1,21 @@
 /** The Python backend: one `scriptorium serve` per open paper. */
 
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { JsonRpcClient, RpcFailure } from '@shared/jsonrpc'
 import type { BackendStatus } from '@shared/types'
 import { splitCommand, which } from './env'
+import { killProcessTree, spawnTool } from './proc'
 
 /** How the backend is installed: from this project's repository (PyPI's `scriptorium` is another project). */
 const INSTALL = 'uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
 
 /** What to say when the backend's program is not on this Mac, with the way past it. */
-export function missingBackend(program: string | undefined): string {
+export function missingBackend(program: string | undefined, platform = process.platform): string {
+  const terminal = platform === 'win32' ? 'PowerShell or Windows Terminal' : 'Terminal'
   return (
     `Cannot find "${program ?? ''}", the command the app runs behind the window. ` +
-    `Install it in Terminal (${INSTALL}), then try again. ` +
+    `Install it in ${terminal} (${INSTALL}), then try again. ` +
     'If it is installed under another name or path, set "backendCommand" in the app’s settings.json.'
   )
 }
@@ -47,7 +49,7 @@ export class Backend extends EventEmitter<{ status: [BackendStatus]; stderr: [st
       })
       return
     }
-    const child = spawn(resolved, [...args, 'serve', '--paper', this.paper], { cwd: this.paper, env: this.env })
+    const child = spawnTool(resolved, [...args, 'serve', '--paper', this.paper], { cwd: this.paper, env: this.env })
     this.child = child
     const rpc = new JsonRpcClient(
       (line) => child.stdin.write(line),
@@ -94,9 +96,7 @@ export class Backend extends EventEmitter<{ status: [BackendStatus]; stderr: [st
     const child = this.child
     if (!child) return
     this.rpc?.request('shutdown').catch(() => {})
-    setTimeout(() => {
-      if (child.exitCode === null) child.kill()
-    }, 1000).unref()
+    setTimeout(() => killProcessTree(child), 1000).unref()
   }
 
   private setStatus(status: BackendStatus): void {

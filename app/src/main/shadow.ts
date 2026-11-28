@@ -15,7 +15,7 @@
  * `.gitignore`, and through a link that would be the paper's.
  */
 
-import { promises as fs } from 'node:fs'
+import { constants, promises as fs, type Dirent } from 'node:fs'
 import path from 'node:path'
 
 /** Top-level entries that a render writes. (Names starting with a dot are skipped at every level.) */
@@ -30,11 +30,21 @@ export interface ShadowReport {
   unlinked: number
 }
 
+type Fallback = 'hardlink' | 'copy'
+
+interface ShadowOptions {
+  platform?: NodeJS.Platform
+  links?: Pick<typeof fs, 'symlink' | 'link'> & { readlink: (file: string) => Promise<string> }
+}
+
 /** Is `rel` something a render of one of `targets` writes beside it? */
-export function isRenderOutput(rel: string, targets: string[]): boolean {
+export function isRenderOutput(rel: string, targets: string[], platform = process.platform): boolean {
+  const win = platform === 'win32'
+  const name = win ? rel.replaceAll('\\', '/') : rel
   return targets.some((target) => {
-    const stem = target.replace(/\.[^./]+$/, '')
-    return OUTPUT_SUFFIXES.some((suffix) => rel === stem + suffix)
+    const doc = win ? target.replaceAll('\\', '/') : target
+    const stem = doc.replace(/\.[^./]+$/, '')
+    return OUTPUT_SUFFIXES.some((suffix) => name === stem + suffix)
   })
 }
 
@@ -46,10 +56,11 @@ async function lstatOrNull(p: string) {
   }
 }
 
-async function copyIfDifferent(from: string, to: string): Promise<boolean> {
+async function copyIfDifferent(from: string, to: string, win: boolean): Promise<boolean> {
   const next = await fs.readFile(from)
   const st = await lstatOrNull(to)
-  if (st?.isSymbolicLink() || st?.isDirectory()) await fs.rm(to, { recursive: true, force: true })
+  if (win && (st?.isSymbolicLink() || (st?.isFile() && st.nlink > 1))) await fs.unlink(to)
+  else if (st?.isSymbolicLink() || st?.isDirectory()) await fs.rm(to, { recursive: true, force: true })
   else if (st) {
     const current = await fs.readFile(to)
     if (current.equals(next)) return false
@@ -61,35 +72,128 @@ async function copyIfDifferent(from: string, to: string): Promise<boolean> {
 /** The paper's Quarto extensions. A journal's format is put in the shadow's own (formats.prepare
  * turns the link into a folder of links to each of the paper's extensions, beside its `scriptorium/`). */
 const EXTENSIONS = '_extensions'
+const GENERATED_EXTENSIONS = 'scriptorium'
+const syncing = new Map<string, Promise<ShadowReport>>()
 
-/** Link in `mine` each thing in `real` that it lacks, and unlink what `real` no longer has: an
- * extension the paper gains after a journal's render reaches the shadow too. What is not a link
- * (the journal's format) is left. */
-async function linkChildren(real: string, mine: string, report: ShadowReport): Promise<void> {
-  const there = new Set<string>()
-  for (const entry of await fs.readdir(real, { withFileTypes: true })) {
-    if (entry.name.startsWith('.')) continue
-    there.add(entry.name)
-    const to = path.join(mine, entry.name)
-    if (await lstatOrNull(to)) continue
-    await fs.symlink(path.join(real, entry.name), to)
-    report.linked++
-  }
-  for (const entry of await fs.readdir(mine, { withFileTypes: true })) {
-    if (entry.isSymbolicLink() && !entry.name.startsWith('.') && !there.has(entry.name)) {
-      await fs.unlink(path.join(mine, entry.name))
-      report.unlinked++
+/** Fallback files look like ordinary files to lstat. Remember them beside the shadow so a
+ * later run can refresh or remove them without touching files a render wrote. */
+async function readFallbacks(file: string): Promise<Map<string, Fallback>> {
+  const text = await fs.readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return '{}'
+    throw error
+  })
+  const fallbacks = new Map<string, Fallback>()
+  for (const [rel, kind] of Object.entries(JSON.parse(text) as Record<string, unknown>)) {
+    if ((kind === 'copy' || kind === 'hardlink') && rel.split('/').every((part) => part && part !== '.' && part !== '..' && !/[\\:]/.test(part))) {
+      fallbacks.set(rel, kind)
     }
   }
+  return fallbacks
 }
 
 /**
  * Bring the shadow at `shadow` up to date with the paper at `repo`.
  * `targets` are the documents that get rendered, as paths from the paper's folder.
  */
-export async function syncShadow(repo: string, shadow: string, targets: string[]): Promise<ShadowReport> {
+export function syncShadow(repo: string, shadow: string, targets: string[], options: ShadowOptions = {}): Promise<ShadowReport> {
+  if ((options.platform ?? process.platform) !== 'win32') return mirrorShadow(repo, shadow, targets, options)
+
+  // Diff requests can share a shadow. Let a previous sync finish updating its fallback file list first.
+  const key = path.resolve(shadow).toLowerCase()
+  const previous = syncing.get(key)
+  const next = (previous ?? Promise.resolve()).catch(() => {}).then(() => mirrorShadow(repo, shadow, targets, options))
+  syncing.set(key, next)
+  return next.finally(() => { if (syncing.get(key) === next) syncing.delete(key) })
+}
+
+async function mirrorShadow(repo: string, shadow: string, targets: string[], options: ShadowOptions): Promise<ShadowReport> {
   const report: ShadowReport = { copied: [], linked: 0, unlinked: 0 }
-  const wanted = targets.map((t) => t.split(path.sep).join('/'))
+  const win = (options.platform ?? process.platform) === 'win32'
+  const wanted = win ? targets.map((t) => t.replaceAll('\\', '/')) : targets
+  const linkFs = options.links ?? fs
+  const manifest = shadow + '.mirrored-files.json'
+  const fallbacks = win ? await readFallbacks(manifest) : new Map<string, Fallback>()
+  const before = JSON.stringify(Object.fromEntries(fallbacks))
+  const live = new Set<string>()
+
+  async function isDirectory(entry: Dirent, from: string): Promise<boolean> {
+    return entry.isDirectory() || (win && entry.isSymbolicLink() && (await fs.stat(from).catch(() => null))?.isDirectory() === true)
+  }
+
+  async function mirrorLink(from: string, to: string, rel: string, entry: Dirent): Promise<void> {
+    const st = await lstatOrNull(to)
+    const kind = fallbacks.get(rel)
+    const directory = win && await isDirectory(entry, from)
+    if (st?.isSymbolicLink()) {
+      const target = await linkFs.readlink(to)
+      if (win ? path.resolve(path.dirname(to), target) === path.resolve(from) : target === from) {
+        fallbacks.delete(rel)
+        return
+      }
+      await fs.unlink(to)
+    } else if (kind && st?.isFile()) {
+      if (!directory) {
+        if (kind === 'copy' && st.nlink === 1) {
+          if (await copyIfDifferent(from, to, win)) report.copied.push(rel)
+          return
+        }
+        const source = await fs.stat(from, { bigint: true })
+        const dest = await fs.stat(to, { bigint: true })
+        if (source.dev === dest.dev && source.ino === dest.ino) return
+      }
+      await fs.unlink(to)
+    } else if (st) {
+      return // something a render made under this name
+    }
+
+    fallbacks.delete(rel)
+    if (!win || directory) {
+      if (win) await linkFs.symlink(from, to, 'junction')
+      else await linkFs.symlink(from, to)
+    } else {
+      try {
+        await linkFs.symlink(from, to)
+      } catch (error) {
+        if (!['EPERM', 'ENOTSUP', 'UNKNOWN'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+        try {
+          await linkFs.link(from, to)
+          fallbacks.set(rel, 'hardlink')
+        } catch {
+          await fs.copyFile(from, to, constants.COPYFILE_EXCL)
+          fallbacks.set(rel, 'copy')
+        }
+      }
+    }
+    report.linked++
+  }
+
+  /** A journal's format lives beside the paper's mirrored extensions and is left alone. */
+  async function linkChildren(real: string | null, mine: string): Promise<void> {
+    const there = new Set<string>()
+    const entries = real ? await fs.readdir(real, { withFileTypes: true }) : []
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      // The backend creates and replaces extensions here when it prepares a journal.
+      if (win && entry.name.toLowerCase() === GENERATED_EXTENSIONS) continue
+      there.add(entry.name)
+      const from = path.join(real!, entry.name)
+      const to = path.join(mine, entry.name)
+      if (win) {
+        const rel = `${EXTENSIONS}/${entry.name}`
+        live.add(rel)
+        await mirrorLink(from, to, rel, entry)
+      } else if (!(await lstatOrNull(to))) {
+        await linkFs.symlink(from, to)
+        report.linked++
+      }
+    }
+    for (const entry of await fs.readdir(mine, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() && !entry.name.startsWith('.') && !there.has(entry.name)) {
+        await fs.unlink(path.join(mine, entry.name))
+        report.unlinked++
+      }
+    }
+  }
 
   async function mirror(dirRel: string): Promise<void> {
     const real = path.join(repo, dirRel)
@@ -104,25 +208,31 @@ export async function syncShadow(repo: string, shadow: string, targets: string[]
       const from = path.join(real, name)
       const to = path.join(mine, name)
       if (wanted.includes(rel) || (entry.isFile() && PROJECT_FILE.test(name))) {
-        if (await copyIfDifferent(from, to)) report.copied.push(rel)
+        if (await copyIfDifferent(from, to, win)) report.copied.push(rel)
+        fallbacks.delete(rel)
       } else if (entry.isDirectory() && wanted.some((t) => t.startsWith(rel + '/'))) {
         const st = await lstatOrNull(to)
-        if (st?.isSymbolicLink()) await fs.unlink(to)
+        if (st?.isSymbolicLink() || (st?.isFile() && fallbacks.has(rel))) await fs.unlink(to)
+        fallbacks.delete(rel)
         await mirror(rel)
       } else {
         links.add(name)
-        const st = await lstatOrNull(to)
-        if (st?.isSymbolicLink()) {
-          if ((await fs.readlink(to)) === from) continue
-          await fs.unlink(to)
-        } else if (st?.isDirectory() && !dirRel && name === EXTENSIONS && entry.isDirectory()) {
-          await linkChildren(from, to, report)
-          continue
-        } else if (st) {
-          continue // something a render made under this name: leave it
+        if (!dirRel && name === EXTENSIONS && await isDirectory(entry, from)) {
+          const st = await lstatOrNull(to)
+          if (win) {
+            // Python sees a junction as a directory. Keep _extensions itself local so
+            // journal preparation cannot write into the paper through a junction.
+            if (st?.isSymbolicLink() || (st?.isFile() && fallbacks.has(rel))) await fs.unlink(to)
+            fallbacks.delete(rel)
+            await fs.mkdir(to, { recursive: true })
+          }
+          if (win || st?.isDirectory()) {
+            await linkChildren(from, to)
+            continue
+          }
         }
-        await fs.symlink(from, to)
-        report.linked++
+        live.add(rel)
+        await mirrorLink(from, to, rel, entry)
       }
     }
     // links to things the paper no longer has
@@ -130,10 +240,43 @@ export async function syncShadow(repo: string, shadow: string, targets: string[]
       if (entry.isSymbolicLink() && !links.has(entry.name)) {
         await fs.unlink(path.join(mine, entry.name))
         report.unlinked++
+      } else if (win && !dirRel && entry.name === EXTENSIONS && entry.isDirectory() && !links.has(entry.name)) {
+        await linkChildren(null, path.join(mine, entry.name))
       }
     }
   }
 
-  await mirror('')
+  try {
+    await mirror('')
+    for (const rel of fallbacks.keys()) {
+      if (live.has(rel)) continue
+      const parts = rel.split('/')
+      const name = parts.pop()!
+      let dir = shadow
+      for (const part of parts) {
+        dir = path.join(dir, part)
+        // lstat reports a Windows junction as a symlink. Never follow one during cleanup.
+        if (!(await lstatOrNull(dir))?.isDirectory()) {
+          dir = ''
+          break
+        }
+      }
+      if (dir) {
+        const to = path.join(dir, name)
+        if ((await lstatOrNull(to))?.isFile()) {
+          await fs.unlink(to)
+          report.unlinked++
+        }
+      }
+      fallbacks.delete(rel)
+    }
+  } finally {
+    const after = JSON.stringify(Object.fromEntries(fallbacks))
+    if (after !== before) {
+      const tmp = manifest + '.tmp'
+      await fs.writeFile(tmp, after)
+      await fs.rename(tmp, manifest)
+    }
+  }
   return report
 }

@@ -85,7 +85,7 @@ describe('looking through the paper’s folder', () => {
     expect([...envs].sort()).toEqual(['code/tools', 'env'])
   })
 
-  it('leaves out a folder it is not allowed to read, and finishes the look', async () => {
+  it.skipIf(process.platform === 'win32')('leaves out a folder it is not allowed to read, and finishes the look', async () => {
     mkdirSync(path.join(repo, 'private'))
     writeFileSync(path.join(repo, 'private', 'notes.md'), 'mine\n')
     chmodSync(path.join(repo, 'private'), 0o000)
