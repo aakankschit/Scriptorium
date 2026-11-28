@@ -2,7 +2,7 @@
 
 The Claude Code side of [Scriptorium](../README.md). The `scriptorium` command does the bookkeeping (sends, diffs, reading comments, the ledger, the reply package); this plugin adds the steps that need judgment, as skills and agents that call it, and a pane to browse comments beside the conversation.
 
-It needs the `scriptorium` command installed (`uv tool install "<path to Scriptorium>[google]"`); in a paper whose CLI is missing, the status line says so.
+It needs [Claude Code](https://claude.com/product/claude-code) (`curl -fsSL https://claude.ai/install.sh | bash` or `brew install --cask claude-code`) and the `scriptorium` command installed (`uv tool install "<path to Scriptorium>[google]"`, see [docs/install.md](../docs/install.md)); in a paper whose CLI is missing, the status line says so.
 
 | Skill | When |
 |---|---|
@@ -27,10 +27,10 @@ Run sessions on Sonnet (`/model sonnet`); the agents pick their own models.
 
 ## Install
 
-From a clone of Scriptorium:
+Requires [Claude Code](https://claude.com/product/claude-code) and the `scriptorium` CLI (see [Installing](../docs/install.md)):
 
 ```bash
-claude plugin marketplace add ~/Desktop/Scriptorium
+claude plugin marketplace add aakankschit/Scriptorium   # or the path of a local checkout
 claude plugin install scriptorium@scriptorium
 ```
 

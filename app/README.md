@@ -77,7 +77,7 @@ Built so far: the shell, editor and preview; review comments beside the text; th
     | Gemini | Antigravity (`agy acp`, the Agent Client Protocol) | `agy`, with your Google account |
     | On this Mac | Codex, pointed at Ollama | nothing: the model runs here and nothing leaves the computer |
 
-    A program that is missing or signed out is shown as such, with what to run in Terminal; **Check again** looks afresh. A chat is with one assistant: choosing another starts a new one.
+    A program that is missing or signed out is shown as such, with what to run in Terminal; **Check again** looks afresh. See [Installing › Assistants in the window](../docs/install.md#4-assistants-in-the-window-agentic-clis) for install commands, links and sign-in steps for each CLI. A chat is with one assistant: choosing another starts a new one.
   - **Model and effort.** The models are the ones each program says it has, under their own names, the assistant's default first. Effort is how long the model thinks before it answers; the levels are the model's own, and **Auto** (where the program does not say what the default is) leaves it to the model. Both apply from the next message.
   - **How Claude signs in.** *Sign-in and keys* (the gear) offers two ways. **Your Claude plan** uses the sign-in Claude Code already has; usage counts against that plan's limits. **An Anthropic API key** is charged to your Anthropic account for what it uses: the key is encrypted with the Mac's Keychain, kept on this computer only, handed to Claude's process and to nothing else, and never shown again. Either way, before a word is sent the app asks the process what it is running on, and a chat that would run on anything other than what you chose is stopped.
   - **A note on terms.** Anthropic and OpenAI both allow you to run their agent under your own plan on your own computer, which is all this does. Both forbid an app from offering plan sign-in to other people, so a copy of this app given to someone else should use API keys, or their own installed programs and sign-ins.
@@ -112,7 +112,7 @@ With figure cells, three things do write in the paper's folder:
 
 ## Build and run
 
-To install a released copy, see [Install](../README.md#install) in the repository's README. To build it here you need Node (built and tested with 25), [Quarto](https://quarto.org), and the `scriptorium` command on your PATH:
+To install a released copy, see [Install](../README.md#install) in the repository's README. To build it here you need Node (built and tested with 25), [Quarto](https://quarto.org/docs/get-started/), and the `scriptorium` command on your PATH (see [Installing](../docs/install.md) for all prerequisites):
 
 ```sh
 uv tool install -e '.[google]' --force     # from the repository root: the backend, run from this checkout
