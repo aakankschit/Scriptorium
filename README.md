@@ -18,7 +18,7 @@ A desktop app for the lead author of a scientific paper written in [Quarto](http
 
 ### Review rounds & replies
 
-- **Comments beside the text.** Annotated PDFs, Word files, and Google Docs become numbered review comments anchored to their source lines, shown beside the editor with status and response controls.
+- **Comments beside the text.** Import annotated PDFs or Word files straight from **Review › Import Review…** (or use `scriptorium intake` for PDF, Word, and Google Docs) to create numbered review comments anchored to their source lines, shown beside the editor with status and response controls.
 - **Live reply and diff PDF.** Keep the comment/response table updated in a shared Google Doc and build a margin-annotated diff PDF against the exact commit each coauthor last read.
 - **History and versions.** Line-level change bars, side-by-side comparison with any earlier version, explicit **Save a Version** and **Push Versions**, undoable assistant turns, and per-comment change tracking ([History and versions](docs/history.md)).
 
@@ -26,14 +26,14 @@ A desktop app for the lead author of a scientific paper written in [Quarto](http
 
 - **Journal formats and submission export.** Render PDFs for JCTC, JCIM, Digital Discovery, or a journal you add, and export the submission bundle (LaTeX, figures, bibliography, PDF, Supporting Information) ([Journal formats](docs/journal-formats.md)).
 - **Assistant in the window.** Work with Claude, ChatGPT, Gemini, or a local Ollama model on your own sign-in, choosing whether edits wait for approval or apply at once.
-- **New Paper.** Create a paper folder from a template with sections, an example figure, and its Python environment.
+- **New Paper.** Create a paper folder from a template (or scaffold directly inside an existing empty folder with **New Paper in This Folder…**, or initialize an existing folder with **Set Up This Folder…**) with sections, an example figure, and its Python environment.
 
 ## Components
 
 | Component | What it does | Guide |
 |---|---|---|
-| **Desktop app** | macOS (Apple silicon) window for writing, live preview, figure cells, review replies, journal export, and the assistant pane | [Desktop app](app/README.md) |
-| **`scriptorium` CLI** | Python backend behind the app, plus terminal workflows for sending stamped versions to coauthors (`send`) and importing comments (`intake`) | [CLI guide](docs/command.md) |
+| **Desktop app** | macOS (Apple silicon) window for writing, live preview, figure cells, importing and replying to reviews, initializing existing folders, journal export, and the assistant pane | [Desktop app](app/README.md) |
+| **`scriptorium` CLI** | Python backend behind the app, plus terminal workflows for sending stamped versions to coauthors (`send`) and importing comments from PDF, Word, or Google Docs (`intake`) | [CLI guide](docs/command.md) |
 | **Claude Code plugin** | Optional skills, agents, and `/comments` pane for triage, drafting replies, and porting figures | [Plugin guide](plugin/README.md) |
 
 ## Install
