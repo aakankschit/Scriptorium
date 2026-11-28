@@ -1,11 +1,14 @@
 """Make the app's icons from resources/logo.png.
 
-    uv run python app/resources/make_icon.py      (from the repository root; needs Pillow, and macOS for iconutil)
+Run from the repository root:
 
-Writes icon.png (1024 px: the logo in the rounded square macOS app icons use,
-with the margin the Dock expects) and icon.icns, which electron-builder picks up.
+    uv run python app/resources/make_icon.py            # regenerate all icons on macOS
+    uv run python app/resources/make_icon.py --ico-only  # regenerate icon.ico from icon.png
+
+Full regeneration writes a 1024 px icon.png and uses macOS iconutil to build icon.icns.
 """
 
+import argparse
 import subprocess
 import tempfile
 from pathlib import Path
@@ -35,7 +38,7 @@ def squircle(size: int) -> Image.Image:
     return mask.resize((size, size), Image.LANCZOS)
 
 
-def main() -> None:
+def make_mac_icons() -> None:
     logo = Image.open(HERE / "logo.png").convert("RGB").resize((BODY, BODY), Image.LANCZOS)
     icon = Image.new("RGBA", (CANVAS, CANVAS), (0, 0, 0, 0))
     at = (CANVAS - BODY) // 2
@@ -50,6 +53,26 @@ def main() -> None:
             icon.resize((size * 2, size * 2), Image.LANCZOS).save(iconset / f"icon_{size}x{size}@2x.png")
         subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(HERE / "icon.icns")], check=True)
     print(f"wrote {HERE / 'icon.png'} and {HERE / 'icon.icns'}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate the app icons.")
+    parser.add_argument(
+        "--ico-only", action="store_true", help="Generate icon.ico from the existing icon.png."
+    )
+    args = parser.parse_args()
+
+    if not args.ico_only:
+        make_mac_icons()
+
+    ico_path = HERE / "icon.ico"
+    with Image.open(HERE / "icon.png") as icon:
+        icon.save(
+            ico_path,
+            format="ICO",
+            sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+        )
+    print(f"wrote {ico_path}")
 
 
 if __name__ == "__main__":
