@@ -1,6 +1,6 @@
 /** Which `@` of a Quarto buffer is a citation: the editor's syntax tree, in an EditorState without a view. */
 
-import { ensureSyntaxTree } from '@codemirror/language'
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import { citationTokens, countUnknown, inProse, unknownCitations } from '../src/renderer/src/editor/citations'
@@ -32,8 +32,12 @@ const entry = (key: string): RefEntry => ({ key, type: 'article', title: '', aut
 
 function stateOf(doc: string, path = 'paper.qmd'): EditorState {
   const state = EditorState.create({ doc, extensions: [languageFor(path)] })
-  ensureSyntaxTree(state, doc.length, 5000)
-  return state
+  const tree = ensureSyntaxTree(state, doc.length, 5000)
+  expect(tree).not.toBeNull()
+  // A transaction publishes the completed parse to the state's syntax tree.
+  const parsedState = state.update().state
+  expect(syntaxTree(parsedState)).toBe(tree)
+  return parsedState
 }
 
 describe('citations in the editor', () => {

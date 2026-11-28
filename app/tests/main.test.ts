@@ -392,7 +392,7 @@ describe('the API key', () => {
     expect(store.read()).toBeNull()
     expect(store.set('  ' + KEY + '\n')).toEqual({ present: true, hint: 'wxyz' })
     expect(readFileSync(file, 'utf8')).not.toContain('sk-ant')
-    expect(lstatSync(file).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(lstatSync(file).mode & 0o777).toBe(0o600)
     // another launch of the app reads the same key
     expect(new KeyStore(file, cipher).read()).toBe(KEY)
     expect(store.clear()).toEqual({ present: false, hint: null })
