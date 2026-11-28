@@ -77,7 +77,7 @@ def setup_cells(repo: Path, cfg: dict, qmd: Path) -> list[tuple[str, str]]:
         root = repo / "manuscript.qmd"
     else:
         root = next((p for p in sorted(repo.glob("*.qmd"))
-                     if not p.name.startswith("_") and INCLUDE_RE.search(p.read_text(errors="ignore"))), None)
+                     if not p.name.startswith("_") and INCLUDE_RE.search(p.read_text(errors="ignore", encoding="utf-8"))), None)
     setup: list[tuple[str, str]] = []
     for f in ([root] if root else []) + [qmd]:
         if f.exists():
@@ -115,13 +115,17 @@ def run(qmd: str | Path, label: str, *, cfg: dict | None = None, cwd: str | Path
     limit = float(cfg["figures"].get("max_cell_seconds", 10))
     # the cell runs with its environment in use, as Quarto's kernel does (texdiff.quarto_env)
     env = pyenv.activate(dict(os.environ), python)
+    output = {"text": True}
+    if sys.platform == "win32":
+        env["PYTHONIOENCODING"] = "utf-8"
+        output = {"encoding": "utf-8", "errors": "replace"}
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as fh:
         fh.write(DRIVER)
     try:
         # stdin is nothing: under `scriptorium serve` it is the app's requests, which a cell
         # calling input() or breakpoint() would otherwise read. Such a cell fails with EOFError.
         r = subprocess.run([python, fh.name, json.dumps(spec)], cwd=repo, capture_output=True,
-                           stdin=subprocess.DEVNULL, text=True, timeout=max(60, limit * 6), env=env)
+                           stdin=subprocess.DEVNULL, timeout=max(60, limit * 6), env=env, **output)
     except subprocess.TimeoutExpired:
         return {"label": label, "error": f"timed out after {max(60, limit * 6):.0f} s"}
     except OSError as e:

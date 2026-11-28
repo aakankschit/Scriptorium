@@ -206,7 +206,7 @@ def update(ref: str, reviews_dir: Path, *, create: bool = False, lock=None, root
         key = R.content_key(t, R.Sections(p.docs, p.repo), bool(link), link)
         md = p.work / "publish" / f"{R.safe_name(t.name)}.md"
         md.parent.mkdir(parents=True, exist_ok=True)
-        md.write_text(R.markdown(t, p.title, p.repo, p.reviews_dir, p.docs, "diff.pdf" if link else None, diff_link=link))
+        md.write_text(R.markdown(t, p.title, p.repo, p.reviews_dir, p.docs, "diff.pdf" if link else None, diff_link=link), encoding="utf-8")
         docx = R.to_docx(md, md.with_suffix(".docx"), p.work)
         if not docx:
             raise SystemExit("error: the table could not be made into a Word file for Google; that needs Quarto "

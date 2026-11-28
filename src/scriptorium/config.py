@@ -43,6 +43,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sys
 import re
 import tomllib
 from pathlib import Path
@@ -105,13 +106,20 @@ def work_dir_name(repo: Path) -> str:
     return LEGACY_WORK_DIR if legacy else WORK_DIR
 
 
-def settings_dir() -> Path:
+def config_dir() -> Path:
     """The author's own settings folder, where the Google sign-in is kept too
     (gdocs.config_dir): never in a paper. $SCRIPTORIUM_CONFIG_DIR names another, which
     is how the tests stay out of the real one."""
     if os.environ.get("SCRIPTORIUM_CONFIG_DIR"):
         return Path(os.environ["SCRIPTORIUM_CONFIG_DIR"])
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "scriptorium"
+    base = os.environ.get("XDG_CONFIG_HOME")
+    if not base and sys.platform == "win32":
+        base = os.environ.get("APPDATA")
+    return Path(base or Path.home() / ".config") / "scriptorium"
+
+
+def settings_dir() -> Path:
+    return config_dir()
 
 
 def personal_journals_dir() -> Path:
@@ -161,7 +169,7 @@ def profile(name: str | None, base: Path | None = None) -> dict:
             raise SystemExit(f"error: journal profiles extend each other in a circle: {path.name}")
         seen.append(path.resolve())
         try:
-            own = tomllib.loads(path.read_text())
+            own = tomllib.loads(path.read_text(encoding="utf-8"))
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
             raise SystemExit(f"error: {path} is not valid TOML ({e})") from e
         except OSError as e:
@@ -211,7 +219,7 @@ def load(start: Path | None = None, strict: bool = True) -> dict:
     cfg = copy.deepcopy(DEFAULTS)
     path = config_path(repo)
     if path.exists():
-        cfg = merge(cfg, tomllib.loads(path.read_text()))
+        cfg = merge(cfg, tomllib.loads(path.read_text(encoding="utf-8")))
     try:
         named = profile(cfg.get("journal"), repo)
     except SystemExit as e:

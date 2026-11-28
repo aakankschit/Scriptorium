@@ -50,7 +50,7 @@ def row(key: str) -> dict:
 
 
 def meta_of(path: Path) -> dict:
-    return yaml.safe_load(path.read_text())
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -65,7 +65,9 @@ def test_the_personal_folder_is_in_the_authors_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     assert config.personal_journals_dir() == tmp_path / "xdg" / "scriptorium" / "journals"
     monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.delenv("APPDATA", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     assert config.personal_journals_dir() == tmp_path / "home" / ".config" / "scriptorium" / "journals"
 
 
@@ -513,7 +515,7 @@ def quarto_stood_in(paper, personal, tmp_path, monkeypatch):
 
     def run_quarto(folder, doc, args, python):
         folder = Path(folder)
-        meta = yaml.safe_load((folder / args[args.index("--metadata-file") + 1]).read_text())
+        meta = meta_of(folder / args[args.index("--metadata-file") + 1])
         runs["quarto"].append((doc, args[1], meta.get("keep-tex", False), meta["latex-auto-install"]))
         assert (folder / "_extensions" / "scriptorium" / "jmadeup" / "_extension.yml").is_file()
         out = folder / "_output"

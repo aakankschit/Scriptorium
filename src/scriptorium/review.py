@@ -145,10 +145,11 @@ def read_at(commit: str | None):
     def reader(path: Path) -> str | None:
         if not commit:
             try:
-                return path.read_text(errors="ignore")
+                return path.read_text(errors="ignore", encoding="utf-8")
             except OSError:
                 return None
-        r = subprocess.run(["git", "show", f"{commit}:{path.as_posix()}"], capture_output=True, text=True)
+        r = subprocess.run(["git", "show", f"{commit}:{path.as_posix()}"], capture_output=True, text=True,
+                           encoding="utf-8" if sys.platform == "win32" else None)
         return r.stdout if r.returncode == 0 else None
     return reader
 
@@ -1435,8 +1436,8 @@ def plain_diff(base: str, repo: Path, cfg: dict, root: Path, docs: list[Path], r
     pdf = work / "diff" / f"plain-{key}.pdf"
     meta = pdf.with_suffix(".json")
     if not rebuild and pdf.exists() and meta.exists():
-        print(f"  reusing the diff built {json.loads(meta.read_text())['built']} (nothing has changed since)")
-        return {**json.loads(meta.read_text()), "pdf": pdf, "reused": True}
+        print(f"  reusing the diff built {json.loads(meta.read_text(encoding="utf-8"))['built']} (nothing has changed since)")
+        return {**json.loads(meta.read_text(encoding="utf-8")), "pdf": pdf, "reused": True}
 
     new: dict[str, tuple[Path, Path]] = {}
     engine = None
@@ -1464,7 +1465,7 @@ def plain_diff(base: str, repo: Path, cfg: dict, root: Path, docs: list[Path], r
     info = {"key": key, "label": b["label"], "tag": tag, "base_commit": b["commit"], "dirty": dirty,
             "added": counts["added"], "deleted": counts["deleted"], "documents": counts["documents"],
             "tex_errors": counts["tex_errors"][:3], "built": datetime.now().isoformat(timespec="seconds")}
-    meta.write_text(json.dumps(info, indent=1) + "\n")
+    meta.write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     for old in sorted(pdf.parent.glob("plain-*.pdf"), key=lambda p: p.stat().st_mtime)[:-8]:
         old.unlink(missing_ok=True)   # keep the last few
         old.with_suffix(".json").unlink(missing_ok=True)

@@ -99,7 +99,7 @@ def headings_at(path: str, line: int) -> list[str] | None:
     """The headings (level 1 to 3) a line sits under, outermost first, skipping code
     blocks. None when the line is in the file's YAML front matter."""
     try:
-        lines = Path(path).read_text(errors="ignore").splitlines()
+        lines = Path(path).read_text(errors="ignore", encoding="utf-8").splitlines()
     except OSError:
         return []
     start = 0
@@ -429,7 +429,7 @@ def write_round(p: Paper, rd: Path, data: dict, *, diff: bool, docx: bool, autho
     registry = sends.load_registry(p.reviews_dir)
     t = Target("round", [(rd, data)], sends.round_send(r, registry["sends"]), registry)
     has_diff = bool(out["diff"] or (not diff and r.get("diff") and (rd / "diff.pdf").exists()))
-    out["md"].write_text(markdown(t, p.title, p.repo, p.reviews_dir, p.docs, "diff.pdf" if has_diff else None))
+    out["md"].write_text(markdown(t, p.title, p.repo, p.reviews_dir, p.docs, "diff.pdf" if has_diff else None), encoding="utf-8")
     out["target"] = t
     if not has_diff:
         out["diff"] = None
@@ -462,7 +462,7 @@ def write_send(p: Paper, t: Target, *, diff: bool, docx: bool, rebuild: bool) ->
         review.mark_diff(pl["pdf"], datas, out["diff"], pl["label"])
         diff_name = out["diff"].name
     combined = Target("send", [(rd, d) for (rd, _), d in zip(t.rounds, datas)], t.send, t.registry)
-    out["md"].write_text(markdown(combined, p.title, p.repo, p.reviews_dir, p.docs, diff_name))
+    out["md"].write_text(markdown(combined, p.title, p.repo, p.reviews_dir, p.docs, diff_name), encoding="utf-8")
     out["target"] = combined
     if docx:
         out["docx"] = to_docx(out["md"], p.reviews_dir / f"{stem}.docx", p.work)

@@ -35,6 +35,7 @@ import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 
 from . import __version__
 from .config import PACKAGE_DATA, find_repo
@@ -42,8 +43,8 @@ from .config import PACKAGE_DATA, find_repo
 ANSWERS = ".copier-answers.yml"
 # What the template's scriptorium.toml says above its `python` line, and what goes
 # there instead when `new --python` names another Python (or none yet).
-UV_COMMENT = ("# The interpreter Quarto runs figure cells with: this paper's own environment,\n"
-              "# made from pyproject.toml by `uv sync`.\n")
+UV_COMMENT = ("# The interpreter Quarto runs figure cells with: `uv sync` builds this paper's\n"
+              "# .venv from pyproject.toml, and `uv` selects it on every platform.\n")
 OTHER_PYTHON_COMMENT = ("# The interpreter Quarto runs figure cells with: `scriptorium env` says which it is\n"
                         "# and what it lacks, and `scriptorium env use` names another.\n")
 BUNDLED = PACKAGE_DATA  # holds copier.yml, questions.yml and template/
@@ -69,7 +70,12 @@ def installed_from() -> tuple[str, str | None] | None:
         src = url if url.startswith("git+") or url.endswith(".git") else f"git+{url}"
         return src, vcs.get("commit_id")
     if url.startswith("file://"):
-        path = Path(unquote(urlparse(url).path))
+        parsed = urlparse(url)
+        if sys.platform == "win32":
+            location = f"//{parsed.netloc}{parsed.path}" if parsed.netloc else parsed.path
+            path = Path(url2pathname(location))
+        else:
+            path = Path(unquote(parsed.path))
         if (path / "copier.yml").exists() and is_git_root(path):
             return str(path), None
     return None
@@ -155,6 +161,7 @@ def git_identity() -> dict[str, str]:
     out = {}
     for key, answer in (("user.name", "author_name"), ("user.email", "author_email")):
         r = subprocess.run(["git", "config", "--get", key], capture_output=True, text=True,
+                           encoding="utf-8" if sys.platform == "win32" else None,
                            stdin=subprocess.DEVNULL) if shutil.which("git") else None
         if r and r.returncode == 0 and r.stdout.strip():
             out[answer] = r.stdout.strip()
@@ -178,13 +185,13 @@ def read_answers(repo: Path) -> dict:
     path = repo / ANSWERS
     if not path.exists():
         return {}
-    return yaml.safe_load(path.read_text()) or {}
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
 def record_commit(path: Path, commit: str) -> None:
     """Write `_commit` as a quoted YAML string so all-digit or numeric-looking SHAs stay strings."""
     line = f"_commit: {json.dumps(commit)}"
-    path.write_text(re.sub(r"^_commit:.*$", lambda _: line, path.read_text(), count=1, flags=re.M))
+    path.write_text(re.sub(r"^_commit:.*$", lambda _: line, path.read_text(encoding="utf-8"), count=1, flags=re.M), encoding="utf-8")
 
 
 def run(cmd: list[str], cwd: Path, env: dict | None = None) -> bool:
@@ -196,7 +203,8 @@ def run(cmd: list[str], cwd: Path, env: dict | None = None) -> bool:
 
 
 def git_quiet(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          encoding="utf-8" if sys.platform == "win32" else None)
 
 
 def template_questions(src: str, ref: str | None) -> dict:
@@ -212,7 +220,7 @@ def template_questions(src: str, ref: str | None) -> dict:
             return yaml.safe_load(shown.stdout) or {}
     for candidate in (path / rel, path / "questions.yml", BUNDLED / "questions.yml"):
         if candidate.is_file():
-            return yaml.safe_load(candidate.read_text()) or {}
+            return yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
     return {}
 
 
@@ -355,8 +363,8 @@ def cmd_new(a) -> int:
         wrote = pyenv.set_python(dst, a.python)
         # the template's comment on that line describes the .venv, which this paper does not use
         settings = dst / "scriptorium.toml"
-        text = settings.read_text()
-        settings.write_text(text.replace(UV_COMMENT, OTHER_PYTHON_COMMENT, 1))
+        text = settings.read_text(encoding="utf-8")
+        settings.write_text(text.replace(UV_COMMENT, OTHER_PYTHON_COMMENT, 1), encoding="utf-8")
         say(f"python = {json.dumps(wrote)} in scriptorium.toml" if wrote else
             "no Python named in scriptorium.toml: it is chosen automatically until you name one")
         a.no_sync = True

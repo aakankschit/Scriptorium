@@ -300,7 +300,7 @@ def _read(path: str, buffers: dict[str, str] | None = None) -> str | None:
     if text is not None:
         return text
     try:
-        return Path(path).read_text(errors="replace")
+        return Path(path).read_text(errors="replace", encoding="utf-8")
     except OSError:
         return None
 

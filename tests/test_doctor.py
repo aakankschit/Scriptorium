@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -102,13 +103,15 @@ def test_files_committed_before_their_lfs_rule_are_found(repo, capsys):
 
 def test_resolve_python(tmp_path):
     assert config.resolve_python(tmp_path, ".venv/bin/python") == str(tmp_path / ".venv/bin/python")
-    assert config.resolve_python(tmp_path, "/usr/bin/python3") == "/usr/bin/python3"
+    outside = tmp_path.parent / "system" / "python3"
+    assert config.resolve_python(tmp_path, outside.as_posix()) == str(outside)
     assert config.resolve_python(tmp_path, "python3") == "python3"
     assert config.resolve_python(tmp_path, "~/env/bin/python") == str(Path.home() / "env/bin/python")
 
 
 @pytest.mark.parametrize("installed", [True, False], ids=["found", "missing"])
 def test_paper_render_tools(tmp_path, monkeypatch, installed):
+    monkeypatch.setattr(doctor, "sys", SimpleNamespace(platform="darwin"))
     (tmp_path / "scriptorium.toml").write_text('root = "manuscript.qmd"\n')
     (tmp_path / "manuscript.qmd").write_text("A paper.\n")
     cfg = config.load(tmp_path)

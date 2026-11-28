@@ -50,6 +50,15 @@ def no_zotero(monkeypatch) -> None:
     monkeypatch.setenv("SCRIPTORIUM_ZOTERO", NO_ZOTERO)
 
 
+@pytest.fixture(autouse=True)
+def git_line_endings(monkeypatch) -> None:
+    if os.name == "nt":
+        # The same Git snapshots, independent of Git for Windows' install options.
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", "false")
+
+
 @pytest.fixture(scope="session")
 def kernel_python() -> str:
     from scriptorium import texdiff

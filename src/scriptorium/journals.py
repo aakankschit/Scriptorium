@@ -54,6 +54,8 @@ from pathlib import Path
 
 from . import config as kitconfig
 from . import formats
+from . import texdiff
+from ._fs import is_link_or_junction, unlink_or_rmtree
 
 KEY = re.compile(r"[a-z0-9][a-z0-9_-]*")
 ON_GITHUB = re.compile(r"[A-Za-z0-9][\w.-]*/[\w.-]+(@[\w./-]+)?")
@@ -71,7 +73,7 @@ def paper(start: Path | None = None) -> dict:
     repo = kitconfig.find_repo(start)
     path = kitconfig.config_path(repo)
     try:
-        raw = tomllib.loads(path.read_text()) if path.exists() else {}
+        raw = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except tomllib.TOMLDecodeError as e:
         raise SystemExit(f"error: {path.name} does not parse ({e})") from e
     journal = raw.get("journal") if isinstance(raw.get("journal"), str) and raw.get("journal") else None
@@ -197,8 +199,8 @@ def fetch_extension(spec: str, scratch: Path) -> Path:
     if not shutil.which("quarto"):
         raise SystemExit("error: quarto was not found on the PATH (https://quarto.org)")
     scratch.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run(["quarto", "add", spec, "--no-prompt"], cwd=scratch, capture_output=True, text=True,
-                       timeout=600, stdin=subprocess.DEVNULL)
+    r = subprocess.run([texdiff.quarto_command(), "add", spec, "--no-prompt"], cwd=scratch,
+                       capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
     if r.returncode != 0 or not (scratch / "_extensions").is_dir():
         log = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", r.stdout + r.stderr)
         raise SystemExit(f"error: `quarto add {spec}` brought no extension:\n{log[-1500:]}")
@@ -303,7 +305,7 @@ def add(*, acs: str | None = None, rsc: str | None = None, file: str | Path | No
             "extends": "acs", "name": name or j["name"], "short_name": short_name or j["name"],
             "publisher": PUBLISHERS["acs"], "checked": False,
         }, {"kind": "achemso", "code": j["code"], "manuscript_types": j["types"] or ["article"],
-            "number_sections": j["numbered"]}))
+            "number_sections": j["numbered"]}), encoding="utf-8")
     elif rsc:
         title = re.sub(r"\s+", " ", rsc).strip()
         key = key or slug(title)
@@ -316,7 +318,7 @@ def add(*, acs: str | None = None, rsc: str | None = None, file: str | Path | No
             "journals share. The journal's own part of the author guidelines was not read.",
         ], {"extends": "rsc", "name": name or title, "short_name": short_name or title,
             "publisher": PUBLISHERS["rsc"], "checked": False},
-            {"kind": "rsc", "manuscript_types": ["article"], "number_sections": True}))
+            {"kind": "rsc", "manuscript_types": ["article"], "number_sections": True}), encoding="utf-8")
         notes.append("the layout is Scriptorium's own RSC-style one, the same for every RSC journal. Its headings "
                      f"are numbered (`number_sections` in {dest}): RSC typesets an accepted article again in its "
                      f"house style, so that is yours to choose. {title}'s own part of the author guidelines was not "
@@ -340,7 +342,7 @@ def add(*, acs: str | None = None, rsc: str | None = None, file: str | Path | No
             key = key or slug(ext["name"])
             dest = _free_key(key, replace)
             kept = dest.with_suffix("")   # <key>/ beside <key>.toml: the extension, as Quarto lays one out
-            shutil.rmtree(kept, ignore_errors=True)
+            unlink_or_rmtree(kept)
             shutil.copytree(ext["dir"], kept / "_extensions" / ext["id"], symlinks=False)
             title = name or ext["title"]
             dest.write_text(_definition_text([
@@ -349,7 +351,7 @@ def add(*, acs: str | None = None, rsc: str | None = None, file: str | Path | No
                 "this file. The figure sizes are the `generic` profile's until the journal's are written here",
                 "(figure.single_column_cm = 8.5, and so on).",
             ], {"extends": "generic", "name": title, "short_name": short_name or title, "checked": False},
-                {"kind": "quarto", "extension": ext["id"], "to": to, "folder": key}))
+                {"kind": "quarto", "extension": ext["id"], "to": to, "folder": key}), encoding="utf-8")
         notes += ["a Quarto extension runs code of its own (its filters) whenever the paper is rendered with it: "
                   "keep only extensions you trust",
                   f"the figure sizes are the `generic` profile's: write the journal's own into {dest}"]
@@ -378,8 +380,8 @@ def remove(key: str, start: Path | None = None) -> dict:
     removed = [str(dest)]
     dest.unlink()
     kept = dest.with_suffix("")
-    if kept.is_dir() and not kept.is_symlink():
-        shutil.rmtree(kept)
+    if kept.is_dir() or is_link_or_junction(kept):
+        unlink_or_rmtree(kept)
         removed.append(str(kept))
     p = paper(start)
     notes = ([f"this paper still names it (`journal = \"{key}\"` in {p['path'].name}): choose another with "

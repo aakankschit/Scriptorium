@@ -21,6 +21,7 @@ import standins
 from scriptorium import config, doctor, run_cell, server
 from test_server import Client
 
+ENV_PYTHON = standins.ENV_PYTHON
 JUPYTER = ["ipykernel", "nbclient", "nbformat", "pyyaml"]
 RESULTS = """\
 # Results
@@ -63,6 +64,8 @@ def figpaper(tmp_path, monkeypatch) -> Path:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("APPDATA", raising=False)
     monkeypatch.setenv("SCRIPTORIUM_CONDA", str(tmp_path / "no-conda"))
     for var in ("CONDA_EXE", "MAMBA_EXE", "VIRTUAL_ENV", "CONDA_PREFIX"):
         monkeypatch.delenv(var, raising=False)
@@ -94,7 +97,7 @@ def client(figpaper):
 def test_paper_open_carries_the_environment_without_running_it(client, figpaper):
     info = client.result("paper.open")
     env = info["env"]
-    assert info["python"] == env["python"] == str(figpaper.resolve() / ".venv/bin/python")
+    assert info["python"] == env["python"] == str(figpaper.resolve() / ".venv" / ENV_PYTHON)
     assert re.fullmatch(r"Python 3\.\d+ · \.venv \(uv\)", env["label"])
     assert (env["kind"], env["source"], env["exists"], env["cells"], env["checked"], env["ok"]) == \
         ("uv", "auto", True, True, False, None)
@@ -106,11 +109,11 @@ def test_env_current_runs_the_interpreter_and_says_what_is_missing(client, figpa
     assert env["missing"] == {"render": JUPYTER, "figures": []}
     assert env["problem"] == ("This environment lacks ipykernel, nbclient, nbformat and pyyaml, "
                               "which Quarto needs to run the paper's Python cells.")
-    assert env["fix"]["command"] == "uv pip install --python .venv/bin/python ipykernel nbclient nbformat pyyaml"
+    assert env["fix"]["command"] == f"uv pip install --python .venv/{ENV_PYTHON} ipykernel nbclient nbformat pyyaml"
     assert env["trouble"] == "lacks 4 packages"
     # the same fix as the app would run it, when uv is there to run: by full paths, with no shell
     run = env["fix"]["run"]
-    assert run is None or run[0][1:] == ["pip", "install", "--python", str(figpaper.resolve() / ".venv/bin/python"), *JUPYTER]
+    assert run is None or run[0][1:] == ["pip", "install", "--python", str(figpaper.resolve() / ".venv" / ENV_PYTHON), *JUPYTER]
     assert client.result("env.current", check=False)["checked"] is False
 
 
@@ -118,16 +121,16 @@ def test_env_list_and_env_set_choose_another_environment(client, figpaper):
     standins.make_venv(figpaper / "venv", packages=[*JUPYTER, "matplotlib"])
     listed = client.result("env.list")
     paper_rows = listed["groups"][0]["envs"]
-    assert [(r["name"], r["setting"], r["current"]) for r in paper_rows] == [(".venv", "uv", True), ("venv", "venv/bin/python", False)]
+    assert [(r["name"], r["setting"], r["current"]) for r in paper_rows] == [(".venv", "uv", True), ("venv", f"venv/{ENV_PYTHON}", False)]
     assert listed["source"] == "auto"
 
     chosen = client.result("env.set", python=paper_rows[1]["setting"])
     assert (chosen["kind"], chosen["name"], chosen["source"], chosen["ok"]) == ("venv", "venv", "setting", True)
-    assert (figpaper / "scriptorium.toml").read_text() == 'root = "manuscript.qmd"\npython = "venv/bin/python"\n'
-    assert client.result("paper.open")["python"] == str(figpaper.resolve() / "venv/bin/python")
+    assert (figpaper / "scriptorium.toml").read_text() == f'root = "manuscript.qmd"\npython = "venv/{ENV_PYTHON}"\n'
+    assert client.result("paper.open")["python"] == str(figpaper.resolve() / "venv" / ENV_PYTHON)
 
     # an interpreter picked as a file is written in the form that travels; nothing goes back to automatic
-    assert client.result("env.set", python=str(figpaper / ".venv/bin/python"))["setting"] == "uv"
+    assert client.result("env.set", python=str(figpaper / ".venv" / ENV_PYTHON))["setting"] == "uv"
     back = client.result("env.set", python="")
     assert (back["source"], back["setting"]) == ("auto", None)
     assert (figpaper / "scriptorium.toml").read_text() == 'root = "manuscript.qmd"\n'
@@ -138,16 +141,18 @@ def test_checking_a_chosen_python_does_not_hold_up_the_papers_other_requests(cli
     """env.set runs the interpreter it wrote down, which can take seconds to answer. Only the
     writing waits its turn at the paper, so a quick request sent meanwhile is answered first."""
     started = tmp_path / "probe-started"
-    slow = figpaper / "slow" / "bin" / "python"
-    slow.parent.mkdir(parents=True)
-    slow.write_text(f'#!/bin/sh\ntouch "{started}"\nsleep 3\nexec "{figpaper / ".venv/bin/python"}" "$@"\n')
-    slow.chmod(0o755)
+    slow = figpaper / "slow"
+    standins.make_venv(slow)
+    (standins.site_packages(slow) / "sitecustomize.py").write_text(
+        "import time\nfrom pathlib import Path\n"
+        f"Path({str(started)!r}).touch()\ntime.sleep(3)\n", encoding="utf-8")
+    setting = f"slow/{ENV_PYTHON}"
 
     def send(rid: int, method: str, **params) -> None:
         client.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) + "\n")
         client.proc.stdin.flush()
 
-    send(101, "env.set", python="slow/bin/python")
+    send(101, "env.set", python=setting)
     deadline = time.monotonic() + 60
     while not started.exists():
         assert time.monotonic() < deadline, "the chosen Python was never run"
@@ -155,8 +160,8 @@ def test_checking_a_chosen_python_does_not_hold_up_the_papers_other_requests(cli
     send(102, "fig.list", file="sections/_results.qmd")
     first, second = client.read(), client.read()
     assert (first["id"], second["id"]) == (102, 101)
-    assert len(first["result"]) == 4 and second["result"]["setting"] == "slow/bin/python"
-    assert (figpaper / "scriptorium.toml").read_text() == 'root = "manuscript.qmd"\npython = "slow/bin/python"\n'
+    assert len(first["result"]) == 4 and second["result"]["setting"] == setting
+    assert (figpaper / "scriptorium.toml").read_text() == f'root = "manuscript.qmd"\npython = "{setting}"\n'
 
 
 # ---------------------------------------------------------------------------
@@ -177,7 +182,7 @@ def test_fig_run_draws_the_cell_with_the_papers_python(client, figpaper):
     assert res["images"] == [".scriptorium/preview/fig-line.png"]
     assert (figpaper / res["images"][0]).read_bytes().startswith(b"\x89PNG")
     assert (res["label"], res["slow"], res["limit_seconds"]) == ("fig-line", False, 10.0)
-    assert res["python"] == str(figpaper.resolve() / ".venv/bin/python")
+    assert res["python"] == str(figpaper.resolve() / ".venv" / ENV_PYTHON)
     assert isinstance(res["seconds"], float) and "error" not in res
     # the server went on working in the paper's folder
     assert Path(client.result("ping")["cwd"]) == figpaper.resolve()
@@ -215,9 +220,10 @@ def test_a_python_without_matplotlib_says_so_in_the_tail(client, figpaper):
     res = client.result("fig.run", file="sections/_results.qmd", label="fig-line")
     assert res["error"] == "cell failed" and "No module named 'matplotlib'" in res["tail"]
     # and a Python that is not there at all is an answer, not a crash
-    client.result("env.set", python="/opt/gone/bin/python3")
+    missing = figpaper.parent / "gone" / ENV_PYTHON
+    client.result("env.set", python=missing.as_posix())
     res = client.result("fig.run", file="sections/_results.qmd", label="fig-line")
-    assert (res["error"], res["exit"]) == ("cell failed", 127) and "/opt/gone/bin/python3" in res["tail"]
+    assert (res["error"], res["exit"]) == ("cell failed", 127) and str(missing) in res["tail"]
 
 
 def test_fig_run_refuses_what_it_cannot_find(client, figpaper):
@@ -256,7 +262,7 @@ def test_doctor_knows_a_paper_without_cells(client, figpaper):
 # ---------------------------------------------------------------------------
 
 def cli(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-m", "scriptorium", *args], capture_output=True, text=True, env=dict(os.environ))
+    return subprocess.run([sys.executable, "-m", "scriptorium", *args], capture_output=True, encoding="utf-8")
 
 
 def test_fig_run_prints_one_json_line(figpaper):
@@ -269,7 +275,8 @@ def test_fig_run_prints_one_json_line(figpaper):
     assert Path(res["figures"][0]).exists()
     # --out is taken from the paper's folder, and printed as given
     r = cli("fig", "run", "sections/_results.qmd", "fig-line", "--out", "shots/line.png", "--dpi", "72")
-    assert json.loads(r.stdout)["figures"] == ["shots/line.png"] and (figpaper / "shots/line.png").exists()
+    assert [Path(f) for f in json.loads(r.stdout)["figures"]] == [Path("shots/line.png")]
+    assert (figpaper / "shots/line.png").exists()
 
 
 def test_fig_run_on_a_failing_cell_keeps_its_exit_code_and_streams(figpaper):
@@ -311,8 +318,9 @@ def test_doctor_prints_as_before_and_keeps_what_it_found(figpaper, capsys):
     assert any(ln.startswith("  note  not a git repository") for ln in lines)
     # the Python's line names the environment, what it lacks and the command that adds it
     python = next(ln for ln in lines if "ipykernel" in ln)
-    assert re.match(r"  FIX   Python 3\.\d+ · \.venv \(uv\) \(.*/\.venv/bin/python\): This environment lacks ipykernel", python)
-    assert python.endswith("(`uv pip install --python .venv/bin/python ipykernel nbclient nbformat pyyaml`)")
+    expected = re.escape(str(figpaper.resolve() / ".venv" / ENV_PYTHON))
+    assert re.match(rf"  FIX   Python 3\.\d+ · \.venv \(uv\) \({expected}\): This environment lacks ipykernel", python)
+    assert python.endswith(f"(`uv pip install --python .venv/{ENV_PYTHON} ipykernel nbclient nbformat pyyaml`)")
     fixes = sum(ln.startswith("  FIX   ") for ln in lines)
     assert (r.returncode, lines[-2:]) == (1, ["", f"{fixes} thing(s) to fix"])
 

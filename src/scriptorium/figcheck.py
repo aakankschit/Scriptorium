@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     elif not pdf.exists():
         warns.append(f"no PDF at {pdf}; render first (or pass --pdf)")
     if tex.exists():
-        t = tex.read_text(errors="ignore")
+        t = tex.read_text(errors="ignore", encoding="utf-8")
         bad = sorted(set(re.findall(r"\?@[\w-]+", t)))
         if bad:
             errors.append(f"unresolved cross-references in {tex.name}: {', '.join(bad)}")
@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     now = {lab: i + 1 for i, lab in enumerate(order)}
     state = repo / cfg["work_dir"] / "figures.json"
     if state.exists():
-        before = json.loads(state.read_text())
+        before = json.loads(state.read_text(encoding="utf-8"))
         moved = [f"{lab}: Fig. {before[lab]} -> Fig. {now[lab]}" for lab in order
                  if lab in before and before[lab] != now[lab]]
         added = [lab for lab in order if lab not in before]
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
         if gone:
             warns.append("figures removed: " + ", ".join(gone))
     state.parent.mkdir(exist_ok=True)
-    state.write_text(json.dumps(now, indent=1))
+    state.write_text(json.dumps(now, indent=1), encoding="utf-8")
     info.append(f"{len(order)} figure labels in the main document")
 
     # 4. exports: size, dpi, staleness
@@ -111,7 +111,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
                 labels_in_cells[c.label] = c
     exports = repo / cfg["work_dir"] / "exports"
     for side in sorted(exports.glob("*.json")) if exports.exists() else []:
-        meta = json.loads(side.read_text())
+        meta = json.loads(side.read_text(encoding="utf-8"))
         lab = meta["label"]
         if widths and not any(abs(meta["width_cm"] - w) <= 0.3 for w in widths):
             warns.append(f"{lab}: {meta['width_cm']} cm wide; journal columns are {widths} cm")

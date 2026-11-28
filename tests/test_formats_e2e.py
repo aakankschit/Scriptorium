@@ -150,7 +150,7 @@ def journal_paper(kernel_python, tmp_path_factory) -> Path:
     root.write_text(root.read_text().replace("date: today\n",
                                              "date: today\ngraphical-abstract: figures/fig-example\n", 1))
     toml = paper / "scriptorium.toml"
-    toml.write_text(toml.read_text().replace('python = ".venv/bin/python"', f'python = "{kernel_python}"'))
+    toml.write_text(toml.read_text().replace('python = "uv"', f'python = "{Path(kernel_python).as_posix()}"'))
     git(paper, "init", "-q", "-b", "main")
     for key, value in (("user.name", "Mira K. Solberg"), ("user.email", "mira.solberg@example.org")):
         git(paper, "config", key, value)

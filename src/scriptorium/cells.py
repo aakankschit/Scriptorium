@@ -39,7 +39,7 @@ class Cell:
 
 
 def cells(path: str | Path) -> list[Cell]:
-    lines = Path(path).read_text(errors="ignore").splitlines()
+    lines = Path(path).read_text(errors="ignore", encoding="utf-8").splitlines()
     out: list[Cell] = []
     divs: list[tuple[int, str | None]] = []
     i = 0
@@ -77,7 +77,7 @@ def figure_labels(path: str | Path) -> list[tuple[str, int]]:
     """Every figure label defined in the file, in order, with its line."""
     found: list[tuple[str, int]] = []
     in_code = False
-    for n, line in enumerate(Path(path).read_text(errors="ignore").splitlines(), 1):
+    for n, line in enumerate(Path(path).read_text(errors="ignore", encoding="utf-8").splitlines(), 1):
         if line.lstrip().startswith("```"):
             in_code = not in_code
             continue

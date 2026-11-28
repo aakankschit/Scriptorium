@@ -51,6 +51,7 @@ from . import __version__
 from . import config as kitconfig
 from . import ledger as L
 from . import texdiff
+from ._fs import link_file
 from .project import INCLUDE_RE, output_dir, walk_includes
 
 REGISTRY = "sends.json"
@@ -66,7 +67,8 @@ DIFF_LEGEND = ("Changes since {base}, the version {who} read: added text blue, d
 # ---------------------------------------------------------------------------
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
-    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True,
+                       encoding="utf-8" if sys.platform == "win32" else None)
     if r.returncode != 0:
         if check:
             raise SystemExit(f"git {' '.join(args)} failed: {r.stderr.strip()}")
@@ -93,7 +95,7 @@ def root_document(cfg: dict, repo: Path, explicit: str | None = None) -> Path:
     if (repo / "manuscript.qmd").exists():
         return (repo / "manuscript.qmd").resolve()
     for p in sorted(repo.glob("*.qmd")):
-        if not p.name.startswith("_") and INCLUDE_RE.search(p.read_text(errors="ignore")):
+        if not p.name.startswith("_") and INCLUDE_RE.search(p.read_text(errors="ignore", encoding="utf-8")):
             return p.resolve()
     return (repo / "manuscript.qmd").resolve()
 
@@ -131,7 +133,7 @@ def paper_title(repo: Path, root: Path) -> str:
 
 def front_matter(path: Path) -> dict:
     import yaml
-    text = path.read_text(errors="ignore") if path.exists() else ""
+    text = path.read_text(errors="ignore", encoding="utf-8") if path.exists() else ""
     m = re.match(r"^---\s*\n(.*?)\n---\s*$", text, re.S | re.M)
     try:
         return (yaml.safe_load(m.group(1)) if m else None) or {}
@@ -142,7 +144,7 @@ def front_matter(path: Path) -> dict:
 def yaml_file(path: Path) -> dict:
     import yaml
     try:
-        data = yaml.safe_load(path.read_text()) if path.exists() else None
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None
     except yaml.YAMLError:
         data = None
     return data if isinstance(data, dict) else {}
@@ -201,7 +203,7 @@ def named(ini: str, people: dict) -> str:
 def paper_slug(repo: Path) -> str:
     answers = repo / ".copier-answers.yml"
     if answers.exists():
-        m = re.search(r"^slug:\s*['\"]?([a-z0-9][a-z0-9-]*)", answers.read_text(), re.M)
+        m = re.search(r"^slug:\s*['\"]?([a-z0-9][a-z0-9-]*)", answers.read_text(encoding="utf-8"), re.M)
         if m:
             return m.group(1)
     return re.sub(r"[^a-z0-9]+", "-", repo.name.lower()).strip("-") or "paper"
@@ -221,7 +223,8 @@ def unsent_changes(repo: Path, reviews_dir: Path, docs: list[Path]) -> list[str]
     the last commit (the ledger under reviews/ aside, as it is not the text) and
     included sources git does not track at all."""
     r = subprocess.run(["git", "status", "--porcelain", "-z", "--untracked-files=no", "--", ".",
-                        *not_reviews(repo, reviews_dir)], cwd=repo, capture_output=True, text=True)
+                        *not_reviews(repo, reviews_dir)], cwd=repo, capture_output=True, text=True,
+                       encoding="utf-8" if sys.platform == "win32" else None)
     if r.returncode != 0:
         raise SystemExit(f"git status failed: {r.stderr.strip()}")
     out, entries = [], iter(r.stdout.split("\0"))
@@ -243,7 +246,8 @@ def worktree_state(repo: Path, reviews_dir: Path) -> dict[str, str]:
     """Every changed or untracked (not ignored) file outside the reviews folder, with
     a hash of its content, so a file a render rewrites shows as changed."""
     r = subprocess.run(["git", "status", "--porcelain", "-z", "--untracked-files=all", "--", ".",
-                        *not_reviews(repo, reviews_dir)], cwd=repo, capture_output=True, text=True)
+                        *not_reviews(repo, reviews_dir)], cwd=repo, capture_output=True, text=True,
+                       encoding="utf-8" if sys.platform == "win32" else None)
     out = {}
     for e in r.stdout.split("\0"):
         f = repo / e[3:]
@@ -266,7 +270,7 @@ def text_changed(repo: Path, old: str, new: str, reviews_dir: Path) -> bool:
 
 def load_registry(reviews_dir: Path) -> dict:
     p = reviews_dir / REGISTRY
-    data = json.loads(p.read_text()) if p.exists() else {"schema": 1, "sends": []}
+    data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"schema": 1, "sends": []}
     data.setdefault("sends", [])
     return data
 
@@ -274,7 +278,7 @@ def load_registry(reviews_dir: Path) -> dict:
 def save_registry(reviews_dir: Path, data: dict) -> None:
     reviews_dir.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=reviews_dir, prefix=".sends.", suffix=".json")
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=1, ensure_ascii=False)
         fh.write("\n")
     os.replace(tmp, reviews_dir / REGISTRY)
@@ -369,7 +373,7 @@ def render_at(commit: str, docs: list[Path], repo: Path, cache: Path, cfg: dict)
                 dest = wt / d / f.relative_to(repo / d)
                 if f.is_file() and not dest.exists():
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.symlink_to(f.resolve())
+                    link_file(f.resolve(), dest)
         for d in present:
             print(f"  no .tex was kept for {d.name} at {commit[:10]}; rendering it again (cells not run) ...", flush=True)
             tex, _ = texdiff.render(wt, wt / d.relative_to(repo), ["--no-execute", "-M", "echo:false"],

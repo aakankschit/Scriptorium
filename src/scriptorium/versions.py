@@ -65,6 +65,21 @@ def _tail(text: str, n: int = TAIL) -> str:
 def _stop(proc: subprocess.Popen) -> None:
     """End git and whatever it started (a hook, a signing program): politely first,
     so that git removes its lock files, then by force."""
+    if os.name == "nt":
+        with contextlib.suppress(OSError):
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            if proc.poll() is None:
+                with contextlib.suppress(OSError):
+                    proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.communicate(timeout=5)
+        return
     for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
         try:
             if hasattr(os, "killpg"):
@@ -97,10 +112,12 @@ def _call(repo: Path, *args: str, timeout: float, env: dict | None = None,
     """Run git in a process group of its own, with stdin closed (or `input`).
     None when it took longer than `timeout` seconds and was stopped."""
     full = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
+    group = ({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+             if os.name == "nt" else {"start_new_session": True})
     try:
         proc = subprocess.Popen(["git", *args], cwd=repo, env=full, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
-                                start_new_session=True)
+                                **group)
     except OSError as e:
         raise HistoryError(f"Cannot run git in {repo}: {e}") from None
     try:

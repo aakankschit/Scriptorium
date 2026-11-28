@@ -17,7 +17,7 @@ class Client:
     def __init__(self, paper: Path, command: list[str] | None = None, env: dict | None = None) -> None:
         command = command or [sys.executable, "-m", "scriptorium", "serve"]
         self.proc = subprocess.Popen([*command, "--paper", str(paper)], env=env,
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
         self.next_id = 0
         self.ready = self.read()
 
@@ -282,7 +282,7 @@ def test_ledger_set_saves_the_round_and_its_view(client, ledger):
     saved = json.loads((ledger / "comments.json").read_text())["comments"][1]
     assert (saved["status"], saved["response"]) == ("applied", "Reworded as suggested.")
     assert saved["updated"]
-    view = (ledger / "comments.md").read_text()
+    view = (ledger / "comments.md").read_text(encoding="utf-8")
     assert "| WJ1.02 |" in view and "**applied**" in view and "Reworded as suggested." in view
     assert client.result("ledger.rounds")[0]["open"] == 1
 
@@ -320,7 +320,7 @@ def test_ledger_locate_writes_the_new_places(client, ledger, paper):
 
 def test_the_cli_set_and_anchor_still_print_what_they_did(ledger, paper):
     run = lambda *args: subprocess.run([sys.executable, "-m", "scriptorium", "ledger", *args], cwd=paper,  # noqa: E731
-                                       capture_output=True, text=True)
+                                       capture_output=True, encoding="utf-8")
     assert run("set", "WJ1.01", "--status", "declined", "--kind", "wording").stdout.strip() == "WJ1.01: declined · wording"
     assert run("anchor", "WJ1.03", "--file", "sections/_intro.qmd", "--line", "3").stdout.strip() == \
         "WJ1.03 → sections/_intro.qmd:3"
