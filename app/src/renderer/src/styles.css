@@ -3092,6 +3092,64 @@ input:focus-visible {
 .export-form .dialog-text {
   margin: 0;
 }
+.import-review > form,
+.import-review-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.import-review-form {
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+}
+.import-review-form p {
+  margin: 0;
+}
+.review-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-raised);
+}
+.review-dropzone .button {
+  align-self: flex-start;
+}
+.review-dropzone.dragging {
+  border-color: var(--accent);
+  background: var(--selection);
+}
+.review-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--bg-raised);
+  color: var(--text-dim);
+  font-size: 12px;
+  user-select: text;
+}
+.review-summary strong {
+  color: var(--text);
+}
+.review-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5rem 5rem;
+  gap: 8px;
+}
+.review-target {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.review-import-row {
+  padding: 6px 14px;
+}
 .export-outcome {
   display: flex;
   flex-direction: column;

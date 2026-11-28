@@ -527,6 +527,17 @@ function registerIpc(): void {
     const session = await openPaper(event.sender, folder)
     return { info: session.info, backend: session.backend.status, renders: session.renderStates() }
   })
+  ipcMain.handle('review:pick-files', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Import Review',
+      message: 'Choose an annotated PDF, or the Word files returned by a coauthor',
+      properties: ['openFile' as const, 'multiSelections' as const],
+      filters: [{ name: 'Annotated PDF or Word', extensions: ['pdf', 'docx'] }],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths
+  })
   ipcMain.handle('fs:read', (event, rel: string) => sessionOf(event.sender).read(rel))
   ipcMain.handle('fs:write', (event, rel: string, text: string) => sessionOf(event.sender).write(rel, text))
   ipcMain.handle('fs:image', (event, rel: string) => sessionOf(event.sender).image(rel))

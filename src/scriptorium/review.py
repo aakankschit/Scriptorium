@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -63,9 +64,11 @@ import subprocess
 import sys
 import unicodedata
 import zipfile
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
 try:
@@ -649,16 +652,16 @@ def cmd_intake(a) -> int:
 
 # -- shared by every source ---------------------------------------------------
 
-def open_round(a, authors: list[str], dates: list[str], fallback_received: str) -> dict | None:
-    """Who the comments are from, their round number and folder. None if that
-    folder already holds a round (and --force was not given)."""
+def round_details(a, authors: list[str], dates: list[str], fallback_received: str) -> dict:
+    """Who the comments are from, their round number and folder."""
+    initials, reviewer = a.initials, a.reviewer
     if a.from_:
         root = (Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")).resolve()
         person = sends.coauthors(L.settings(), Path.cwd(), root).get(a.from_.upper()) or {}
-        a.initials = a.initials or a.from_
-        a.reviewer = a.reviewer or person.get("name")
-    reviewer = a.reviewer or next((x for x in authors if x), "") or a.initials or "Reviewer"
-    initials = (a.initials or initials_of(reviewer)).upper()
+        initials = initials or a.from_
+        reviewer = reviewer or person.get("name")
+    reviewer = reviewer or next((x for x in authors if x), "") or initials or "Reviewer"
+    initials = (initials or initials_of(reviewer)).upper()
     prior = [d for d in (L.load(p) for p in L.rounds(a.reviews_dir)) if d["round"]["initials"] == initials]
     rnd = a.round or (max((d["round"]["round"] for d in prior), default=0) + 1)
     prefix = f"{initials}{rnd}"
@@ -667,11 +670,18 @@ def open_round(a, authors: list[str], dates: list[str], fallback_received: str) 
     rd = a.reviews_dir / (a.name or f"{received}_{last}")
     if not a.name and (rd / "comments.json").exists() and L.load(rd)["round"]["prefix"] != prefix:
         rd = a.reviews_dir / f"{received}_{last}-r{rnd}"   # another round on the same day
+    return {"rd": rd, "prefix": prefix, "round": rnd, "reviewer": reviewer, "initials": initials,
+            "received": received}
+
+
+def open_round(a, authors: list[str], dates: list[str], fallback_received: str) -> dict | None:
+    """Return the round, or refuse to rebuild it without --force."""
+    target = getattr(a, "round_target", None) or round_details(a, authors, dates, fallback_received)
+    rd = target["rd"]
     if (rd / "comments.json").exists() and not a.force:
         print(f"error: {rd}/comments.json exists; pass --force to rebuild it", file=sys.stderr)
         return None
-    return {"rd": rd, "prefix": prefix, "round": rnd, "reviewer": reviewer, "initials": initials,
-            "received": received}
+    return target
 
 
 def number(items: list[dict], prefix: str) -> None:
@@ -749,20 +759,35 @@ def commit_known(commit: str) -> bool:
 
 # -- annotated PDFs -------------------------------------------------------------
 
+def pdf_build(doc) -> str | None:
+    if not len(doc):
+        return None
+    stamp = re.search(r"(?:scriptorium|manuscript-kit) build ([0-9a-f]{7,40}(?:\+dirty)?)", doc[0].get_text())
+    return stamp.group(1) if stamp else None
+
+
+def build_version(build: str | None) -> tuple[str | None, bool, bool]:
+    """The stamped SHA, whether its build was dirty, and whether git has it."""
+    if not build:
+        return None, False, False
+    sha = build.removesuffix("+dirty")
+    return sha, build.endswith("+dirty"), commit_known(sha)
+
+
 def intake_pdf(a, pdf: Path) -> int:
     doc = pymupdf.open(pdf)
     diff = diff_mode(doc) if a.diff == "auto" else a.diff == "on"
     if not a.commit:
-        stamp = re.search(r"(?:scriptorium|manuscript-kit) build ([0-9a-f]{7,40})(\+dirty)?", doc[0].get_text())
-        if stamp:
-            if stamp.group(2):
-                print(f"  stamped build {stamp.group(1)}+dirty: built from uncommitted text, so anchoring "
+        sha, dirty, known = build_version(pdf_build(doc))
+        if sha:
+            if dirty:
+                print(f"  stamped build {sha}+dirty: built from uncommitted text, so anchoring "
                       "against the working tree")
-            elif commit_known(stamp.group(1)):
-                a.commit = stamp.group(1)
+            elif known:
+                a.commit = sha
                 print(f"  stamped build {a.commit}: anchoring against the text the reviewer read")
             else:
-                print(f"  stamped build {stamp.group(1)} is not in this repository; anchoring against the working tree")
+                print(f"  stamped build {sha} is not in this repository; anchoring against the working tree")
     raws = read_annotations(doc, a.author)
     if not raws:
         print("no annotations found", file=sys.stderr)
@@ -781,7 +806,7 @@ def intake_pdf(a, pdf: Path) -> int:
     if pdf.resolve() != (rd / "annotated.pdf").resolve():
         shutil.copy2(pdf, rd / "annotated.pdf")
 
-    files = L.source_files(Path(a.root) if a.root else None)
+    files = L.source_files(getattr(a, "anchor_root", None) or (Path(a.root) if a.root else None))
     index = build_index(files, read_at(a.commit))
     furniture = page_furniture(doc)
     pages = [read_page(p, diff, furniture) for p in doc]
@@ -898,24 +923,38 @@ def text_files(send: dict | None, stem: str | None, root: Path) -> tuple[str, li
     return stem, walk_includes(src)
 
 
+def text_build(builds: set[str]) -> str | None:
+    if len(builds) > 1:
+        raise SystemExit("error: these files were made from different versions (" + ", ".join(sorted(builds))
+                         + "); take them in one at a time")
+    return next(iter(builds), None)
+
+
+def order_text_files(files: list[dict], send: dict | None, root: Path) -> None:
+    order = list(((send or {}).get("documents") or {}).keys())
+    for f in files:
+        f["stem"], f["src"] = text_files(send, f["stem"], root)
+    files.sort(key=lambda f: order.index(f["stem"]) if f["stem"] in order else len(order))
+    stems = [f["stem"] for f in files]
+    if len(set(stems)) < len(stems):
+        raise SystemExit("error: two of these files are copies of the same document (" + ", ".join(stems) + ")")
+
+
 def intake_text(a, got: dict) -> int:
     """A round from Word files or Google Docs: one per document of the paper (the
     manuscript, the SI), each comment and tracked change anchored to the source
     files of its own document, at the commit the copy was made from."""
     from . import wordfile
-    root = Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd")
+    root = getattr(a, "anchor_root", None) or (Path(a.root) if a.root else L.find_root() or Path("manuscript.qmd"))
     send = got.get("send")
     builds = got.get("builds") or set()
     commit, dirty = a.commit, False
     if not commit and builds:
-        if len(builds) > 1:
-            raise SystemExit("error: these files were made from different versions (" + ", ".join(sorted(builds))
-                             + "); take them in one at a time")
-        build = next(iter(builds))
-        sha, dirty = build.removesuffix("+dirty"), build.endswith("+dirty")
+        build = text_build(builds)
+        sha, dirty, known = build_version(build)
         if dirty:
             print(f"  stamped build {build}: made from uncommitted text, so anchoring against the working tree")
-        elif commit_known(sha):
+        elif known:
             commit = sha
             print(f"  stamped build {sha}: anchoring against the text the coauthor read")
         else:
@@ -925,13 +964,7 @@ def intake_text(a, got: dict) -> int:
     send = send or (sends.find_send(sends.load_registry(a.reviews_dir)["sends"], commit) if commit else None)
 
     files = got["files"]
-    order = list(((send or {}).get("documents") or {}).keys())
-    for f in files:
-        f["stem"], f["src"] = text_files(send, f["stem"], root)
-    files.sort(key=lambda f: order.index(f["stem"]) if f["stem"] in order else len(order))
-    stems = [f["stem"] for f in files]
-    if len(set(stems)) < len(stems):
-        raise SystemExit("error: two of these files are copies of the same document (" + ", ".join(stems) + ")")
+    order_text_files(files, send, root)
 
     items = []
     for k, f in enumerate(files):
@@ -955,7 +988,9 @@ def intake_text(a, got: dict) -> int:
     kept = []
     for f in files:
         name = f"{f['stem']}.docx"
-        (rd / name).write_bytes(f["data"])
+        destination = rd / name
+        if not getattr(a, "round_target", None) or not destination.exists() or not destination.samefile(f["original"]):
+            destination.write_bytes(f["data"])
         kept.append({"document": f["stem"], "file": name, "original": f["original"],
                      "sha256": hashlib.sha256(f["data"]).hexdigest(), **({"gdoc": f["gdoc"]} if f["gdoc"] else {})})
 
@@ -985,6 +1020,168 @@ def intake_text(a, got: dict) -> int:
         print(f"  {n} suggested edits (tracked changes), one per sentence: `ledger show` gives the sentence "
               "as sent and as suggested")
     return 0
+
+
+# -- Desktop inspection and intake --------------------------------------------
+
+def suggested_coauthor(people: dict, authors: list[str], sent: dict | None) -> str | None:
+    matches = set()
+    for author in filter(None, map(fold, authors)):
+        exact = {ini for ini, person in people.items()
+                 if author in (fold(person.get("name") or ""), fold(ini))}
+        candidates = exact or {ini for ini, person in people.items()
+                               if author in fold(person.get("name") or "").split()}
+        if len(candidates) == 1:
+            matches.update(candidates)
+    recipients = (sent or {}).get("to", [])
+    if len(recipients) == 1:
+        ini = recipients[0]
+        if ini in people or any(ini in (author.upper(), initials_of(author)) for author in authors):
+            return ini
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def matching_import(reviews_dir: Path, source: str, hashes: list[str], paths: list[Path]) -> tuple[Path, dict] | None:
+    """Find a round made from these same files, even if they were renamed or moved."""
+    incoming = {p.resolve() for p in paths}
+    for rd in reversed(L.rounds(reviews_dir)):
+        r = L.load(rd)["round"]
+        if r["source"] != source:
+            continue
+        saved = [r.get("pdf_sha256") or ""] if source == "pdf" else sorted(
+            f.get("sha256") or "" for f in r.get("files", []))
+        copies = [r.get("pdf")] if source == "pdf" else [f.get("file") for f in r.get("files", [])]
+        if saved == hashes or incoming == {(rd / name).resolve() for name in copies if name}:
+            return rd, r
+    return None
+
+
+def desktop_round(a, authors: list[str], dates: list[str], fallback_received: str) -> dict:
+    target = round_details(a, authors, dates, fallback_received)
+    # A prefix identifies an existing round even if this copy was annotated on a different day.
+    existing = L.find_round(a.reviews_dir, target["prefix"])
+    if existing:
+        target["rd"] = existing
+    else:
+        base = target["rd"]
+        n = 2
+        while (target["rd"] / "comments.json").exists():
+            target["rd"] = base.with_name(f"{base.name}-{n}")
+            n += 1
+    return target
+
+
+def inspect_sources(paths: list[Path], reviews_dir: Path, root: Path | None = None) -> dict:
+    """Describe the returned review files and the round they would create."""
+    if not paths:
+        raise SystemExit("error: choose one annotated PDF or one or more Word files")
+    for path in paths:
+        if not path.is_file():
+            raise SystemExit(f"error: no file {path}")
+    kinds = {path.suffix.lower() for path in paths}
+    if kinds != {".docx"} and (kinds != {".pdf"} or len(paths) != 1):
+        raise SystemExit("error: choose one annotated PDF or one or more Word files (.docx)")
+
+    root_path = (root or L.find_root() or Path("manuscript.qmd")).resolve()
+    people = sends.coauthors(L.settings(), Path.cwd(), root_path)
+    registry = sends.load_registry(reviews_dir)["sends"]
+    args = SimpleNamespace(reviews_dir=reviews_dir, root=str(root_path), from_=None, reviewer=None,
+                           initials=None, round=None, received=None, name=None)
+    source = paths[0].suffix.lower()[1:]
+    if source == "pdf":
+        pdf = paths[0]
+        try:
+            with pymupdf.open(pdf) as doc:
+                if doc.needs_pass:
+                    raise SystemExit(f"error: unlock {pdf.name} before importing it")
+                if not doc.is_pdf:
+                    raise SystemExit(f"error: {pdf.name} is not a PDF")
+                pages, diff_pdf, build = len(doc), diff_mode(doc), pdf_build(doc)
+                raws = read_annotations(doc, None)
+        except pymupdf.FileDataError as e:
+            raise SystemExit(f"error: could not read {pdf.name} as a PDF ({e})")
+        authors = [r.author for r in raws if r.author]
+        dates = [r.created for r in raws if r.created]
+        comments, suggestions = len(raws), 0
+        fallback_received = datetime.fromtimestamp(pdf.stat().st_mtime).date().isoformat()
+        commit, dirty, known = build_version(build)
+        sent = sends.find_send(registry, commit)
+        with pdf.open("rb") as f:
+            hashes = [hashlib.file_digest(f, "sha256").hexdigest()]
+    else:
+        from . import wordfile
+        got = word_sources(args, paths)
+        commit, dirty, known = build_version(text_build(got["builds"]))
+        sent = got["send"] or (sends.find_send(registry, commit) if known and not dirty else None)
+        for f in got["files"]:
+            if re.search(r"[/\\\x00-\x1f]", f["stem"] or ""):
+                raise SystemExit(f"error: invalid Word document name in {Path(f['original']).name}")
+        order_text_files(got["files"], sent, root_path)
+        comments, suggestions, authors, dates = 0, 0, [], []
+        for f in got["files"]:
+            remarks, edits = wordfile.comment_items(f["doc"]), wordfile.suggestion_items(f["doc"])
+            comments += len(remarks)
+            suggestions += len(edits)
+            authors.extend(c["author"] for c in remarks + edits if c.get("author"))
+            dates.extend(c["created"] for c in remarks + edits if c.get("created"))
+        pages, diff_pdf, fallback_received = None, False, date.today().isoformat()
+        hashes = sorted(hashlib.sha256(f["data"]).hexdigest() for f in got["files"])
+
+    args.from_ = suggested_coauthor(people, authors, sent)
+    r0 = desktop_round(args, authors, dates, fallback_received)
+    if existing := matching_import(reviews_dir, source, hashes, paths):
+        rd, prior = existing
+        r0 = {key: prior[key] for key in ("reviewer", "initials", "round", "prefix", "received")}
+        r0["rd"] = rd
+        args.from_ = prior["initials"] if prior["initials"] in people else None
+    rd = r0.pop("rd")
+    return {"source": source, "files": [str(p) for p in paths], "pages": pages,
+            "annotations": comments + suggestions, "comments": comments, "suggestions": suggestions,
+            "authors": sorted(set(authors)), "diff_pdf": diff_pdf, "commit": commit, "dirty": dirty,
+            "commit_known": known, "sent": {"id": sent["id"], "to": sent["to"]} if sent else None,
+            "coauthors": [{"initials": ini, "name": p.get("name") or ini, "email": p.get("email")}
+                          for ini, p in people.items()],
+            "suggested": {**r0, "from_initials": args.from_, "folder": rd.name,
+                          "exists": (rd / "comments.json").exists()}}
+
+
+def intake_sources(paths: list[Path], reviews_dir: Path, root: Path | None = None, from_: str | None = None,
+                   reviewer: str | None = None, initials: str | None = None, round_num: int | None = None,
+                   force: bool = False) -> dict:
+    """Import returned review files and describe the new ledger round."""
+    root_path = (root or L.find_root() or Path("manuscript.qmd")).resolve()
+    inspection = inspect_sources(paths, reviews_dir, root_path)
+    suggested = inspection["suggested"]
+    if not (from_ or reviewer or initials):
+        from_, reviewer, initials = suggested["from_initials"], suggested["reviewer"], suggested["initials"]
+    ns = argparse.Namespace(sources=[str(p) for p in paths], reviews_dir=reviews_dir, root=str(root_path),
+                            from_=from_, reviewer=reviewer, initials=initials, round=round_num, force=force,
+                            diff="auto", commit=None, author=None, name=None, received=None, no_crops=False, gdoc=None,
+                            anchor_root=Path(os.path.relpath(root_path)))
+    received = suggested["received"]
+    target = desktop_round(ns, inspection["authors"], [], received)
+    if round_num is None and suggested["exists"] and target["initials"] == suggested["initials"]:
+        ns.round = suggested["round"]
+        target = desktop_round(ns, inspection["authors"], [], received)
+    if re.search(r"[/\\\x00-\x1f]", target["initials"]):
+        raise SystemExit("error: initials cannot contain slashes or control characters")
+    ns.round_target = target
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with redirect_stdout(stdout), redirect_stderr(stderr):
+        code = cmd_intake(ns)
+    if code:
+        raise SystemExit(stderr.getvalue().strip() or stdout.getvalue().strip() or "Import failed.")
+
+    rd = target["rd"]
+    data = L.load(rd)
+    r, comments = data["round"], data["comments"]
+    needs_review = sum("needs_review" in c["flags"] for c in comments)
+    duplicates = sum("duplicate" in c["flags"] for c in comments)
+    anchored = sum(not {"needs_review", "duplicate"}.intersection(c["flags"]) for c in comments)
+    return {"prefix": r["prefix"], "folder": rd.name, "reviewer": r["reviewer"], "initials": r["initials"],
+            "round": r["round"], "source": r["source"], "total": len(comments), "anchored": anchored,
+            "needs_review": needs_review, "duplicates": duplicates, "diff_pdf": bool(r.get("diff_pdf")),
+            "sent": r.get("sent"), "output": (stdout.getvalue() + stderr.getvalue()).strip()}
 
 
 # ---------------------------------------------------------------------------

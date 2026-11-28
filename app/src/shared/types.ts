@@ -274,6 +274,54 @@ export interface ReviewRound {
   open: number
 }
 
+export interface ReviewCoauthor {
+  initials: string
+  name: string
+  email: string | null
+}
+
+export interface ReviewInspect {
+  source: 'pdf' | 'docx'
+  files: string[]
+  pages: number | null
+  annotations: number
+  comments: number
+  suggestions: number
+  authors: string[]
+  diff_pdf: boolean
+  commit: string | null
+  dirty: boolean
+  commit_known: boolean
+  sent: { id: string; to: string[] } | null
+  coauthors: ReviewCoauthor[]
+  suggested: {
+    from_initials: string | null
+    reviewer: string
+    initials: string
+    round: number
+    prefix: string
+    folder: string
+    received: string
+    exists: boolean
+  }
+}
+
+export interface ReviewIntakeResult {
+  prefix: string
+  folder: string
+  reviewer: string
+  initials: string
+  round: number
+  source: ReviewInspect['source']
+  total: number
+  anchored: number
+  needs_review: number
+  duplicates: number
+  diff_pdf: boolean
+  sent: string | null
+  output: string
+}
+
 export type CommentState = 'same' | 'moved' | 'edited' | 'gone' | 'anchored'
 
 /** Where a comment's sentence is in the sources. */
@@ -1175,6 +1223,7 @@ export type MenuAction =
   | 'toggle-margin'
   | 'toggle-log'
   | 'locate-comments'
+  | 'import-review'
   | 'show-reply'
   | 'update-reply'
   | 'build-diff'

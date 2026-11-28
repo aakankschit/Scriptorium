@@ -113,7 +113,7 @@ let openSeq = 0
 export async function openPaper(folder: string): Promise<void> {
   const seq = ++openSeq
   const reopening = get().phase === 'ready' && get().info?.repo === folder
-  set({ phase: 'opening', openError: null, initOpen: false })
+  set({ phase: 'opening', openError: null, initOpen: false, importReviewOpen: false })
   try {
     const opened = await api.openPaper(folder)
     if (seq !== openSeq) return
@@ -483,6 +483,9 @@ async function onMenu(action: MenuAction): Promise<void> {
       break
     case 'show-history':
       if (phase === 'ready') showHistory()
+      break
+    case 'import-review':
+      if (phase === 'ready') set({ importReviewOpen: true })
       break
     case 'show-reply':
       if (phase === 'ready' && get().rounds.length) showReply()

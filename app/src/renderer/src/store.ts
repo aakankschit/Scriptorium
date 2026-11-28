@@ -75,6 +75,7 @@ export interface AppState {
   /** When each document's sources were last saved, to tell a PDF is behind. */
   savedAt: Record<string, number>
   cursor: Cursor | null
+  importReviewOpen: boolean
   rounds: ReviewRound[]
   comments: ReviewComment[]
   /** Where each comment's sentence is now, following the editor's unsaved text. */
@@ -272,6 +273,7 @@ export const useStore = create<AppState>(() => ({
   syncScroll: true,
   savedAt: {},
   cursor: null,
+  importReviewOpen: false,
   rounds: [],
   comments: [],
   places: {},

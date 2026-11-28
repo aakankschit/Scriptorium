@@ -9,6 +9,7 @@ import { Dock } from './components/Dock'
 import { EditorPane } from './components/EditorPane'
 import { InitPaper } from './components/InitPaper'
 import { AssistantIcon, CommentIcon, DockIcon, SidebarIcon } from './components/icons'
+import { ImportReviewDialog } from './components/ImportReviewDialog'
 import { currentAssistant } from './lib/assistants'
 import { NewPaper } from './components/NewPaper'
 import { QuickOpen } from './components/QuickOpen'
@@ -223,6 +224,7 @@ export function App() {
           <StatusBar />
           {quickOpen && <QuickOpen />}
           {citing && <CitePalette />}
+          <ImportReviewDialog />
         </>
       )}
       <NewPaper />

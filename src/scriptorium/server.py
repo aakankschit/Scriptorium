@@ -552,6 +552,36 @@ def _one(p: dict, key: str, kind: type):
     return value
 
 
+def review_sources(p: dict) -> tuple[list[Path], Path, Path | None]:
+    paths = _one(p, "paths", list)
+    if not paths or not all(isinstance(x, str) and x.strip() for x in paths):
+        raise SystemExit("error: paths must be a non-empty list of file paths")
+    cfg = settings()
+    root = Path(cfg["repo"]) / cfg["root"] if cfg.get("root") else None
+    return [Path(x).expanduser() for x in paths], reviews_dir(), root
+
+
+@method("review.inspect", slow=True, locked=False)
+def review_inspect(p: dict) -> dict:
+    """Preview an intake without writing to the paper."""
+    from . import review
+    return review.inspect_sources(*review_sources(p))
+
+
+@method("review.intake", slow=True)
+def review_intake(p: dict) -> dict:
+    """Copy returned review files into a ledger round and anchor their comments."""
+    from . import review
+    rnd = p.get("round")
+    if rnd is not None and (type(rnd) is not int or rnd < 1):
+        raise SystemExit("error: round must be a positive integer")
+    force = p.get("force", False)
+    if not isinstance(force, bool):
+        raise SystemExit("error: force must be a boolean")
+    fields = {key: _one(p, key, str) for key in ("from_", "reviewer", "initials") if p.get(key) is not None}
+    return review.intake_sources(*review_sources(p), round_num=rnd, force=force, **fields)
+
+
 @method("ledger.set")
 def ledger_set(p: dict) -> dict:
     """Change a comment's status, response, kind, group or flags. Returns the comment."""

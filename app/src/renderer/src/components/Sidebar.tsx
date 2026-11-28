@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { currentDocument, openFile } from '../actions'
 import { revealComment, setCommentFilter } from '../reviews'
 import { headings } from '../lib/outline'
-import { passesFilter, placeOf, useStore } from '../store'
+import { passesFilter, placeOf, set, useStore } from '../store'
 import { ChevronIcon } from './icons'
 
 function baseName(path: string): string {
@@ -184,6 +184,9 @@ export function Sidebar() {
       {hasRounds && (
         <Section title="Reviews">
           <Reviews />
+          <div className="review-import-row">
+            <button className="button" onClick={() => set({ importReviewOpen: true })}>Import…</button>
+          </div>
         </Section>
       )}
       <HistorySection />

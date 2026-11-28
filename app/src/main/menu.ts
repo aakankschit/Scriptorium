@@ -89,6 +89,8 @@ export function buildMenu(options: { newWindow: () => void; dev: boolean }): Men
     {
       label: 'Review',
       submenu: [
+        { label: 'Import Review…', click: send('import-review') },
+        { type: 'separator' },
         { label: 'Show Reply', accelerator: 'Alt+Cmd+G', click: send('show-reply') },
         { label: 'Update Google Doc Now', click: send('update-reply') },
         { label: 'Build the Diff', click: send('build-diff') },

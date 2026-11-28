@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type {
   AppToolName,
   ChatAbout,
@@ -40,6 +40,8 @@ export interface OpenedPaper {
 const api = {
   initial: (): Promise<InitialState> => ipcRenderer.invoke('app:initial'),
   pickPaper: (): Promise<string | null> => ipcRenderer.invoke('paper:pick'),
+  pickReviewFiles: (): Promise<string[] | null> => ipcRenderer.invoke('review:pick-files'),
+  filePath: (file: File): string => webUtils.getPathForFile(file),
   openPaper: (folder: string): Promise<OpenedPaper> => ipcRenderer.invoke('paper:open', folder),
   read: (path: string): Promise<FileContent> => ipcRenderer.invoke('fs:read', path),
   write: (path: string, text: string): Promise<FileContent> => ipcRenderer.invoke('fs:write', path, text),

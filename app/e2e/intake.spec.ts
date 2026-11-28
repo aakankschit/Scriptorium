@@ -1,0 +1,102 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { expect, test } from '@playwright/test'
+import { launch, makePaper, menu, quit, REPO_DIR } from './helpers'
+
+const INTRO = 'sections/_introduction.qmd'
+const NOTE = 'Could you define ultralarge here?'
+
+function makeReviewPdf(paper: string, output: string, annotated: boolean): void {
+  const sentence = readFileSync(path.join(paper, INTRO), 'utf8').split('\n')[2]
+  execFileSync('uv', ['run', 'python', '-c', `
+import sys
+import pymupdf
+
+output, sentence, note = sys.argv[1:]
+with pymupdf.open() as doc:
+    page = doc.new_page()
+    page.insert_text((72, 72), sentence)
+    if note:
+        mark = page.add_highlight_annot(page.search_for("Ultralarge libraries"))
+        mark.set_info(title="Willem Jespers", content=note, creationDate="D:20261128100500+00'00'")
+        mark.update()
+    doc.save(output)
+`, output, sentence, annotated ? NOTE : ''], { cwd: REPO_DIR })
+}
+
+test('imports an annotated PDF from outside the paper and reveals its live comment', async () => {
+  const paper = makePaper()
+  const incoming = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-incoming-'))
+  const source = path.join(incoming, 'source.pdf')
+  makeReviewPdf(paper, source, true)
+  const original = readFileSync(source)
+  const modified = statSync(source).mtimeMs
+  const running = await launch(paper)
+  try {
+    const { page } = running
+    await expect(page.locator('.file-row', { hasText: '_introduction.qmd' })).toBeVisible()
+    const section = page.locator('.side-heading', { hasText: 'Reviews' })
+    await expect(section).toHaveCount(0)
+    await menu(running.app, 'import-review')
+    const dialog = page.getByRole('dialog', { name: 'Import review' })
+    await dialog.locator('input[name="sourcePath"]').fill(source)
+    await expect(dialog.getByText('Annotated PDF · 1 page · 1 comment')).toBeVisible()
+    await expect(dialog.getByText('No send stamp found', { exact: false })).toBeVisible()
+    await expect(dialog.locator('select[name="coauthor"]')).toHaveValue('WJ')
+    await expect(dialog.getByText('WJ1 · reviews/2026-11-28_jespers')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click()
+
+    await expect(dialog).toHaveCount(0)
+    const round = path.join(paper, 'reviews/2026-11-28_jespers')
+    expect(readFileSync(path.join(round, 'annotated.pdf'))).toEqual(original)
+    const ledger = JSON.parse(readFileSync(path.join(round, 'comments.json'), 'utf8'))
+    expect(ledger.comments[0].anchor.file).toBe(INTRO)
+    expect(existsSync(path.join(round, ledger.comments[0].crop))).toBe(true)
+    expect(readFileSync(source)).toEqual(original)
+    expect(statSync(source).mtimeMs).toBe(modified)
+
+    await expect(section).toBeVisible()
+    await expect(page.locator('.round-row')).toContainText('WJ1')
+    await expect(page.locator('.tab.active')).toContainText('_introduction.qmd')
+    await expect(page.locator('.margin .card[data-comment="WJ1.01"]')).toContainText(NOTE)
+    await expect(page.locator('.cm-comment-selected')).toContainText('Ultralarge libraries')
+    await expect(page.locator('.status-notice')).toContainText('Imported 1 comment as WJ1 (1 anchored).')
+
+    await page.getByRole('button', { name: 'Import…', exact: true }).click()
+    await dialog.locator('input[name="sourcePath"]').fill(source)
+    await expect(dialog.getByLabel('Rebuild existing round')).toBeVisible()
+    const importButton = dialog.getByRole('button', { name: 'Import', exact: true })
+    await expect(importButton).toBeDisabled()
+    await dialog.getByLabel('Rebuild existing round').check()
+    await expect(importButton).toBeEnabled()
+  } finally {
+    await quit(running)
+    rmSync(incoming, { recursive: true, force: true })
+  }
+})
+
+test('choosing an unannotated PDF previews it and leaves Import disabled', async () => {
+  const paper = makePaper()
+  const incoming = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-incoming-'))
+  const source = path.join(incoming, 'plain copy.pdf')
+  makeReviewPdf(paper, source, false)
+  const running = await launch(paper)
+  try {
+    await expect(running.page.locator('.file-row', { hasText: '_introduction.qmd' })).toBeVisible()
+    await running.app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as typeof dialog.showOpenDialog
+    }, source)
+    await menu(running.app, 'import-review')
+    const dialog = running.page.getByRole('dialog', { name: 'Import review' })
+    await dialog.getByRole('button', { name: 'Choose PDF or Word file…' }).click()
+    await expect(dialog.getByText('Annotated PDF · 1 page · 0 comments')).toBeVisible()
+    await expect(dialog.getByText('No annotations found.')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Import', exact: true })).toBeDisabled()
+    expect(existsSync(path.join(paper, 'reviews'))).toBe(false)
+  } finally {
+    await quit(running)
+    rmSync(incoming, { recursive: true, force: true })
+  }
+})

@@ -25,15 +25,20 @@ function message(e: unknown): string {
 // Loading and following
 // ---------------------------------------------------------------------------
 
-export async function loadReviews(): Promise<void> {
+export async function loadReviews(importedRound?: string): Promise<void> {
+  const repo = get().info?.repo
   try {
     const [rounds, comments] = await Promise.all([
       api.backendCall<ReviewRound[]>('ledger.rounds'),
       api.backendCall<ReviewComment[]>('ledger.comments'),
     ])
+    if (get().phase !== 'ready' || get().info?.repo !== repo) return
+    const imported = comments.filter((c) => c.round === importedRound)
+    imported.forEach((c) => { if (c.crop) crops.delete(c.crop) })
     set((s) => ({
       rounds,
       comments,
+      places: imported.length ? Object.fromEntries(Object.entries(s.places).filter(([id]) => !imported.some((c) => c.id === id))) : s.places,
       selectedComment: comments.some((c) => c.id === s.selectedComment) ? s.selectedComment : null,
       commentFilter: rounds.some((r) => r.prefix === s.commentFilter.round) ? s.commentFilter : { ...s.commentFilter, round: null },
     }))
