@@ -3,16 +3,18 @@
 
 import type { AcsJournal, JournalRow, JournalUse } from '@shared/types'
 import { missingWords } from './formats'
+import { isWindowsAbsolutePath } from './paths'
+import { isWindows, thisMachine } from './platform'
 
 /** Where a journal comes from, in a few words. */
 export function originWords(journal: Pick<JournalRow, 'origin'>): string {
   return journal.origin === 'shipped' ? 'Comes with Scriptorium' : journal.origin === 'personal' ? 'Added by you' : 'A file of this paper'
 }
 
-/** Whether it can be typeset on this Mac, and if not, why. */
-export function standing(journal: JournalRow): { ok: boolean; words: string } {
+/** Whether it can be typeset here, and if not, why. */
+export function standing(journal: JournalRow, platform: NodeJS.Platform = 'darwin'): { ok: boolean; words: string } {
   if (journal.problem) return { ok: false, words: journal.problem }
-  if (!journal.available) return { ok: false, words: missingWords({ available: false, missing: journal.missing }) || 'It cannot be typeset on this Mac.' }
+  if (!journal.available) return { ok: false, words: missingWords({ available: false, missing: journal.missing }, platform) || `It cannot be typeset on ${thisMachine(platform)}.` }
   return { ok: true, words: journal.typeset ?? '' }
 }
 
@@ -34,12 +36,13 @@ export function searchAcs(journals: AcsJournal[], typed: string): AcsJournal[] {
   })
 }
 
-/** What was typed for a Quarto journal format: a folder on this Mac, or `org/name` on GitHub,
+/** What was typed for a Quarto journal format: a local folder, or `org/name` on GitHub,
  * which would be downloaded and so is asked about first. */
-export function extensionKind(typed: string): 'folder' | 'github' | null {
+export function extensionKind(typed: string, platform: NodeJS.Platform = 'darwin'): 'folder' | 'github' | null {
   const text = typed.trim()
   if (!text) return null
   if (/^(\/|~|\.)/.test(text)) return 'folder'
+  if (isWindows(platform) && isWindowsAbsolutePath(text)) return 'folder'
   return /^[\w.-]+\/[\w.-]+(@[\w.-]+)?$/.test(text) ? 'github' : null
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import type { NewPaperAnswers, NewPaperOffer } from '@shared/types'
 import { extraRows, fieldErrors, folderBaseName, homePath, madeWords, treeRows, type FieldErrors, type TreeRow } from '../lib/newPaper'
+import { isWindows, thisMachine } from '../lib/platform'
 import { backToForm, closeNewPaper, createPaper, openMade, pickParent, setAnswer, stopCreating, type NewPaperState } from '../newPaper'
 import { useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
@@ -74,8 +75,9 @@ function Row({ row }: { row: TreeRow }) {
 
 /** The folder the answers would make, as the backend's template lays it out. */
 function Tree({ state, offer, answers }: { state: NewPaperState; offer: NewPaperOffer; answers: NewPaperAnswers }) {
+  const platform = useStore((s) => s.platform)
   const rows = state.tree ? treeRows(state.tree) : null
-  const folder = answers.in_place ? folderBaseName(answers.parent) || 'the folder' : answers.folder || 'the paper’s folder'
+  const folder = answers.in_place ? folderBaseName(answers.parent, platform) || 'the folder' : answers.folder || 'the paper’s folder'
   return (
     <aside className="np-tree" aria-label="What will be made">
       <div className="np-heading">What will be made</div>
@@ -99,8 +101,11 @@ function Tree({ state, offer, answers }: { state: NewPaperState; offer: NewPaper
 }
 
 function Form({ state, offer, answers }: { state: NewPaperState; offer: NewPaperOffer; answers: NewPaperAnswers }) {
+  const platform = useStore((s) => s.platform)
   const errors: FieldErrors = state.pressed ? fieldErrors(answers) : {}
-  const where = answers.folder ? `${homePath(answers.parent).replace(/\/$/, '')}/${answers.folder}` : ''
+  const parent = homePath(answers.parent, platform)
+  const parentPrefix = isWindows(platform) ? parent.replaceAll('/', '\\').replace(/\\*$/, '\\') : parent.replace(/\/?$/, '/')
+  const where = answers.folder ? `${parentPrefix}${answers.folder}` : ''
   return (
     <div className="np-form">
       <div className="np-heading">The paper</div>
@@ -114,7 +119,7 @@ function Form({ state, offer, answers }: { state: NewPaperState; offer: NewPaper
             Choose…
           </button>
         </span>
-        {answers.in_place && <span className="np-hint">The paper’s files will go straight into {homePath(answers.parent)}</span>}
+        {answers.in_place && <span className="np-hint">The paper’s files will go straight into {parent}</span>}
       </Field>
       <label className="np-check">
         <input type="checkbox" name="in_place" checked={!!answers.in_place} onChange={(e) => setAnswer('in_place', e.target.checked)} />
@@ -178,7 +183,7 @@ function Form({ state, offer, answers }: { state: NewPaperState; offer: NewPaper
         <label className="np-choice">
           <input type="radio" name="python" checked={answers.python === 'conda'} disabled={!offer.conda.length} onChange={() => setAnswer('python', 'conda')} />
           <span>
-            <b>A conda environment on this Mac</b>
+            <b>A conda environment on {thisMachine(platform)}</b>
             {!offer.conda.length && ' (none was found)'}
           </span>
         </label>
@@ -219,12 +224,13 @@ function Form({ state, offer, answers }: { state: NewPaperState; offer: NewPaper
 /** While `scriptorium new` runs, and after it has stopped without finishing: what it printed, and what was made. */
 function Progress({ state, answers }: { state: NewPaperState; answers: NewPaperAnswers }) {
   const body = useRef<HTMLPreElement>(null)
+  const platform = useStore((s) => s.platform)
   useEffect(() => {
     if (body.current) body.current.scrollTop = body.current.scrollHeight
   }, [state.log])
   const result = state.result
   const failed = state.phase === 'failed' && result
-  const folder = answers.in_place ? folderBaseName(answers.parent) || 'the folder' : answers.folder
+  const folder = answers.in_place ? folderBaseName(answers.parent, platform) || 'the folder' : answers.folder
   return (
     <div className="np-progress">
       <div className="np-heading">{failed ? (result.stopped ? 'Stopped' : 'The paper was not made') : `Making ${folder}…`}</div>
@@ -235,7 +241,7 @@ function Progress({ state, answers }: { state: NewPaperState; answers: NewPaperA
           {madeWords(result.made, answers).map((sentence) => (
             <p key={sentence}>{sentence}</p>
           ))}
-          {result.made.folder && <p className="np-hint">What was made is in {homePath(result.path)}. To try again with the same name, move that folder away first.</p>}
+          {result.made.folder && <p className="np-hint">What was made is in {homePath(result.path, platform)}. To try again with the same name, move that folder away first.</p>}
         </div>
       ) : (
         <p className="np-hint">

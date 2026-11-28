@@ -2,6 +2,8 @@
  * wrong with a field before the backend is asked, and the list of files as a tree. */
 
 import type { NewPaperAnswers, NewPaperMade, NewPaperOffer, NewPaperResult } from '@shared/types'
+import { withForwardSlashes } from './paths'
+import { isWindows } from './platform'
 
 /** A folder name from a title, as `scriptorium new` would make the paper's short name from it. */
 export function folderName(title: string): string {
@@ -16,12 +18,14 @@ export function folderName(title: string): string {
 }
 
 /** A path with ~ for the home folder, as it is shown. */
-export function homePath(path: string): string {
+export function homePath(path: string, platform: NodeJS.Platform = 'darwin'): string {
+  if (isWindows(platform)) return path.replace(/^[a-z]:[/\\]Users[/\\][^/\\]+/i, '~')
   return path.replace(/^\/(Users|home)\/[^/]+/, '~')
 }
 
-export function folderBaseName(path: string): string {
-  return path.replace(/\/+$/, '').split('/').pop() ?? ''
+export function folderBaseName(path: string, platform: NodeJS.Platform = 'darwin'): string {
+  const normalized = isWindows(platform) ? withForwardSlashes(path) : path
+  return normalized.replace(/\/+$/, '').split('/').pop() ?? ''
 }
 
 function text(value: unknown, fallback = ''): string {

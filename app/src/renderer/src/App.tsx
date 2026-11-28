@@ -11,6 +11,8 @@ import { InitPaper } from './components/InitPaper'
 import { AssistantIcon, CommentIcon, DockIcon, SidebarIcon } from './components/icons'
 import { ImportReviewDialog } from './components/ImportReviewDialog'
 import { currentAssistant } from './lib/assistants'
+import { folderBaseName } from './lib/newPaper'
+import { isWindows, shortcut } from './lib/platform'
 import { NewPaper } from './components/NewPaper'
 import { QuickOpen } from './components/QuickOpen'
 import { Sidebar } from './components/Sidebar'
@@ -70,6 +72,7 @@ function Splitter({ side }: { side: Side }) {
 
 function TitleBar() {
   const info = useStore((s) => s.info)
+  const platform = useStore((s) => s.platform)
   const layout = useStore((s) => s.layout)
   const hasRounds = useStore((s) => s.rounds.length > 0)
   const who = useStore((s) => currentAssistant(s.assist)?.name ?? 'Claude')
@@ -81,7 +84,7 @@ function TitleBar() {
       {info && (
         <button
           className={'icon-button' + (layout.sidebarOpen ? ' on' : '')}
-          title="Show or hide the sidebar (⌃⌘S)"
+          title={`Show or hide the sidebar (${shortcut('sidebar', platform)})`}
           aria-pressed={layout.sidebarOpen}
           onClick={() => setLayout({ sidebarOpen: !layout.sidebarOpen })}
         >
@@ -94,7 +97,7 @@ function TitleBar() {
       {info && hasRounds && (
         <button
           className={'icon-button' + (layout.marginOpen ? ' on' : '')}
-          title="Show or hide the review comments (⌥⌘C)"
+          title={`Show or hide the review comments (${shortcut('comments', platform)})`}
           aria-pressed={layout.marginOpen}
           onClick={() => setLayout({ marginOpen: !layout.marginOpen })}
         >
@@ -104,7 +107,7 @@ function TitleBar() {
       {info && (
         <button
           className={'icon-button' + (layout.dockOpen ? ' on' : '')}
-          title={hasRounds ? 'Show or hide the preview and the reply (⌥⌘P)' : 'Show or hide the preview (⌥⌘P)'}
+          title={`Show or hide the preview${hasRounds ? ' and the reply' : ''} (${shortcut('preview', platform)})`}
           aria-pressed={layout.dockOpen}
           onClick={() => setLayout({ dockOpen: !layout.dockOpen })}
         >
@@ -114,7 +117,7 @@ function TitleBar() {
       {info && (
         <button
           className={'icon-button assistant-toggle' + (layout.chatOpen ? ' on' : '') + (asking && !layout.chatOpen ? ' asking' : '')}
-          title={asking && !layout.chatOpen ? `${who} is waiting for your say. Show the assistant (⌥⌘K)` : 'Show or hide the assistant (⌥⌘K)'}
+          title={asking && !layout.chatOpen ? `${who} is waiting for your say. Show the assistant (${shortcut('assistant', platform)})` : `Show or hide the assistant (${shortcut('assistant', platform)})`}
           aria-label="Show or hide the assistant"
           aria-pressed={layout.chatOpen}
           onClick={toggleChat}
@@ -128,6 +131,7 @@ function TitleBar() {
 
 function Welcome() {
   const phase = useStore((s) => s.phase)
+  const platform = useStore((s) => s.platform)
   const error = useStore((s) => s.openError)
   const notice = useStore((s) => s.notice)
   const recent = useStore((s) => s.settings?.recent ?? NONE)
@@ -158,7 +162,7 @@ function Welcome() {
           <div className="recent-title">Recent</div>
           {recent.map((folder) => (
             <button key={folder} className="recent-row" title={folder} onClick={() => void openPaper(folder)}>
-              <span>{folder.slice(folder.lastIndexOf('/') + 1)}</span>
+              <span>{isWindows(platform) ? folderBaseName(folder, platform) : folder.slice(folder.lastIndexOf('/') + 1)}</span>
               <span className="recent-path">{folder.replace(/^\/Users\/[^/]+/, '~')}</span>
             </button>
           ))}

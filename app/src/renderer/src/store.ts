@@ -51,6 +51,7 @@ export interface Cursor {
 
 export interface AppState {
   phase: Phase
+  platform: NodeJS.Platform
   /** Why the last attempt to open a paper failed. */
   openError: string | null
   info: PaperInfo | null
@@ -254,6 +255,7 @@ export const DEFAULT_LAYOUT: Layout = {
 
 export const useStore = create<AppState>(() => ({
   phase: 'loading',
+  platform: 'darwin',
   openError: null,
   info: null,
   appVersion: '',
