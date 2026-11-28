@@ -1,14 +1,14 @@
 # The `scriptorium` command
 
-The Python package that does the work: the app runs it behind the window, and everything here is the same command in a terminal. [Installing](install.md) says how to get it.
+The app runs `scriptorium` behind the window. You can run the same command in Terminal on macOS or PowerShell on Windows 10/11 (x64). [Installing](install.md)
 
-Run `scriptorium doctor --system` from any folder to check the required tools and see which optional assistant CLIs are available.
+Run `scriptorium doctor --system` from any folder to check Quarto, LuaLaTeX, `latexdiff`, uv, Git, Git LFS, and whether Poppler and the assistant CLIs are available. The check gives installation hints for your system.
 
 ## Start a paper
 
-```bash
-scriptorium new ~/papers/my-paper                   # asks for title, journal, authors; --defaults to skip
-cd ~/papers/my-paper
+```sh
+scriptorium new my-paper                            # asks for title, journal, authors; --defaults to skip
+cd my-paper
 scriptorium doctor                                  # env, caching, figure cells, Git LFS, secrets
 uv run quarto render manuscript.qmd --to pdf        # -> _output/manuscript.pdf
 ```
@@ -20,7 +20,7 @@ uv run quarto render manuscript.qmd --to pdf        # -> _output/manuscript.pdf
 - the paper's own Python environment (`pyproject.toml`, built by `uv sync`);
 - `AGENTS.md` (imported by `CLAUDE.md`) describing the conventions to coding agents.
 
-It then makes the first commit. Use `uv run quarto render`, not a bare `quarto render`, so Quarto runs the cells with the paper's environment; `scriptorium` commands find that environment from `scriptorium.toml`.
+It then makes the first commit. New papers default to `python = "uv"` in `scriptorium.toml`. This selects `.venv/bin/python` on macOS and `.venv\Scripts\python.exe` on Windows. Use `uv run quarto render` so Quarto runs the cells with the paper's environment.
 
 When the template improves, `scriptorium update` merges the changes into a paper and keeps your edits (conflicts are marked inline, like a git merge). It merges from the template's git history, so it works for papers made by a Scriptorium installed from its git repository (a local checkout or a git URL). Your prose, data and figures are never touched by an update.
 
@@ -30,7 +30,7 @@ To bring an existing paper over instead, run `scriptorium init` in it.
 
 Run commands from the paper's folder.
 
-```bash
+```sh
 scriptorium init --journal rsc --data-dir data      # an existing paper: scriptorium.toml + code/figlib.py
 scriptorium doctor                                  # env, caching, figure cells, Git LFS, secrets
 scriptorium env                                     # the Python that runs the cells: what it is, what it lacks
@@ -46,8 +46,8 @@ scriptorium send --to WJ,DM -m "first full draft"  # stamp, tag and record a ver
 scriptorium send --to WJ,DM --formats docx,gdoc --share   # also as Word, and a Google Doc each, shared
 scriptorium status                                  # who has which version, whose comments are back
 scriptorium diff --for WJ                           # every change since WJ last read it
-scriptorium intake ~/Downloads/annotated.pdf --from WJ
-scriptorium intake ~/Downloads/manuscript.docx ~/Downloads/SI.docx --from WJ   # Word comments and tracked changes
+scriptorium intake "$HOME/Downloads/annotated.pdf" --from WJ
+scriptorium intake "$HOME/Downloads/manuscript.docx" "$HOME/Downloads/SI.docx" --from WJ   # Word comments and tracked changes
 scriptorium intake --gdoc --from WJ                 # the comments on the Google Docs sent to WJ
 scriptorium ledger list --open
 scriptorium ledger set WJ1.03 --status applied --response "Now gives the unit."
@@ -111,9 +111,9 @@ It needs Scriptorium installed with its `[google]` part (Google's own `google-ap
 1. In [Google Cloud Console](https://console.cloud.google.com), create a project and turn on the Google Drive API.
 2. Set up the OAuth consent screen (External; add yourself as a test user).
 3. Create an OAuth client of type **Desktop app** and download its JSON.
-4. `scriptorium google login --client ~/Downloads/client_secret_....json`, then `scriptorium google check`.
+4. Run `scriptorium google login --client "$HOME/Downloads/client_secret_....json"`, using the name of the JSON file you downloaded, then run `scriptorium google check`.
 
-Scriptorium asks only for the `drive.file` scope, so it can see and change the files it made and nothing else in your Drive. The sign-in is kept in `~/.config/scriptorium/google.json`, readable by you only, never in a paper. `google check` makes a throwaway Doc, replaces its text in place, reads it back and bins it: the one behaviour publishing relies on. While the consent screen is in Testing, Google ends the sign-in after 7 days; log in again, or set the app to In production (drive.file is one of the scopes Google classes as non-sensitive).
+Scriptorium uses the `drive.file` scope to work with the files it created. By default it keeps the sign-in in `~/.config/scriptorium/google.json` on macOS or `%APPDATA%\scriptorium\google.json` on Windows. `google check` makes a throwaway Doc, replaces its text in place, reads it back and bins it. While the consent screen is in Testing, Google ends the sign-in after 7 days. Sign in again or set the app to In production.
 
 ### Papers set up with manuscript-kit
 

@@ -8,8 +8,8 @@ A tool for the lead author of a scientific paper written in Quarto. It covers th
 
 It comes in three parts:
 
-- **The desktop app** (macOS, Apple silicon): one window with the paper's files, an editor, a preview that follows what you write, figure cells run in place, review comments beside the text, the reply to a round, [history and versions](history.md) with undoable assistant turns, journal formats with the bundle a journal is sent, and an assistant (Claude, ChatGPT, Gemini or a local model, on your own sign-in). [app/README.md](../app/README.md) describes it.
-- **The `scriptorium` command**: the Python package that does the work. The app runs it behind the window, and everything in [The `scriptorium` command](command.md) is this command in a terminal.
+- **The desktop app** runs on macOS 13 or later on Apple silicon and Windows 10/11 (x64). The window brings together the paper's files, editor, preview, figure cells, review comments and replies, version history, journal exports and assistants. [Desktop app guide](../app/README.md)
+- **The `scriptorium` command** is the Python backend. Run it yourself in Terminal on macOS or PowerShell on Windows. [Command guide](command.md)
 - **The Claude Code plugin** in [`plugin/`](../plugin/README.md): skills and agents for the judgment-heavy steps (triage, drafting replies, porting figures), a thin layer over the command.
 
 Scriptorium grew out of the `manuscript-kit` Claude Code plugin. See [plan.md](plan.md) for the design and the roadmap.
@@ -18,7 +18,7 @@ Scriptorium grew out of the `manuscript-kit` Claude Code plugin. See [plan.md](p
 
 | Page | What is in it |
 |---|---|
-| [Installing](install.md) | Quarto, LaTeX, every requirement, the command, the app (downloaded or built), assistant CLIs, the first run, the Claude Code plugin |
+| [Installing](install.md) | Prerequisites, the command, installers and source builds for macOS and Windows, assistant CLIs, and the first run |
 | [The app](../app/README.md) | Everything in the window, where renders are kept, building and testing the app |
 | [The `scriptorium` command](command.md) | Starting a paper, sending versions, taking comments in, responding, publishing to Google Docs |
 | [References from Zotero](references.md) | Citing from the editor, the citation palette, linking a library and Refresh |
