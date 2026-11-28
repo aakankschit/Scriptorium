@@ -11,10 +11,15 @@ Also a command, for the desktop app's end-to-end tests:
 from __future__ import annotations
 
 import json
+import os
+import shlex
+import shutil
 import stat
 import sys
 import venv
 from pathlib import Path
+
+ENV_PYTHON = "Scripts/python.exe" if os.name == "nt" else "bin/python"
 
 # A matplotlib small enough to read: figures are numbered, anything may be called on
 # them or their axes, and savefig writes a real PNG (a white page with a blue rising line).
@@ -87,6 +92,8 @@ def __getattr__(name):
 
 
 def site_packages(env: Path) -> Path:
+    if os.name == "nt":
+        return env / "Lib" / "site-packages"
     return next((env / "lib").glob("python3*/site-packages"))
 
 
@@ -106,13 +113,34 @@ def add_package(env: Path, name: str) -> None:
 def make_venv(env: Path, uv: bool = False, packages: tuple[str, ...] | list[str] = ()) -> Path:
     """A real venv of this interpreter, without pip (nothing is downloaded). With `uv`
     it carries the line uv writes into pyvenv.cfg. Returns its interpreter."""
-    venv.EnvBuilder(with_pip=False, symlinks=True).create(env)
+    venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt").create(env)
     if uv:
         with open(env / "pyvenv.cfg", "a") as fh:
             fh.write("uv = 0.9.12\n")
     for name in packages:
         add_package(env, name)
-    return env / "bin" / "python"
+    return env / ENV_PYTHON
+
+
+def make_system_python(exe: Path, packages: Path | None = None) -> None:
+    """Run a base Python from the test's PATH, isolated from its real packages."""
+    if os.name != "nt":
+        base = make_venv(exe.parent / "base")
+        exe.write_text(f'#!/bin/sh\nexec {shlex.quote(str(base))} "$@"\n', encoding="utf-8", newline="\n")
+        exe.chmod(0o755)
+        return
+    base = Path(sys.base_prefix)
+    original = Path(sys._base_executable)
+    shutil.copy2(original, exe)
+    for folder in {base, original.parent}:
+        for dll in (*folder.glob("python*.dll"), *folder.glob("vcruntime*.dll")):
+            shutil.copy2(dll, exe.parent / dll.name)
+    version = f"python{sys.version_info.major}{sys.version_info.minor}"
+    paths = [base / f"{version}.zip", base / "Lib", base / "DLLs"]
+    if packages:
+        paths.append(packages)
+    (exe.parent / f"{version}._pth").write_text(
+        "\n".join(map(str, paths)) + "\nimport site\n", encoding="utf-8")
 
 
 CONDA = '''\
@@ -127,6 +155,17 @@ else
   echo "$@" >> "$here/asked.txt"
 fi
 '''
+WINDOWS_CONDA = r"""@echo off
+if "%~1"=="env" if "%~2"=="list" (
+  if exist "%~dp0fail" (
+    echo conda: broken 1>&2
+    exit /b 1
+  )
+  type "%~dp0envs.json"
+  exit /b 0
+)
+echo %*>>"%~dp0asked.txt"
+"""
 
 
 def make_conda(root: Path, envs: dict[str, tuple[str, ...] | list[str]], version: str = "3.11.9") -> Path:
@@ -145,9 +184,10 @@ def make_conda(root: Path, envs: dict[str, tuple[str, ...] | list[str]], version
         (prefix / "conda-meta" / "history").write_text("")
         prefixes.append(prefix)
     (root / "condabin" / "envs.json").write_text(json.dumps({"envs": [str(p) for p in prefixes]}))
-    conda = root / "condabin" / "conda"
-    conda.write_text(CONDA)
-    conda.chmod(conda.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    conda = root / "condabin" / ("conda.bat" if os.name == "nt" else "conda")
+    conda.write_text(WINDOWS_CONDA if os.name == "nt" else CONDA, encoding="ascii")
+    if os.name != "nt":
+        conda.chmod(conda.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return conda
 
 

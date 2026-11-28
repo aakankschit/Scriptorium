@@ -13,6 +13,7 @@ import hashlib
 import html
 import io
 import json
+import os
 import re
 import stat
 import threading
@@ -60,7 +61,7 @@ def word(monkeypatch):
     """A Word stand-in: the markdown, as the document's text."""
     def to_docx(md, out, work):
         with zipfile.ZipFile(out, "w") as z:
-            z.writestr("word/document.xml", html.escape(Path(md).read_text()))
+            z.writestr("word/document.xml", html.escape(Path(md).read_text(encoding="utf-8")))
         return out
     monkeypatch.setattr(respond, "to_docx", to_docx)
 
@@ -92,7 +93,8 @@ def test_login_keeps_the_token_private_and_never_prints_it(google, tmp_path, mon
     assert "signed in as Lead Author <lead@example.org>" in out and "drive.file" in out
     assert "rt-1" not in out and "at-1" not in out and "secret" not in out
     p = gdocs.store_path()
-    assert stat.S_IMODE(p.stat().st_mode) == 0o600 and stat.S_IMODE(p.parent.stat().st_mode) == 0o700
+    if os.name != "nt":
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600 and stat.S_IMODE(p.parent.stat().st_mode) == 0o700
     s = json.loads(p.read_text())
     assert (s["credentials"]["refresh_token"], s["client_id"], s["account"]) == ("rt-1", "cid", "lead@example.org")
 
@@ -373,5 +375,6 @@ def test_the_sign_in_is_saved_whole_when_two_calls_save_it_at_once(google):
     assert not failed, failed
     p = gdocs.store_path()
     assert gdocs.load_store()["credentials"]["refresh_token"] == "rt-1"
-    assert stat.S_IMODE(p.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600
     assert [f.name for f in p.parent.iterdir()] == ["google.json"], "no half-written copy is left behind"

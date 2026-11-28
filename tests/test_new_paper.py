@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from standins import ENV_PYTHON
 from scriptorium import config, scaffold
 
 BUNDLED = config.PACKAGE_DATA
@@ -76,7 +77,7 @@ def test_a_conda_environment_is_written_down_and_uv_left_alone(somewhere, capsys
     assert 'python = "conda:paper-env" in scriptorium.toml' in out and "skipped `uv sync`" in out
     text = (somewhere / "conda-paper" / "scriptorium.toml").read_text()
     assert tomllib.loads(text)["python"] == "conda:paper-env"
-    assert "made from pyproject.toml by `uv sync`" not in text and "`scriptorium env use` names another" in text
+    assert scaffold.UV_COMMENT not in text and "`scriptorium env use` names another" in text
     assert not (somewhere / "conda-paper" / ".venv").exists()
     assert config.load(somewhere / "conda-paper")["python_setting"] == "conda:paper-env"
 
@@ -87,13 +88,13 @@ def test_python_can_be_left_for_later(somewhere, capsys):
     cfg = config.load(somewhere / "later-paper")
     assert "python" not in tomllib.loads((somewhere / "later-paper" / "scriptorium.toml").read_text())
     # with nothing named, the paper's own .venv is the choice once uv has built it
-    assert (cfg["python_source"], cfg["python"]) == ("auto", str((somewhere / "later-paper").resolve() / ".venv/bin/python"))
+    assert (cfg["python_source"], cfg["python"]) == ("auto", str(somewhere.resolve() / "later-paper" / ".venv" / ENV_PYTHON))
 
 
 def test_without_python_the_template_stands(somewhere, capsys):
     assert new("uv-paper", "--defaults", "--no-git", "--no-sync", "-q") == 0
     text = (somewhere / "uv-paper" / "scriptorium.toml").read_text()
-    assert tomllib.loads(text)["python"] == ".venv/bin/python" and scaffold.UV_COMMENT in text
+    assert tomllib.loads(text)["python"] == "uv" and scaffold.UV_COMMENT in text
     assert new("uv-paper-2", "--defaults", "--no-git", "--no-sync", "-q", "--python", "uv") == 0
     assert (somewhere / "uv-paper-2" / "scriptorium.toml").read_text() == text.replace("uv-paper", "uv-paper-2")
 

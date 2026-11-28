@@ -62,7 +62,7 @@ def file_rank(path: str, files: list[Path]) -> int:
 
 def read_line(path: str, line: int) -> str:
     try:
-        lines = Path(path).read_text(errors="ignore").splitlines()
+        lines = Path(path).read_text(errors="ignore", encoding="utf-8").splitlines()
     except OSError:
         return ""
     return lines[line - 1] if 0 < line <= len(lines) else ""
@@ -71,7 +71,7 @@ def read_line(path: str, line: int) -> str:
 def paragraph_of(path: str, line: int) -> tuple[int, int]:
     """The blank-line-delimited block holding `line`, as (first, last)."""
     try:
-        lines = Path(path).read_text(errors="ignore").splitlines()
+        lines = Path(path).read_text(errors="ignore", encoding="utf-8").splitlines()
     except OSError:
         return (line, line)
     if not 0 < line <= len(lines):
@@ -93,7 +93,7 @@ def rounds(reviews_dir: Path) -> list[Path]:
 
 
 def load(round_dir: Path) -> dict:
-    return upgrade(json.loads((round_dir / "comments.json").read_text()))
+    return upgrade(json.loads((round_dir / "comments.json").read_text(encoding="utf-8")))
 
 
 def upgrade(data: dict) -> dict:
@@ -114,7 +114,7 @@ def save(round_dir: Path, data: dict) -> None:
     """Atomic write, so the pane never reads half a file."""
     path = round_dir / "comments.json"
     fd, tmp = tempfile.mkstemp(dir=round_dir, prefix=".comments.", suffix=".json")
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=1, ensure_ascii=False)
         fh.write("\n")
     os.replace(tmp, path)
@@ -235,7 +235,7 @@ def write_view(round_dir: Path, data: dict) -> None:
             f"| {c['id']} | {c.get('page') or '-'} | {cell(c['comment'] or '(highlight only)', 220)} | "
             f"{cell(c.get('quote'), 80)} | {loc} | {c.get('kind') or ''} | **{c['status']}** | "
             f"{resp}{' · ' if resp and lk else ''}{lk} |")
-    (round_dir / "comments.md").write_text("\n".join(lines) + "\n")
+    (round_dir / "comments.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +310,7 @@ def cmd_show(a) -> None:
     print(f"source:  {f}:{line}  [{(c.get('current') or {}).get('state', '')}]")
     if f and line:
         lo, hi = paragraph_of(f, line)
-        src = Path(f).read_text(errors="ignore").splitlines()
+        src = Path(f).read_text(errors="ignore", encoding="utf-8").splitlines()
         for n in range(max(lo, line - 2), min(hi, line + 2) + 1):
             print(f"  {'>' if n == line else ' '} {n:>4}  {src[n - 1]}")
     prop = c.get("proposal")
@@ -458,7 +458,7 @@ def diff_ref(c: dict, data: dict) -> str:
 
 def section_title(path: str) -> str:
     try:
-        for line in Path(path).read_text(errors="ignore").splitlines():
+        for line in Path(path).read_text(errors="ignore", encoding="utf-8").splitlines():
             m = re.match(r"^#{1,2}\s+(.+?)\s*(\{.*\})?\s*$", line)
             if m:
                 return m.group(1)
@@ -529,7 +529,7 @@ def cmd_letter(a) -> None:
             out.append(f">\n> Now at `{f}:{line}`.")
         out.append("")
     dest = Path(a.out) if a.out else rd / "letter.md"
-    dest.write_text("\n".join(out) + "\n")
+    dest.write_text("\n".join(out) + "\n", encoding="utf-8")
     print(f"wrote {dest}")
 
 
@@ -547,7 +547,7 @@ def cmd_migrate(a) -> None:
     registry = S.load_registry(a.reviews_dir)["sends"]
     n = 0
     for rd in rounds(a.reviews_dir):
-        raw = json.loads((rd / "comments.json").read_text())
+        raw = json.loads((rd / "comments.json").read_text(encoding="utf-8"))
         before, sid = raw.get("schema", 1), raw["round"].get("send_id")
         data = upgrade(raw)
         if data["round"].get("send_id") is None:

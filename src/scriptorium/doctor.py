@@ -16,6 +16,7 @@ import argparse
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from . import cells as qmdcells
@@ -72,7 +73,8 @@ class Report:
 
 
 def git(repo: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, input=stdin)
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, input=stdin,
+                          encoding="utf-8" if sys.platform == "win32" else None)
 
 
 def is_git_repo(repo: Path) -> bool:
@@ -109,7 +111,7 @@ def lfs_stored(repo: Path) -> set[str]:
 
 def check_lfs(repo: Path, rep: Report) -> None:
     attrs = repo / ".gitattributes"
-    uses_lfs = attrs.exists() and "filter=lfs" in attrs.read_text(errors="ignore")
+    uses_lfs = attrs.exists() and "filter=lfs" in attrs.read_text(errors="ignore", encoding="utf-8")
     if not uses_lfs:
         rep.note("no Git LFS rules in .gitattributes; large binaries will go into plain git history")
         return
@@ -188,7 +190,7 @@ def secret_findings(repo: Path) -> list[str]:
         try:
             if path.stat().st_size > SECRET_SCAN_MAX_BYTES:
                 continue
-            lines = path.read_text(errors="ignore").splitlines()
+            lines = path.read_text(errors="ignore", encoding="utf-8").splitlines()
         except OSError:
             continue
         for i, line in enumerate(lines, 1):
@@ -257,7 +259,7 @@ def check_python(repo: Path, cfg: dict, rep: Report) -> None:
 
 def check_quarto(repo: Path, rep: Report) -> None:
     q = repo / "_quarto.yml"
-    qt = q.read_text() if q.exists() else ""
+    qt = q.read_text(encoding="utf-8") if q.exists() else ""
     rep.check(not re.search(r"^\s*freeze:", qt, re.M), "no `freeze:` in _quarto.yml",
               "_quarto.yml sets freeze, which ignores edits to included partials: remove it, use `execute: cache: true`")
     rep.check(bool(re.search(r"^\s*cache:\s*true", qt, re.M)), "execute: cache: true",
@@ -279,14 +281,14 @@ def check_cells(repo: Path, root: Path, rep: Report) -> None:
         figs = [c for c in cs if c.label and c.label.startswith("fig-")]
         if not figs:
             continue
-        name = f.relative_to(repo) if f.is_relative_to(repo) else f
+        name = f.relative_to(repo).as_posix() if f.is_relative_to(repo) else f
         rep.check(root_has_setup or any(c.is_setup for c in cs), f"{name}: setup cell",
                   f"{name}: figure cells but no setup cell (`from figlib import *`; run_cell and Positron need it)")
         for c in cs:
             if c.is_setup and c.options.get("label"):
                 rep.fix(f"{name}:{c.start}: drop `#| label: {c.options['label']}` from the setup cell; "
                         "Quarto needs labels unique across all sections, and every section has one")
-        text = f.read_text(errors="ignore")
+        text = f.read_text(errors="ignore", encoding="utf-8")
         for c in figs:
             if "export(" not in c.source:
                 rep.fix(f"{name}:{c.start} {c.label} never calls export()")
@@ -310,13 +312,18 @@ def journal_problem(cfg: dict) -> str | None:
 
 def check_render_tools(rep: Report) -> None:
     tex = texdiff.tex_env()
+    windows = sys.platform == "win32"
+    quarto_install = "winget install Posit.Quarto" if windows else "brew install --cask quarto"
+    tex_install = "MiKTeX or TeX Live" if windows else "TeX Live"
+    tlmgr = (r"%APPDATA%\TinyTeX\bin\windows\tlmgr.bat" if windows
+             else "~/Library/TinyTeX/bin/universal-darwin/tlmgr")
     rep.check(bool(shutil.which("quarto")), "quarto found",
-              "quarto not found: install it from https://quarto.org/docs/get-started/ or run `brew install --cask quarto`")
+              f"quarto not found: install it from https://quarto.org/docs/get-started/ or run `{quarto_install}`")
     rep.check(bool(texdiff.which("lualatex", tex)), "lualatex found (PDF rendering)",
-              "lualatex not found for PDF rendering: run `quarto install tinytex --update-path` or install TeX Live")
+              f"lualatex not found for PDF rendering: run `quarto install tinytex --update-path` or install {tex_install}")
     rep.check(bool(texdiff.which("latexdiff", tex)), "latexdiff found (scriptorium diff)",
               "latexdiff not found, so `scriptorium diff` cannot mark changes: run `tlmgr install latexdiff` "
-              "or `~/Library/TinyTeX/bin/universal-darwin/tlmgr install latexdiff` if tlmgr is not on PATH")
+              f"or `{tlmgr} install latexdiff` if tlmgr is not on PATH")
 
 
 def check_antigravity(rep: Report) -> None:
@@ -339,17 +346,24 @@ def run_system_checks(rep: Report) -> Report:
     """The required tools and optional integrations, independent of any paper."""
     rep.group = "system"
     check_render_tools(rep)
-    for tool, fix in (
+    windows = sys.platform == "win32"
+    fixes = (
+        ("uv", 'run `winget install astral-sh.uv` or `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`'),
+        ("git", "install Git from https://git-scm.com/downloads/win or run `winget install Git.Git`"),
+        ("git-lfs", "install it from https://git-lfs.com or run `winget install GitHub.GitLFS`, then run `git lfs install`"),
+    ) if windows else (
         ("uv", "install it from https://docs.astral.sh/uv/getting-started/installation/ or run `brew install uv`"),
         ("git", "install Git from https://git-scm.com/downloads"),
         ("git-lfs", "install it from https://git-lfs.com or run `brew install git-lfs`, then run `git lfs install`"),
-    ):
+    )
+    for tool, fix in fixes:
         rep.check(bool(shutil.which(tool)), f"{tool} found", f"{tool} not found: {fix}")
 
     if all(shutil.which(tool) for tool in ("pdftotext", "pdfimages")):
         rep.ok("poppler found (pdftotext and pdfimages)")
     else:
-        rep.note("poppler tools not found (optional, for `scriptorium fig check`): `brew install poppler`")
+        poppler_install = "winget install oschwartz10612.Poppler" if windows else "brew install poppler"
+        rep.note(f"poppler tools not found (optional, for `scriptorium fig check`): `{poppler_install}`")
     for tool, who in (("claude", "Claude"), ("codex", "ChatGPT and local models"), ("ollama", "local models")):
         if shutil.which(tool):
             rep.ok(f"{tool} found ({who})")
@@ -381,7 +395,7 @@ def run_checks(cfg: dict, rep: Report, python: bool = True) -> Report:
     lib = repo / cfg["figures"]["lib"]
     rep.check(lib.exists(), f"figure helpers at {cfg['figures']['lib']}",
               f"no {cfg['figures']['lib']}: run `scriptorium init`")
-    gi = (repo / ".gitignore").read_text() if (repo / ".gitignore").exists() else ""
+    gi = (repo / ".gitignore").read_text(encoding="utf-8") if (repo / ".gitignore").exists() else ""
     rep.check(work in gi and ".jupyter_cache" in gi, f".gitignore covers {work}/ and .jupyter_cache/",
               f".gitignore should list {work}/ and .jupyter_cache/")
 

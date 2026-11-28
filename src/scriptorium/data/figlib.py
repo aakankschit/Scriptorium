@@ -42,7 +42,7 @@ def _find_root() -> Path:
 
 ROOT = _find_root()
 _CFG_PATH = next((ROOT / n for n in _CONFIG_NAMES if (ROOT / n).exists()), None)
-_CFG = tomllib.loads(_CFG_PATH.read_text()) if _CFG_PATH else {}
+_CFG = tomllib.loads(_CFG_PATH.read_text(encoding="utf-8")) if _CFG_PATH else {}
 _WORK = ".manuscript-kit" if _CFG_PATH and _CFG_PATH.name == "manuscript-kit.toml" else ".scriptorium"
 _FIG = {"dir": "figures", "formats": ["pdf", "png"], "data_dirs": [], **_CFG.get("figures", {})}
 _JOURNAL = (_CFG.get("journal_profile") or {}).get("figure", {})
@@ -137,7 +137,7 @@ def export(fig, label: str, formats: list[str] | None = None) -> None:
             "dpi": DPI, "formats": fmts, "written": time.strftime("%Y-%m-%dT%H:%M:%S")}
     side = ROOT / _WORK / ("preview-exports" if preview else "exports")
     side.mkdir(parents=True, exist_ok=True)
-    (side / f"{label}.json").write_text(json.dumps(meta, indent=1))
+    (side / f"{label}.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     if not any(abs(meta["width_cm"] - w) <= 0.3 for w in (SINGLE_CM, DOUBLE_CM)):
         warnings.warn(f"{label}: {meta['width_cm']} cm wide; the journal's columns are "
                       f"{SINGLE_CM} and {DOUBLE_CM} cm (use size('single'|'double'))", stacklevel=2)

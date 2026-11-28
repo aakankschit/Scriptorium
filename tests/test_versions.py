@@ -283,7 +283,7 @@ def with_upstream(tmp_path, repo, name="remote.git") -> Path:
 def hook(repo, name: str, body: str) -> None:
     f = Path(repo) / ".git" / "hooks" / name
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text("#!/bin/sh\n" + body + "\n")
+    f.write_text("#!/bin/sh\n" + body + "\n", newline="\n")
     f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
@@ -391,6 +391,8 @@ def test_save_of_an_untracked_and_a_deleted_chosen_path(paper):
 
 
 SPECIAL = ["with space.txt", "-n.txt", ":(glob)s.txt", "a[1]*.txt", "résumé.txt", "deep/er/nested.txt"]
+if os.name == "nt":
+    SPECIAL = ["with space.txt", "-n.txt", "(glob)s.txt", "a[1].txt", "résumé.txt", "deep/er/nested.txt"]
 
 
 def test_save_takes_awkward_names_literally(paper):
@@ -521,9 +523,9 @@ def test_save_with_an_operation_in_progress_is_refused(paper, marker, is_dir, wo
 
 def test_save_runs_the_authors_hooks(paper, tmp_path):
     marker = tmp_path / "hook-ran"
-    hook(paper, "pre-commit", f'touch "{marker}"')
+    hook(paper, "pre-commit", f'touch "{marker.as_posix()}"')
     seen = tmp_path / "msg-seen"
-    hook(paper, "commit-msg", f'cp "$1" "{seen}"')
+    hook(paper, "commit-msg", f'cp "$1" "{seen.as_posix()}"')
     write(paper, "a.txt", "alpha gamma\n")
     versions().save(paper, "Hooked")
     assert marker.exists(), "the pre-commit hook did not run: the version was not made with git commit"

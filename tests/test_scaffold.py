@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from scriptorium import config, doctor, project, scaffold
+from standins import ENV_PYTHON
 
 REPO = Path(__file__).resolve().parents[1]
 BUNDLED = config.PACKAGE_DATA
@@ -38,7 +39,7 @@ def text_files(root: Path):
     for p in sorted(root.rglob("*")):
         if p.is_file() and ".git" not in p.parts:
             try:
-                yield p, p.read_text()
+                yield p, p.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 continue
 
@@ -60,12 +61,13 @@ def test_template_renders_a_complete_paper(tmp_path, monkeypatch, journal, inclu
 
     toml = tomllib.loads((dst / "scriptorium.toml").read_text())
     assert toml["journal"] == journal
+    assert toml["python"] == "uv"
     assert toml["journal_profile"] == {k: v for k, v in config.profile(journal).items() if k != "guidelines"}, \
         "the profile's sizes copied in whole"
     assert "guidelines" not in toml, "what a publisher asks of a submission is read from Scriptorium's profile"
     assert toml["figures"]["data_dirs"] == ["data/processed"]
     monkeypatch.chdir(dst)
-    assert config.load()["python"] == str(dst / ".venv" / "bin" / "python")
+    assert config.load()["python"] == str(dst.resolve() / ".venv" / ENV_PYTHON)
 
     csl = config.profile(journal).get("csl")
     quarto = yaml.safe_load((dst / "_quarto.yml").read_text())
@@ -80,11 +82,11 @@ def test_template_renders_a_complete_paper(tmp_path, monkeypatch, journal, inclu
     for p in ("SI.qmd", "tex/si.tex", "sections/si/_si-methods.qmd"):
         assert (dst / p).exists() == include_si, p
 
-    authors = yaml.safe_load((dst / "_authors.yml").read_text())
+    authors = yaml.safe_load((dst / "_authors.yml").read_text(encoding="utf-8"))
     assert authors["author"][0]["name"] == "José Q. Author"
     assert [a.get("attributes", {}).get("corresponding") for a in authors["author"]] == [True]
     assert tomllib.loads((dst / "pyproject.toml").read_text())["project"]["name"] == "my-paper"
-    answers = yaml.safe_load((dst / ".copier-answers.yml").read_text())
+    answers = yaml.safe_load((dst / ".copier-answers.yml").read_text(encoding="utf-8"))
     assert answers["journal"] == journal and answers["slug"] == "my-paper"
     assert (dst / "CLAUDE.md").read_text().startswith("@AGENTS.md")
 

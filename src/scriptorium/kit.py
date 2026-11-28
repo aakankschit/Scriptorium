@@ -121,7 +121,7 @@ def init_paper(
         lib.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(TEMPLATE, lib)
     try:
-        with cfg_path.open("w" if force else "x") as f:
+        with cfg_path.open("w" if force else "x", encoding="utf-8") as f:
             f.write("# Scriptorium settings for this paper. See scriptorium/config.py for every key.\n\n"
                     + toml_dump(cfg) + "\n")
     except FileExistsError as e:
@@ -159,7 +159,7 @@ def cmd_preview(a, extra: list[str]) -> int:
     cfg = kitconfig.load()
     repo = Path(cfg["repo"])
     root = (repo / (cfg.get("root") or find_root() or "manuscript.qmd")).resolve()
-    cmd = ["quarto", "preview", str(root.relative_to(repo))] + (["--to", a.to] if a.to else []) + extra
+    cmd = [texdiff.quarto_command(), "preview", root.relative_to(repo).as_posix()] + (["--to", a.to] if a.to else []) + extra
     print("running: " + " ".join(cmd))
     print(f"forwarding saves of the files {root.name} includes; Ctrl-C to stop")
     child = subprocess.Popen(cmd, cwd=repo, env=texdiff.quarto_env(cfg.get("python")))

@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import ntpath
 import os
 import re
 import shlex
@@ -46,6 +47,20 @@ CONDA_ROOTS = ("~/miniforge3", "~/mambaforge", "~/miniconda3", "~/anaconda3", "~
                "/opt/homebrew/Caskroom/miniconda/base", "/opt/homebrew/Caskroom/anaconda/base",
                "/opt/miniforge3", "/opt/miniconda3", "/opt/anaconda3",
                "/usr/local/miniconda3", "/usr/local/anaconda3")
+WINDOWS_CONDA_ROOTS = (
+    "%LOCALAPPDATA%/miniforge3", "%LOCALAPPDATA%/miniconda3", "%LOCALAPPDATA%/anaconda3",
+    "%LOCALAPPDATA%/mambaforge", "%ProgramData%/miniconda3", "%ProgramData%/anaconda3",
+    "%ProgramData%/miniforge3", "%USERPROFILE%/miniforge3", "%USERPROFILE%/miniconda3",
+    "%USERPROFILE%/anaconda3",
+)
+CONDA_PROGRAMS = ("condabin/conda", "bin/conda", "condabin/mamba", "bin/mamba", "bin/micromamba")
+WINDOWS_CONDA_PROGRAMS = (
+    "condabin/conda.bat", "condabin/conda", "Scripts/conda.exe", "Scripts/conda.bat", "bin/conda",
+    "condabin/mamba.bat", "condabin/mamba", "Scripts/mamba.exe", "bin/mamba",
+    "Library/bin/micromamba.exe", "Scripts/micromamba.exe", "bin/micromamba",
+)
+POSIX_PYTHONS = ("bin/python", "bin/python3")
+WINDOWS_PYTHONS = ("Scripts/python.exe", "python.exe")
 
 # What Quarto's Jupyter engine imports (share/jupyter/notebook.py in its install), and
 # the kernel it starts: (module, the package that provides it).
@@ -76,7 +91,7 @@ print("SCRIPTORIUM_PROBE " + json.dumps({
 
 def _inside(path: str | Path, folder: str | Path) -> bool:
     """Whether `path` is `folder` or under it, links followed in both."""
-    a, b = os.path.realpath(path), os.path.realpath(folder)
+    a, b = (os.path.normcase(os.path.realpath(p)) for p in (path, folder))
     return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
 
 
@@ -92,15 +107,19 @@ def clean_path(env: dict | None = None) -> str:
 
 def interpreter(prefix: Path) -> Path:
     """The interpreter of the environment in `prefix` (where it would be, if there is none)."""
-    for rel in ("bin/python", "bin/python3", "Scripts/python.exe", "python.exe"):
+    paths = ((*WINDOWS_PYTHONS, *POSIX_PYTHONS) if sys.platform == "win32"
+             else (*POSIX_PYTHONS, *WINDOWS_PYTHONS))
+    for rel in paths:
         if os.path.lexists(prefix / rel):
             return prefix / rel
-    return prefix / "bin" / "python"
+    return prefix / paths[0]
 
 
 def prefix_of(python: Path) -> Path:
-    """The folder an interpreter's environment lives in: `<prefix>/bin/python`."""
-    return python.parent.parent if python.parent.name in ("bin", "Scripts") else python.parent
+    """The folder an interpreter's environment lives in."""
+    folder = python.parent.name
+    in_bin = folder.lower() in ("bin", "scripts") if sys.platform == "win32" else folder in ("bin", "Scripts")
+    return python.parent.parent if in_bin else python.parent
 
 
 def is_env(folder: Path) -> bool:
@@ -123,15 +142,28 @@ def _short(path: str | Path, repo: Path) -> str:
     real = os.path.join(os.path.realpath(os.path.dirname(text)), os.path.basename(text))
     for spelling in (text, real):
         for base in (str(repo), os.path.realpath(repo)):
-            if spelling.startswith(base.rstrip(os.sep) + os.sep):
-                return spelling[len(base.rstrip(os.sep)) + 1:]
+            prefix = base.rstrip(os.sep) + os.sep
+            if os.path.normcase(spelling).startswith(os.path.normcase(prefix)):
+                return Path(spelling[len(prefix):]).as_posix()
     home = str(Path.home())
-    return "~" + text[len(home):] if text.startswith(home + os.sep) else text
+    if os.path.normcase(text).startswith(os.path.normcase(home + os.sep)):
+        return "~/" + Path(text[len(home) + 1:]).as_posix()
+    return text
 
 
 # ---------------------------------------------------------------------------
 # Conda
 # ---------------------------------------------------------------------------
+
+def _conda_roots():
+    windows = sys.platform == "win32"
+    patterns = (*CONDA_ROOTS, *WINDOWS_CONDA_ROOTS) if windows else CONDA_ROOTS
+    expandvars = ntpath.expandvars if windows else os.path.expandvars
+    for pattern in patterns:
+        root = Path(expandvars(pattern)).expanduser()
+        if root.is_absolute():
+            yield root
+
 
 def find_conda(env: dict | None = None) -> dict | None:
     """The conda program on this computer, as {"path", "name"}: conda, else mamba, else
@@ -148,16 +180,18 @@ def find_conda(env: dict | None = None) -> dict | None:
     for var in ("CONDA_EXE", "MAMBA_EXE"):
         if runs(env.get(var)):
             return {"path": env[var], "name": _tool_name(env[var])}
-    for root in CONDA_ROOTS:
-        for rel in ("condabin/conda", "bin/conda", "condabin/mamba", "bin/mamba", "bin/micromamba"):
-            exe = Path(root).expanduser() / rel
+    programs = WINDOWS_CONDA_PROGRAMS if sys.platform == "win32" else CONDA_PROGRAMS
+    for root in _conda_roots():
+        for rel in programs:
+            exe = root / rel
             if runs(exe):
                 return {"path": str(exe), "name": _tool_name(exe)}
     return None
 
 
 def _tool_name(exe: str | Path) -> str:
-    stem = Path(exe).name.lower().removesuffix(".exe")
+    name = ntpath.basename(str(exe)) if sys.platform == "win32" else Path(exe).name
+    stem = re.sub(r"\.(exe|bat|cmd)$", "", name.lower())
     return stem if stem in CONDA_TOOLS else "conda"
 
 
@@ -167,7 +201,13 @@ def _conda_root(tool: dict | None, env: dict | None = None) -> Path | None:
     if not tool:
         return None
     exe = Path(tool["path"])
-    root = exe.parent.parent if exe.parent.name in ("condabin", "bin") else None
+    folder = exe.parent.name
+    if sys.platform == "win32":
+        folder = folder.lower()
+    if folder == "bin" and exe.parent.parent.name.lower() == "library" and sys.platform == "win32":
+        root = exe.parent.parent.parent
+    else:
+        root = exe.parent.parent if folder in ("condabin", "bin", "scripts") else None
     if root and (root / "conda-meta").is_dir():
         return root
     named = env.get("MAMBA_ROOT_PREFIX") or env.get("CONDA_ROOT")
@@ -177,7 +217,7 @@ def _conda_root(tool: dict | None, env: dict | None = None) -> Path | None:
 def _registered(env: dict | None = None) -> list[Path]:
     """The environments conda has written down in ~/.conda/environments.txt."""
     try:
-        lines = (Path.home() / ".conda" / "environments.txt").read_text(errors="ignore").splitlines()
+        lines = (Path.home() / ".conda" / "environments.txt").read_text(errors="ignore", encoding="utf-8").splitlines()
     except OSError:
         return []
     return [Path(ln.strip()) for ln in lines if ln.strip()]
@@ -195,7 +235,7 @@ def _conda_known(tool: dict | None, env: dict | None = None) -> list[Path]:
     found: list[Path] = []
     explicit = env.get("SCRIPTORIUM_CONDA") is not None
     if not explicit:
-        roots += [Path(r).expanduser() for r in CONDA_ROOTS]
+        roots.extend(_conda_roots())
     for r in roots:
         if (r / "conda-meta").is_dir():
             found.append(r)
@@ -285,14 +325,14 @@ def _uv_project(repo: Path) -> bool:
     project = repo / "pyproject.toml"
     if not project.is_file():
         return False
-    return (repo / "uv.lock").exists() or "[tool.uv" in project.read_text(errors="ignore")
+    return (repo / "uv.lock").exists() or "[tool.uv" in project.read_text(errors="ignore", encoding="utf-8")
 
 
 def _yml_env(repo: Path) -> str | None:
     """The conda environment the paper's environment.yml names."""
     for name in ("environment.yml", "environment.yaml"):
         try:
-            text = (repo / name).read_text(errors="ignore")
+            text = (repo / name).read_text(errors="ignore", encoding="utf-8")
         except OSError:
             continue
         m = re.search(r"^name:\s*[\"']?([^\s\"'#]+)", text, re.M)
@@ -314,7 +354,9 @@ def automatic(repo: Path, env: dict | None = None) -> tuple[str | None, str]:
         if is_env(repo / name):
             return str(interpreter(repo / name)), f"the environment in this paper's {name} folder"
     if _uv_project(repo):
-        return str(repo / ".venv" / "bin" / "python"), "the .venv that uv builds from this paper's pyproject.toml"
+        prefix = repo / ".venv"
+        python = interpreter(prefix) if sys.platform == "win32" else prefix / POSIX_PYTHONS[0]
+        return str(python), "the .venv that uv builds from this paper's pyproject.toml"
     named = _yml_env(repo)
     if named:
         prefix = conda_prefix(named, env)
@@ -329,8 +371,8 @@ def automatic(repo: Path, env: dict | None = None) -> tuple[str | None, str]:
 
 def resolve(repo: Path, setting: str | None, env: dict | None = None) -> dict:
     """The `python` setting as an interpreter: {"python", "setting", "source", "why"}.
-    The path is given even when nothing is there, so that what runs is never quietly
-    some other Python than the one named."""
+    A missing platform-specific path can select the interpreter in the same paper
+    environment on this platform. Other missing paths are returned as given."""
     setting = setting.strip() if isinstance(setting, str) else None
     if not setting:
         python, why = automatic(repo, env)
@@ -340,7 +382,7 @@ def resolve(repo: Path, setting: str | None, env: dict | None = None) -> dict:
         return {**out, "python": str(interpreter(repo / ".venv"))}
     if setting.startswith("conda:"):
         target = setting[len("conda:"):].strip()
-        if os.sep in target or target.startswith(("~", ".")):
+        if _conda_path(target):
             prefix = Path(target).expanduser()
             prefix = prefix if prefix.is_absolute() else repo / prefix
         else:
@@ -349,11 +391,18 @@ def resolve(repo: Path, setting: str | None, env: dict | None = None) -> dict:
             prefix = conda_prefix(target, env) or root / "envs" / target
         return {**out, "python": str(interpreter(prefix))}
     p = Path(setting).expanduser()
-    if p.is_absolute():
+    if p.is_absolute() or p.anchor:
         return {**out, "python": str(p)}
     if len(p.parts) == 1:   # a command, such as python3.12
         return {**out, "python": shutil.which(setting, path=clean_path(env)) or setting}
-    return {**out, "python": str(repo / p)}
+    python = repo / p
+    if len(p.parts) == 3 and Path(*p.parts[1:]).as_posix() in (*POSIX_PYTHONS, WINDOWS_PYTHONS[0]):
+        prefix = repo / p.parts[0]
+        if not python.exists() and prefix != repo and _inside(prefix, repo) and is_env(prefix):
+            sibling = interpreter(prefix)
+            if runs(sibling):
+                python = sibling
+    return {**out, "python": str(python)}
 
 
 def setting_for(repo: Path, python: str | Path, env: dict | None = None, known: list[Path] | None = None) -> str:
@@ -381,7 +430,7 @@ def setting_for(repo: Path, python: str | Path, env: dict | None = None, known: 
 def _venv_cfg(prefix: Path) -> dict:
     out = {}
     try:
-        for line in (prefix / "pyvenv.cfg").read_text(errors="ignore").splitlines():
+        for line in (prefix / "pyvenv.cfg").read_text(errors="ignore", encoding="utf-8").splitlines():
             key, sep, value = line.partition("=")
             if sep:
                 out[key.strip()] = value.strip()
@@ -399,6 +448,15 @@ def _system_name(python: Path) -> str:
     """Whose Python an interpreter outside any environment is."""
     real = os.path.realpath(python)
     home = str(Path.home())
+    if sys.platform == "win32":
+        spelling = str(python).replace("\\", "/").lower()
+        real = real.replace("\\", "/").lower()
+        if "/uv/python/" in real:
+            return "uv-managed"
+        if "/windowsapps/" in spelling or "/windowsapps/" in real:
+            return "Microsoft Store"
+        if re.search(r"/(?:programs/python/)?python\d+/", real):
+            return "python.org"
     if "/Cellar/" in real or real.startswith(("/opt/homebrew/", "/home/linuxbrew/")):
         return "Homebrew"
     if real.startswith(home + "/.pyenv/"):
@@ -474,8 +532,14 @@ def activate(env: dict, python: str | None) -> dict:
     if not act:
         return env
     env = {**env, **act["vars"]}
-    rest = [d for d in env.get("PATH", "").split(os.pathsep) if d and d != act["path"]]
-    env["PATH"] = os.pathsep.join([act["path"], *rest])
+    paths = [act["path"]]
+    if sys.platform == "win32" and "CONDA_PREFIX" in act["vars"]:
+        prefix = Path(act["vars"]["CONDA_PREFIX"])
+        paths += [str(prefix / p) for p in ("", "Library/mingw-w64/bin", "Library/usr/bin",
+                                            "Library/bin", "Scripts", "bin") if (prefix / p).is_dir()]
+        paths = list(dict.fromkeys(paths))
+    rest = [d for d in env.get("PATH", "").split(os.pathsep) if d and d not in paths]
+    env["PATH"] = os.pathsep.join([*paths, *rest])
     return env
 
 
@@ -502,12 +566,12 @@ def _documents(repo: Path) -> list[dict]:
     cells, unless the document or the project names another engine)."""
     from .project import walk_includes
     quarto = repo / "_quarto.yml"
-    project = ENGINE_RE.search(quarto.read_text(errors="ignore")) if quarto.exists() else None
+    project = ENGINE_RE.search(quarto.read_text(errors="ignore", encoding="utf-8")) if quarto.exists() else None
     out = []
     for doc in sorted(repo.glob("*.qmd")):
         if doc.name.startswith("_"):
             continue
-        texts = {p: p.read_text(errors="ignore") for p in walk_includes(doc, resolve=True)}
+        texts = {p: p.read_text(errors="ignore", encoding="utf-8") for p in walk_includes(doc, resolve=True)}
         engine = _engine(texts.get(doc.resolve(), "")) or (project.group(1) if project else None)
         out.append({"texts": texts, "cells": any(CELL_RE.search(t) for t in texts.values()),
                     "jupyter": engine in (None, "jupyter")})
@@ -581,13 +645,13 @@ def needs(cfg: dict, assume_cells: bool = False) -> dict:
     if assume_cells or any(d["cells"] and d["jupyter"] for d in documents):
         render = [{"module": m, "package": p, "why": "Quarto's Jupyter engine"} for m, p in RENDER_NEEDS]
         quarto = repo / "_quarto.yml"
-        if quarto.exists() and re.search(r"^\s*cache:\s*true", quarto.read_text(errors="ignore"), re.M):
+        if quarto.exists() and re.search(r"^\s*cache:\s*true", quarto.read_text(errors="ignore", encoding="utf-8"), re.M):
             render.append({"module": CACHE_NEED[0], "package": CACHE_NEED[1], "why": "execute: cache: true in _quarto.yml"})
 
     wanted: dict[str, str] = {FIGURE_NEED[0]: "figure cells"}
     lib = repo / (cfg.get("figures") or {}).get("lib", "code/figlib.py")
     if lib.is_file():
-        for module in sorted(imports_of(lib.read_text(errors="ignore"))):
+        for module in sorted(imports_of(lib.read_text(errors="ignore", encoding="utf-8"))):
             wanted.setdefault(module, _short(lib, repo))
     from . import cells as qmdcells
     for path, text in texts.items():
@@ -611,6 +675,8 @@ def probe(python: str, modules: list[str]) -> dict:
     would be imported in place of the real one. Its stdin is nothing: under `scriptorium
     serve` it would be the app's requests."""
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    if sys.platform == "win32":
+        env = activate(env, python)
     try:
         r = subprocess.run([python, "-c", PROBE, json.dumps(modules)], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=30, cwd=tempfile.gettempdir(), env=env)
@@ -640,7 +706,7 @@ def _declared(repo: Path) -> set[str]:
     take in. A package only another group asks for is left out: `uv sync` would leave it
     out too, and the fix would never end."""
     try:
-        data = tomllib.loads((repo / "pyproject.toml").read_text())
+        data = tomllib.loads((repo / "pyproject.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return set()
 
@@ -672,8 +738,11 @@ def _declared(repo: Path) -> set[str]:
 def tools(env: dict | None = None) -> dict:
     """The programs a fix can be written with: {"uv": path or None, "conda": {"path", "name"} or None}."""
     env = os.environ if env is None else env
-    return {"uv": shutil.which("uv", path=clean_path(env)), "conda": find_conda(env),
-            "python3": shutil.which("python3", path=clean_path(env))}
+    path = clean_path(env)
+    python = shutil.which("python3", path=path)
+    if not python and sys.platform == "win32":
+        python = shutil.which("python", path=path)
+    return {"uv": shutil.which("uv", path=path), "conda": find_conda(env), "python3": python}
 
 
 def _advice(note: str) -> dict:
@@ -688,12 +757,18 @@ def _fix(steps: list[tuple[list[str], list[str] | None]], note: str | None) -> d
     `run` lists the second, or is None when a step cannot be run; `run_command` is `run`
     written out, which the app shows before it runs anything."""
     run = [argv for _, argv in steps] if all(argv for _, argv in steps) else None
-    return {"command": " && ".join(shlex.join(shown) for shown, _ in steps), "run": run,
-            "run_command": " && ".join(shlex.join(argv) for argv in run) if run else None, "note": note}
+    join = subprocess.list2cmdline if sys.platform == "win32" else shlex.join
+    return {"command": " && ".join(join(shown) for shown, _ in steps), "run": run,
+            "run_command": " && ".join(join(argv) for argv in run) if run else None, "note": note}
 
 
 def _with(program: str | None, *args: str) -> list[str] | None:
     return [program, *args] if program else None
+
+
+def _venv_command(have: dict) -> str:
+    stem = Path(have.get("python3") or "").stem.lower()
+    return "python" if sys.platform == "win32" and stem != "python3" else "python3"
 
 
 def _make_env(repo: Path, packages: list[str], have: dict, then: str = "") -> dict:
@@ -703,18 +778,20 @@ def _make_env(repo: Path, packages: list[str], have: dict, then: str = "") -> di
     if (repo / "pyproject.toml").is_file() and uv:
         return _fix([(["uv", "sync"], [uv, "sync"])],
                     f"Builds this paper's environment in .venv from its pyproject.toml. {then}".strip())
+    rel = ".venv/Scripts/python.exe" if sys.platform == "win32" else ".venv/bin/python"
     if uv:
         steps = [(["uv", "venv"], [uv, "venv"])]
         if packages:
             # into the new .venv by name: left to choose, uv installs into whatever environment
             # is active in the Terminal it is pasted into
-            steps.append((["uv", "pip", "install", "--python", ".venv/bin/python", *packages],
-                          [uv, "pip", "install", "--python", str(repo / ".venv" / "bin" / "python"), *packages]))
+            steps.append((["uv", "pip", "install", "--python", rel, *packages],
+                          [uv, "pip", "install", "--python", str(repo / rel), *packages]))
     else:
-        steps = [(["python3", "-m", "venv", ".venv"], _with(have.get("python3"), "-m", "venv", ".venv"))]
+        steps = [([_venv_command(have), "-m", "venv", ".venv"], _with(have.get("python3"), "-m", "venv", ".venv"))]
         if packages:
-            steps.append(([".venv/bin/python", "-m", "pip", "install", *packages],
-                          [str(repo / ".venv" / "bin" / "python"), "-m", "pip", "install", *packages]))
+            # cmd.exe needs backslashes to run a relative program name.
+            steps.append(([str(Path(rel)), "-m", "pip", "install", *packages],
+                          [str(repo / rel), "-m", "pip", "install", *packages]))
     return _fix(steps, f"Makes an environment for this paper in .venv. {then}".strip())
 
 
@@ -745,6 +822,8 @@ def _install(d: dict, packages: list[str], repo: Path, have: dict) -> dict:
         # run by the app there is nobody to answer conda's "Proceed?": -y answers it
         return _fix([([conda["name"], "install", *rest], [conda["path"], "install", "-y", *rest])], None)
     if d["kind"] in ("venv", "conda"):
+        if sys.platform == "win32":
+            shown = str(Path(shown))
         return _fix([([shown, "-m", "pip", "install", *packages], [python, "-m", "pip", "install", *packages])], None)
     # no environment at all: packages for a paper do not belong in the system's Python
     inside = next((n for n in ENV_DIRS if is_env(repo / n)), None)
@@ -756,6 +835,10 @@ def _install(d: dict, packages: list[str], repo: Path, have: dict) -> dict:
     return _make_env(repo, every, have, then)
 
 
+def _conda_path(target: str) -> bool:
+    return "/" in target or os.sep in target or target.startswith(("~", "."))
+
+
 def _conda_named(setting: str | None) -> str | None:
     """The name a `conda:NAME` setting gives; None for one that gives a folder
     (`conda:./env`, `conda:~/envs/p`, `conda:/path`, told apart as `resolve` tells them)
@@ -763,7 +846,7 @@ def _conda_named(setting: str | None) -> str | None:
     if not (setting or "").startswith("conda:"):
         return None
     target = setting[len("conda:"):].strip()
-    return target if target and os.sep not in target and not target.startswith(("~", ".")) else None
+    return target if target and not _conda_path(target) else None
 
 
 def _intended(python: str, setting: str | None, repo: Path) -> dict:
@@ -818,7 +901,8 @@ def _absent(d: dict, packages: list[str], repo: Path, have: dict) -> tuple[str, 
             elif uv:
                 again = (["uv", "venv", "--clear", folder], [uv, "venv", "--clear", folder])
             else:
-                again = (["python3", "-m", "venv", "--clear", folder], _with(have.get("python3"), "-m", "venv", "--clear", folder))
+                args = ["-m", "venv", "--clear", folder]
+                again = ([_venv_command(have), *args], _with(have.get("python3"), *args))
             return (f"The environment in {folder} is broken: the Python it was made from is no longer installed.",
                     _fix([again], "Makes the environment again; its packages then need installing again."), "broken")
         if folder == ".venv":
@@ -830,11 +914,16 @@ def _user_kernels() -> list[tuple[str, str]]:
     """The Python kernels registered for the whole user account (`ipykernel install --user`
     makes them), as (name, the program each starts)."""
     named = os.environ.get("JUPYTER_DATA_DIR")
-    folder = Path(named) if named else Path.home() / ("Library/Jupyter" if sys.platform == "darwin" else ".local/share/jupyter")
+    if named:
+        folder = Path(named)
+    elif sys.platform == "win32" and os.environ.get("APPDATA"):
+        folder = Path(os.environ["APPDATA"]) / "jupyter"
+    else:
+        folder = Path.home() / ("Library/Jupyter" if sys.platform == "darwin" else ".local/share/jupyter")
     out = []
     for spec in sorted((folder / "kernels").glob("*/kernel.json")):
         try:
-            data = json.loads(spec.read_text())
+            data = json.loads(spec.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         argv = data.get("argv") if isinstance(data, dict) else None
@@ -948,13 +1037,17 @@ def _path_pythons(env: dict | None = None, limit: int = 12) -> list[Path]:
     """The Pythons on PATH, each real interpreter once, in PATH's order."""
     seen: set[str] = set()
     out: list[Path] = []
+    windows = sys.platform == "win32"
+    pattern = re.compile(r"python(3(\.\d+)?)?(\.exe)?" if windows else r"python(3(\.\d+)?)?",
+                         re.I if windows else 0)
     for folder in dict.fromkeys(clean_path(env).split(os.pathsep)):
         try:
-            names = sorted(n for n in os.listdir(folder) if re.fullmatch(r"python(3(\.\d+)?)?", n))
+            names = sorted(n for n in os.listdir(folder) if pattern.fullmatch(n))
         except OSError:
             continue
         # python3 before python3.12 before python: the name people type comes first
-        for name in sorted(names, key=lambda n: (n != "python3", n == "python", n)):
+        for name in sorted(names, key=lambda n: (Path(n).stem.lower() != "python3", Path(n).stem.lower() == "python", n)
+                           if windows else (n != "python3", n == "python", n)):
             exe = Path(folder) / name
             real = os.path.realpath(exe)
             if runs(exe) and real not in seen:

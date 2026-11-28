@@ -116,7 +116,7 @@ def test_word_copies_go_out_stamped_and_come_back_as_a_round(paper, diffs, capsy
     assert ledger.main(["show", "WJ1.01"]) == 0
     assert "suggested: “Adaptive selection recovers more top" in capsys.readouterr().out
     assert respond.main(["respond", "WJ1", "--no-docx", "--no-diff"]) == 0
-    rows = table_rows((rd / "response.md").read_text())
+    rows = table_rows((rd / "response.md").read_text(encoding="utf-8"))
     assert [r[1] for r in rows] == ["-", "-", "-"], "no pages in a Word copy"
     assert rows[2][2] == "SI: Extra methods"
     assert not (rd / "replied.pdf").exists() and review.main(["reply-pdf", "WJ1"]) == 1

@@ -82,7 +82,7 @@ def include_tree(doc: Path, repo: Path) -> list[dict]:
         except ValueError:
             return   # an include from outside the repository: not ours to edit
         out.append({"path": rel, "depth": depth, "include_line": line})
-        for n, text in enumerate(p.read_text(errors="ignore").splitlines(), 1):
+        for n, text in enumerate(p.read_text(errors="ignore", encoding="utf-8").splitlines(), 1):
             for m in INCLUDE_RE.finditer(text):
                 walk(p.parent / m.group(1), depth + 1, n)
 
@@ -536,7 +536,7 @@ def ledger_relocate(p: dict) -> dict:
         if text is not None:
             return text
         try:
-            return path.read_text(errors="ignore")
+            return path.read_text(errors="ignore", encoding="utf-8")
         except OSError:
             return None
 
