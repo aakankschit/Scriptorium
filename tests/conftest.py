@@ -109,15 +109,19 @@ def paper(tmp_path, monkeypatch) -> Path:
     monkeypatch.delenv("SCRIPTORIUM_REVIEWS_DIR", raising=False)
     repo = tmp_path / "my-paper"
     (repo / "sections" / "si").mkdir(parents=True)
-    (repo / "_quarto.yml").write_text("project:\n  output-dir: _output\nmetadata-files:\n  - _authors.yml\n")
-    (repo / "_authors.yml").write_text(AUTHORS)
+    (repo / "_quarto.yml").write_text("project:\n  output-dir: _output\nmetadata-files:\n  - _authors.yml\n",
+                                     encoding="utf-8", newline="\n")
+    (repo / "_authors.yml").write_text(AUTHORS, encoding="utf-8", newline="\n")
     (repo / "scriptorium.toml").write_text('root = "manuscript.qmd"\nreviews_dir = "reviews"\n\n'
-                                           '[coauthors.XY]\nname = "Xavier Young"\n')
-    (repo / "manuscript.qmd").write_text("---\ntitle: T\n---\n\n{{< include sections/_intro.qmd >}}\n")
-    (repo / "sections" / "_intro.qmd").write_text(INTRO)
-    (repo / "SI.qmd").write_text("---\ntitle: SI\n---\n\n{{< include sections/si/_extra.qmd >}}\n")
-    (repo / "sections" / "si" / "_extra.qmd").write_text("# Extra methods\n\nThe warmup scores a random sample.\n")
-    (repo / ".gitignore").write_text("_output/\n.scriptorium/\n/*.tex\n")
+                                           '[coauthors.XY]\nname = "Xavier Young"\n', encoding="utf-8", newline="\n")
+    (repo / "manuscript.qmd").write_text("---\ntitle: T\n---\n\n{{< include sections/_intro.qmd >}}\n",
+                                        encoding="utf-8", newline="\n")
+    (repo / "sections" / "_intro.qmd").write_text(INTRO, encoding="utf-8", newline="\n")
+    (repo / "SI.qmd").write_text("---\ntitle: SI\n---\n\n{{< include sections/si/_extra.qmd >}}\n",
+                                encoding="utf-8", newline="\n")
+    (repo / "sections" / "si" / "_extra.qmd").write_text("# Extra methods\n\nThe warmup scores a random sample.\n",
+                                                       encoding="utf-8", newline="\n")
+    (repo / ".gitignore").write_text("_output/\n.scriptorium/\n/*.tex\n", encoding="utf-8", newline="\n")
     git(repo, "init", "-q", "-b", "main")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "draft 1")
@@ -163,7 +167,8 @@ def fake_tex(monkeypatch) -> list[dict]:
         repo, root = Path(repo), Path(root)
         lines = prose(root)
         tex = repo / f"{root.stem}.tex"
-        tex.write_text("\\begin{document}\n" + "\n".join(lines) + "\n\\end{document}\n")
+        tex.write_text("\\begin{document}\n" + "\n".join(lines) + "\n\\end{document}\n",
+                       encoding="utf-8", newline="\n")
         out = repo / "_output"
         out.mkdir(exist_ok=True)
         doc = pymupdf.open()

@@ -45,6 +45,7 @@ from pathlib import Path
 import pytest
 
 from scriptorium import changes, history, sends
+from scriptorium._fs import unlink_or_rmtree
 from scriptorium.history import HistoryError
 
 pytestmark = pytest.mark.skipif(not shutil.which("git"), reason="needs git")
@@ -916,7 +917,7 @@ def test_a_failed_fetch_is_reported_and_the_rest_still_answered(paper, tmp_path)
     b = with_upstream(tmp_path, paper)
     write(paper, "a.txt", "alpha two\n")
     commit_all(paper, "local one", when(2))
-    shutil.rmtree(b)
+    unlink_or_rmtree(b)
     r = versions().remote(paper, fetch=True)
     assert isinstance(r["fetch_error"], str) and r["fetch_error"]
     assert (r["upstream"], r["ahead"], r["behind"]) == ("origin/main", 1, 0)
@@ -1039,7 +1040,7 @@ def test_a_push_that_fails_for_another_reason_says_what_git_said(paper, tmp_path
     b = with_upstream(tmp_path, paper)
     write(paper, "a.txt", "alpha two\n")
     commit_all(paper, "second", when(2))
-    shutil.rmtree(b)
+    unlink_or_rmtree(b)
     before = state(paper)
     m = raises(versions().push, paper)
     assert m and "git pull" not in m, f"not a rejection for missing commits: {m!r}"

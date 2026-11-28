@@ -81,6 +81,7 @@ except ImportError:
 from . import __version__ as VERSION
 from . import ledger as L
 from . import sends, texdiff
+from ._fs import rel_posix
 from .ledger import initials_of, sent_commit  # noqa: F401  (used here and re-exported)
 from .project import output_dir, walk_includes
 
@@ -160,6 +161,7 @@ def build_index(files: list[Path], reader) -> list[Src]:
         text = reader(f)
         if text is None:
             continue
+        file = f.as_posix()
         lines = text.splitlines()
         fm = bool(lines) and lines[0].strip() == "---"
         fm_key = None
@@ -190,7 +192,7 @@ def build_index(files: list[Path], reader) -> list[Src]:
             t = fold(md_text(body, front_matter=fm))
             if len(t.split()) < 2:
                 continue
-            out.append(Src(str(f), i, raw, t, len(out)))
+            out.append(Src(file, i, raw, t, len(out)))
     return out
 
 
@@ -470,23 +472,24 @@ def anchor_for(index, sentences, quote, window) -> tuple[dict | None, list[str]]
 
 def relocate(anchor: dict, index: list[Src]) -> dict:
     """Where the anchored sentence sits in `index` now."""
+    file, line = rel_posix(anchor["file"]), anchor["line"]
     target = fold(md_text(anchor.get("text") or ""))
     if not target or not index:
-        return {"file": anchor["file"], "line": anchor["line"], "state": "gone"}
+        return {"file": file, "line": line, "state": "gone"}
     best = None
     for s in index:
         r = fuzz.ratio(target, s.text)
-        bonus = (2.0 if s.file == anchor["file"] else 0.0) - min(4.0, abs(s.line - anchor["line"]) / 25)
+        bonus = (2.0 if s.file == file else 0.0) - min(4.0, abs(s.line - line) / 25)
         key = r + bonus
         if best is None or key > best[0]:
             best = (key, r, s)
     _, r, s = best
     if r >= 97:
-        state = "same" if (s.file, s.line) == (anchor["file"], anchor["line"]) else "moved"
+        state = "same" if (s.file, s.line) == (file, line) else "moved"
     elif r >= 65:
         state = "edited"
     else:
-        return {"file": anchor["file"], "line": anchor["line"], "state": "gone"}
+        return {"file": file, "line": line, "state": "gone"}
     return {"file": s.file, "line": s.line, "state": state}
 
 
@@ -718,7 +721,7 @@ def record(c: dict, worktree: list[Src] | None, **extra) -> dict:
     current = None
     if anc:
         cur = relocate(anc, worktree) if worktree is not None else \
-            {"file": anc["file"], "line": anc["line"], "state": "same"}
+            {"file": rel_posix(anc["file"]), "line": anc["line"], "state": "same"}
         current = {**cur, "checked": date.today().isoformat()}
     dup = (c.get("links") or {}).get("duplicate_of")
     out = {"id": c["id"], "seq": c["seq"], "page": c.get("page"), "type": c["type"],
@@ -1205,6 +1208,8 @@ def relocate_comments(data: dict, index: list[Src], every: bool = False) -> list
             continue
         cur = relocate(c["anchor"], index)
         old = c.get("current") or {}
+        if old.get("file"):
+            old = {**old, "file": rel_posix(old["file"])}
         if all(old.get(k) == v for k, v in cur.items()):
             continue
         c["current"] = {**cur, "checked": date.today().isoformat()}
@@ -1404,7 +1409,7 @@ def text_key(repo: Path, docs: list[Path]) -> str:
     h = hashlib.sha256()
     for f in files:
         if f.is_file():
-            h.update(os.path.relpath(f, repo).encode() + b"\0" + f.read_bytes() + b"\0")
+            h.update(Path(os.path.relpath(f, repo)).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
     return h.hexdigest()[:16]
 
 

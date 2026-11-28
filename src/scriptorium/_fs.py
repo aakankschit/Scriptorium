@@ -1,11 +1,19 @@
-"""Links for temporary workspaces, with fallbacks for unprivileged Windows users."""
+"""Filesystem and paper path helpers shared across platforms."""
 
 from __future__ import annotations
 
 import os
+import posixpath
 import shutil
 import stat
+import sys
 from pathlib import Path
+
+
+def rel_posix(path: str | Path) -> str:
+    """Normalize a paper-relative path to forward slashes."""
+    text = str(path)
+    return posixpath.normpath(text.replace("\\", "/")) if text else ""
 
 
 def _is_junction(path: Path) -> bool:
@@ -24,6 +32,14 @@ def is_link_or_junction(path: Path) -> bool:
     return path.is_symlink() or _is_junction(path)
 
 
+def _remove_readonly(func, path, exc):
+    if (not isinstance(exc, PermissionError) or func not in (os.unlink, os.rmdir)
+            or is_link_or_junction(Path(path))):
+        raise exc
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
 def unlink_or_rmtree(path: Path) -> None:
     """Remove an entry without following links or junctions. Missing entries are fine."""
     if _is_junction(path):
@@ -31,7 +47,12 @@ def unlink_or_rmtree(path: Path) -> None:
     elif path.is_symlink():
         path.unlink()
     elif path.is_dir():
-        shutil.rmtree(path)
+        if os.name != "nt":
+            shutil.rmtree(path)
+        elif sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=_remove_readonly)
+        else:
+            shutil.rmtree(path, onerror=lambda func, entry, info: _remove_readonly(func, entry, info[1]))
     else:
         path.unlink(missing_ok=True)
 

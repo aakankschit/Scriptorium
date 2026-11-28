@@ -143,9 +143,11 @@ def test_checking_a_chosen_python_does_not_hold_up_the_papers_other_requests(cli
     started = tmp_path / "probe-started"
     slow = figpaper / "slow"
     standins.make_venv(slow)
-    (standins.site_packages(slow) / "sitecustomize.py").write_text(
+    site = standins.site_packages(slow)
+    (site / "slow_probe.py").write_text(
         "import time\nfrom pathlib import Path\n"
-        f"Path({str(started)!r}).touch()\ntime.sleep(3)\n", encoding="utf-8")
+        f"Path({str(started)!r}).touch()\ntime.sleep(3)\n", encoding="utf-8", newline="\n")
+    (site / "slow_probe.pth").write_text("import slow_probe\n", encoding="utf-8", newline="\n")
     setting = f"slow/{ENV_PYTHON}"
 
     def send(rid: int, method: str, **params) -> None:

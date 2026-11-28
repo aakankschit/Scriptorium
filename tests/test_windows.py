@@ -2,6 +2,7 @@
 
 import errno
 import os
+import stat
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 from scriptorium import _fs, config, doctor, gdocs, pyenv, texdiff, versions
+from scriptorium._fs import rel_posix, unlink_or_rmtree
 
 
 def windows_platform(monkeypatch, module):
@@ -202,3 +204,46 @@ def test_windows_configuration_locations(tmp_path, monkeypatch):
     for key in ("APPDATA", "XDG_CONFIG_HOME", "SCRIPTORIUM_CONFIG_DIR"):
         monkeypatch.delenv(key)
     assert config.config_dir() == gdocs.config_dir() == tmp_path / "home" / ".config" / "scriptorium"
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    (r"sections\_intro.qmd", "sections/_intro.qmd"),
+    ("", ""),
+    (r".\sections\unused/../si\_extra.qmd", "sections/si/_extra.qmd"),
+    (Path("sections") / "si" / "_extra.qmd", "sections/si/_extra.qmd"),
+])
+def test_rel_posix(path, expected):
+    assert rel_posix(path) == expected
+
+
+def test_unlink_or_rmtree_removes_readonly_files(tmp_path):
+    tree = tmp_path / "remote.git"
+    obj = tree / "objects" / "ab" / "cdef"
+    obj.parent.mkdir(parents=True)
+    obj.write_bytes(b"git object")
+    obj.chmod(stat.S_IREAD)
+
+    unlink_or_rmtree(tree)
+
+    assert not tree.exists()
+
+
+@pytest.mark.parametrize(("command", "extension"), [("python3", ".exe"), ("uv", ".cmd")])
+def test_which_keeps_the_case_of_the_directory_entry(tmp_path, monkeypatch, command, extension):
+    target = tmp_path / "underlying-program"
+    target.touch()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    program = bin_dir / (command + extension)
+    if os.name == "nt":
+        program.touch()  # Creating Windows symlinks may require Developer Mode.
+    else:
+        program.symlink_to(target)
+    monkeypatch.setattr(pyenv, "os", SimpleNamespace(name="nt", path=os.path, listdir=os.listdir, curdir=os.curdir))
+
+    def which(cmd, *, path):
+        assert (cmd, path) == (command, str(bin_dir))
+        return str(bin_dir / (command + extension.upper()))
+
+    monkeypatch.setattr(pyenv.shutil, "which", which)
+    assert pyenv._which(command, path=str(bin_dir)) == str(program)

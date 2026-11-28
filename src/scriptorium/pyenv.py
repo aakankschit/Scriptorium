@@ -89,6 +89,22 @@ print("SCRIPTORIUM_PROBE " + json.dumps({
 # Paths
 # ---------------------------------------------------------------------------
 
+def _which(cmd: str, path: str | None = None) -> str | None:
+    """Find a command, preserving the spelling of its filename on Windows."""
+    found = shutil.which(cmd, path=path)
+    if not found or os.name != "nt":
+        return found
+    parent, name = os.path.split(found)
+    try:
+        entries = os.listdir(parent or os.curdir)
+    except OSError:
+        return found
+    if name in entries:
+        return found
+    actual = next((entry for entry in entries if entry.lower() == name.lower()), None)
+    return os.path.join(parent, actual) if actual else found
+
+
 def _inside(path: str | Path, folder: str | Path) -> bool:
     """Whether `path` is `folder` or under it, links followed in both."""
     a, b = (os.path.normcase(os.path.realpath(p)) for p in (path, folder))
@@ -174,7 +190,7 @@ def find_conda(env: dict | None = None) -> dict | None:
     if named is not None:
         return {"path": named, "name": _tool_name(named)} if runs(named) else None
     for tool in CONDA_TOOLS:
-        found = shutil.which(tool, path=clean_path(env))
+        found = _which(tool, path=clean_path(env))
         if found:
             return {"path": found, "name": tool}
     for var in ("CONDA_EXE", "MAMBA_EXE"):
@@ -363,7 +379,7 @@ def automatic(repo: Path, env: dict | None = None) -> tuple[str | None, str]:
         if prefix:
             return str(interpreter(prefix)), "the conda environment this paper's environment.yml names"
     for command in ("python3", "python"):
-        found = shutil.which(command, path=clean_path(env))
+        found = _which(command, path=clean_path(env))
         if found:
             return found, f"the first {command} on your PATH"
     return None, "no Python was found"
@@ -394,7 +410,7 @@ def resolve(repo: Path, setting: str | None, env: dict | None = None) -> dict:
     if p.is_absolute() or p.anchor:
         return {**out, "python": str(p)}
     if len(p.parts) == 1:   # a command, such as python3.12
-        return {**out, "python": shutil.which(setting, path=clean_path(env)) or setting}
+        return {**out, "python": _which(setting, path=clean_path(env)) or setting}
     python = repo / p
     if len(p.parts) == 3 and Path(*p.parts[1:]).as_posix() in (*POSIX_PYTHONS, WINDOWS_PYTHONS[0]):
         prefix = repo / p.parts[0]
@@ -739,10 +755,10 @@ def tools(env: dict | None = None) -> dict:
     """The programs a fix can be written with: {"uv": path or None, "conda": {"path", "name"} or None}."""
     env = os.environ if env is None else env
     path = clean_path(env)
-    python = shutil.which("python3", path=path)
+    python = _which("python3", path=path)
     if not python and sys.platform == "win32":
-        python = shutil.which("python", path=path)
-    return {"uv": shutil.which("uv", path=path), "conda": find_conda(env), "python3": python}
+        python = _which("python", path=path)
+    return {"uv": _which("uv", path=path), "conda": find_conda(env), "python3": python}
 
 
 def _advice(note: str) -> dict:

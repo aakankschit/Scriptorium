@@ -37,6 +37,7 @@ from pathlib import Path
 
 from . import ledger as L
 from . import sends, texdiff
+from ._fs import rel_posix
 from .project import walk_includes
 
 # (header, relative width): pandoc takes a pipe table's column widths from the
@@ -134,25 +135,26 @@ class Sections:
     "SI: S1 Additional methods", or "Title and abstract" for the root's front matter."""
 
     def __init__(self, docs: list[Path], repo: Path):
-        self.main = {os.path.normpath(os.path.relpath(f, repo)) for f in walk_includes(docs[0], resolve=True)} \
+        self.main = {rel_posix(os.path.relpath(f, repo)) for f in walk_includes(docs[0], resolve=True)} \
             if docs else set()
         self.other = set()
         for d in docs[1:]:
-            self.other |= {os.path.normpath(os.path.relpath(f, repo)) for f in walk_includes(d, resolve=True)}
+            self.other |= {rel_posix(os.path.relpath(f, repo)) for f in walk_includes(d, resolve=True)}
         self.other -= self.main
-        self.roots = {os.path.normpath(os.path.relpath(d.resolve(), repo)) for d in docs}
+        self.roots = {rel_posix(os.path.relpath(d.resolve(), repo)) for d in docs}
 
     def __call__(self, path: str | None, line: int | None) -> str:
         if not path:
             return "General"
+        path = rel_posix(path)
         hs = headings_at(path, line or 1)
         if hs is None:
-            label = "Title and abstract" if os.path.normpath(path) in self.roots else "Front matter"
+            label = "Title and abstract" if path in self.roots else "Front matter"
         elif not hs:
             label = L.section_title(path)
         else:
             label = hs[0] if len(hs) == 1 else f"{hs[0]} › {hs[-1]}"
-        return f"SI: {label}" if os.path.normpath(path) in self.other else label
+        return f"SI: {label}" if path in self.other else label
 
 
 def now_at(c: dict, with_diff: bool) -> str:
