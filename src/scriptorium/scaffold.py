@@ -181,6 +181,12 @@ def read_answers(repo: Path) -> dict:
     return yaml.safe_load(path.read_text()) or {}
 
 
+def record_commit(path: Path, commit: str) -> None:
+    """Write `_commit` as a quoted YAML string so all-digit or numeric-looking SHAs stay strings."""
+    line = f"_commit: {json.dumps(commit)}"
+    path.write_text(re.sub(r"^_commit:.*$", lambda _: line, path.read_text(), count=1, flags=re.M))
+
+
 def run(cmd: list[str], cwd: Path, env: dict | None = None) -> bool:
     """Run a program whose output is shown as it goes. Like every program started here, it
     reads nothing: whoever started `scriptorium new` (the app, a pipe) may own its stdin."""
@@ -328,8 +334,7 @@ def cmd_new(a) -> int:
     if base:
         # Copier recorded its throwaway commit, which no repository has: record the commit the
         # changes sit on, the nearest thing `scriptorium update` can later merge from
-        recorded = dst / ANSWERS
-        recorded.write_text(re.sub(r"^_commit:.*$", f"_commit: {base}", recorded.read_text(), count=1, flags=re.M))
+        record_commit(dst / ANSWERS, base)
     answers = read_answers(dst)
     say(f"wrote {shown(dst)}")
     if base:

@@ -213,8 +213,7 @@ def test_uncommitted_template_changes_are_in_a_new_paper(tmp_path, monkeypatch, 
     assert scaffold.main(["update", "--defaults", "-q"]) == 1
     told = capsys.readouterr().out
     assert "Invalid choice for 'journal'" in told and "set `_commit` in .copier-answers.yml to the commit those changes went in as" in told
-    recorded = paper / ".copier-answers.yml"
-    recorded.write_text(recorded.read_text().replace(f"_commit: {head}", f"_commit: {went_in_as}"))
+    scaffold.record_commit(paper / ".copier-answers.yml", went_in_as)
     git(paper, "commit", "-qam", "the template commit this paper was made from")
     assert scaffold.main(["update", "--defaults", "-q"]) == 0, capsys.readouterr().out
     assert "A line added later." in (paper / "AGENTS.md").read_text()
@@ -262,3 +261,24 @@ def test_parse_data_reads_booleans():
     assert scaffold.parse_data(["a=yes", "b=False", "c=x=y"]) == {"a": True, "b": False, "c": "x=y"}
     with pytest.raises(SystemExit):
         scaffold.parse_data(["novalue"])
+
+
+@needs_git
+def test_record_commit_keeps_numeric_shas_as_strings(tmp_path, monkeypatch, git_identity):
+    answers_file = tmp_path / "answers.yml"
+    for sha in ("6495072", "0123456", "1234e56", "abc1234"):
+        answers_file.write_text("_commit: oldref\n_src_path: /tmp/tpl\n")
+        scaffold.record_commit(answers_file, sha)
+        loaded = yaml.safe_load(answers_file.read_text())
+        assert loaded["_commit"] == sha
+        assert isinstance(loaded["_commit"], str)
+
+    tpl = make_template_repo(tmp_path)
+    readme = tpl / "src" / "scriptorium" / "data" / "template" / "README.md.jinja"
+    readme.write_text(readme.read_text() + "Uncommitted line.\n")
+    paper = tmp_path / "paper"
+    monkeypatch.setattr(scaffold, "new_ref", lambda src, ref: ("HEAD", "6495072"))
+    assert new(paper, template=tpl, git=True) == 0
+    answers = yaml.safe_load((paper / ".copier-answers.yml").read_text())
+    assert answers["_commit"] == "6495072"
+    assert isinstance(answers["_commit"], str)
