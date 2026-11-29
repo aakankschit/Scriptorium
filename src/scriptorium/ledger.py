@@ -38,6 +38,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
+from ._fs import rel_posix
 from .project import find_root, settings, source_files, source_hash  # noqa: F401  (re-exported)
 
 STATUSES = ("open", "applied", "partial", "answered", "declined", "deferred", "duplicate", "noted")
@@ -53,16 +54,16 @@ KINDS = ("typo", "wording", "clarity", "content", "structure", "question", "figu
 # ---------------------------------------------------------------------------
 
 def file_rank(path: str, files: list[Path]) -> int:
-    norm = os.path.normpath(path)
+    norm = rel_posix(path)
     for i, p in enumerate(files):
-        if str(p) == norm:
+        if p.as_posix() == norm:
             return i
     return len(files)
 
 
 def read_line(path: str, line: int) -> str:
     try:
-        lines = Path(path).read_text(errors="ignore").splitlines()
+        lines = Path(path).read_text(errors="ignore", encoding="utf-8").splitlines()
     except OSError:
         return ""
     return lines[line - 1] if 0 < line <= len(lines) else ""
@@ -71,7 +72,7 @@ def read_line(path: str, line: int) -> str:
 def paragraph_of(path: str, line: int) -> tuple[int, int]:
     """The blank-line-delimited block holding `line`, as (first, last)."""
     try:
-        lines = Path(path).read_text(errors="ignore").splitlines()
+        lines = Path(path).read_text(errors="ignore", encoding="utf-8").splitlines()
     except OSError:
         return (line, line)
     if not 0 < line <= len(lines):
@@ -93,7 +94,20 @@ def rounds(reviews_dir: Path) -> list[Path]:
 
 
 def load(round_dir: Path) -> dict:
-    return upgrade(json.loads((round_dir / "comments.json").read_text()))
+    data = upgrade(json.loads((round_dir / "comments.json").read_text(encoding="utf-8")))
+    _normalize_paths(data)
+    return data
+
+
+def _normalize_paths(data: dict) -> None:
+    """Use one spelling for paths, including those in older Windows ledgers."""
+    for c in data.get("comments", []):
+        anchor = c.get("anchor") or {}
+        places = (anchor, c.get("current"), c.get("proposal"),
+                  *(anchor.get("candidates") or []), *(c.get("changes") or []))
+        for place in places:
+            if isinstance(place, dict) and isinstance(place.get("file"), str):
+                place["file"] = rel_posix(place["file"])
 
 
 def upgrade(data: dict) -> dict:
@@ -112,9 +126,10 @@ def upgrade(data: dict) -> dict:
 
 def save(round_dir: Path, data: dict) -> None:
     """Atomic write, so the pane never reads half a file."""
+    _normalize_paths(data)
     path = round_dir / "comments.json"
     fd, tmp = tempfile.mkstemp(dir=round_dir, prefix=".comments.", suffix=".json")
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=1, ensure_ascii=False)
         fh.write("\n")
     os.replace(tmp, path)
@@ -162,7 +177,8 @@ def sent_commit(rnd: dict) -> str | None:
 def where(c: dict) -> tuple[str | None, int | None]:
     cur = c.get("current") or {}
     anc = c.get("anchor") or {}
-    return (cur.get("file") or anc.get("file"), cur.get("line") or anc.get("line"))
+    file = cur.get("file") or anc.get("file")
+    return (rel_posix(file) if file else file, cur.get("line") or anc.get("line"))
 
 
 def doc_key(c: dict, files: list[Path]):
@@ -235,7 +251,7 @@ def write_view(round_dir: Path, data: dict) -> None:
             f"| {c['id']} | {c.get('page') or '-'} | {cell(c['comment'] or '(highlight only)', 220)} | "
             f"{cell(c.get('quote'), 80)} | {loc} | {c.get('kind') or ''} | **{c['status']}** | "
             f"{resp}{' · ' if resp and lk else ''}{lk} |")
-    (round_dir / "comments.md").write_text("\n".join(lines) + "\n")
+    (round_dir / "comments.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +295,7 @@ def cmd_list(a) -> None:
     items = [(rd, c) for rd, _, c in all_comments(a.reviews_dir, a.round)
              if (not a.status or c["status"] == a.status)
              and (not a.open or c["status"] not in CLOSED)
-             and (not a.file or (where(c)[0] or "").endswith(a.file))]
+             and (not a.file or (where(c)[0] or "").endswith(rel_posix(a.file)))]
     items.sort(key=lambda t: doc_key(t[1], files))
     if a.json:
         print(json.dumps([c for _, c in items], indent=1, ensure_ascii=False))
@@ -310,7 +326,7 @@ def cmd_show(a) -> None:
     print(f"source:  {f}:{line}  [{(c.get('current') or {}).get('state', '')}]")
     if f and line:
         lo, hi = paragraph_of(f, line)
-        src = Path(f).read_text(errors="ignore").splitlines()
+        src = Path(f).read_text(errors="ignore", encoding="utf-8").splitlines()
         for n in range(max(lo, line - 2), min(hi, line + 2) + 1):
             print(f"  {'>' if n == line else ' '} {n:>4}  {src[n - 1]}")
     prop = c.get("proposal")
@@ -394,12 +410,13 @@ def cmd_link(a) -> None:
 def set_anchor(reviews_dir: Path, cid: str, file: str, line: int, method: str = "manual") -> dict:
     """Pin a comment to a source line, by hand. Returns the comment."""
     rd, data, c = locate_id(reviews_dir, cid)
+    file = rel_posix(file)
     text = read_line(file, line)
     if not text:
         sys.exit(f"error: {file}:{line} does not exist")
-    c["anchor"] = {"file": os.path.normpath(file), "line": line, "text": text,
+    c["anchor"] = {"file": file, "line": line, "text": text,
                    "score": None, "method": method}
-    c["current"] = {"file": os.path.normpath(file), "line": line, "state": "same",
+    c["current"] = {"file": file, "line": line, "state": "same",
                     "checked": date.today().isoformat()}
     c["flags"] = [f for f in c.get("flags") or [] if f != "needs_review"]
     save(rd, data)
@@ -408,7 +425,7 @@ def set_anchor(reviews_dir: Path, cid: str, file: str, line: int, method: str = 
 
 def cmd_anchor(a) -> None:
     c = set_anchor(a.reviews_dir, a.id, a.file, a.line, a.method)
-    print(f"{c['id']} → {a.file}:{a.line}")
+    print(f"{c['id']} → {c['anchor']['file']}:{a.line}")
 
 
 def cmd_groups(a) -> None:
@@ -458,7 +475,7 @@ def diff_ref(c: dict, data: dict) -> str:
 
 def section_title(path: str) -> str:
     try:
-        for line in Path(path).read_text(errors="ignore").splitlines():
+        for line in Path(path).read_text(errors="ignore", encoding="utf-8").splitlines():
             m = re.match(r"^#{1,2}\s+(.+?)\s*(\{.*\})?\s*$", line)
             if m:
                 return m.group(1)
@@ -529,7 +546,7 @@ def cmd_letter(a) -> None:
             out.append(f">\n> Now at `{f}:{line}`.")
         out.append("")
     dest = Path(a.out) if a.out else rd / "letter.md"
-    dest.write_text("\n".join(out) + "\n")
+    dest.write_text("\n".join(out) + "\n", encoding="utf-8")
     print(f"wrote {dest}")
 
 
@@ -547,7 +564,7 @@ def cmd_migrate(a) -> None:
     registry = S.load_registry(a.reviews_dir)["sends"]
     n = 0
     for rd in rounds(a.reviews_dir):
-        raw = json.loads((rd / "comments.json").read_text())
+        raw = json.loads((rd / "comments.json").read_text(encoding="utf-8"))
         before, sid = raw.get("schema", 1), raw["round"].get("send_id")
         data = upgrade(raw)
         if data["round"].get("send_id") is None:

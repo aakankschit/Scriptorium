@@ -47,7 +47,7 @@ def cfg_of(paper: Path) -> dict:
 def bibpaper(paper) -> Path:
     q = paper / "_quarto.yml"
     q.write_text(q.read_text() + "bibliography: references.bib\n")
-    (paper / "references.bib").write_text(HAND)
+    (paper / "references.bib").write_bytes(HAND.encode())
     return paper
 
 
@@ -107,13 +107,15 @@ def test_the_index_lists_entries_duplicates_and_unclosed_ones_and_asks_zotero_no
 def test_write_replaces_whole_keeps_the_permission_bits_and_skips_an_equal_text(tmp_path):
     f = tmp_path / "references.bib"
     f.write_bytes(b"@misc{a, title = {A}}\r\n")
-    f.chmod(0o640)
+    if os.name != "nt":
+        f.chmod(0o640)
     assert refs.write(f, "@misc{a, title = {A}}\r\n") is False
     before = f.stat()
     assert refs.write(f, "@misc{a, title = {A}}\r\n") is False and f.stat().st_mtime_ns == before.st_mtime_ns
     assert refs.write(f, "@misc{a, title = {Ä}}\r\n") is True
     assert f.read_bytes() == "@misc{a, title = {Ä}}\r\n".encode()
-    assert stat.S_IMODE(f.stat().st_mode) == 0o640
+    if os.name != "nt":
+        assert stat.S_IMODE(f.stat().st_mode) == 0o640
     assert f.stat().st_ino != before.st_ino, "put in place by os.replace, not written into"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["references.bib"]
     new = tmp_path / "new.bib"
@@ -215,7 +217,7 @@ def test_add_needs_a_bibliography_and_a_closed_file(paper, bibpaper, fake):
     assert "bibliography: references.bib" in str(e.value.code)
     (bibpaper / "_quarto.yml").write_text("bibliography: references.bib\n")
     broken = HAND + "\n@article{open1, title = {never closed}\n"
-    (bibpaper / "references.bib").write_text(broken)
+    (bibpaper / "references.bib").write_bytes(broken.encode())
     with pytest.raises(SystemExit) as e:
         refs.add(cfg_of(bibpaper), ["jones2020"])
     assert "open1" in str(e.value.code) and bib(bibpaper) == broken
@@ -258,7 +260,7 @@ def test_the_linked_library_is_looked_in_first(bibpaper, fake):
 def test_refresh_updates_from_zotero_keeps_what_zotero_lacks_and_deletes_nothing(bibpaper, fake):
     z = Zotero(fake.url)
     current, _ = z.export([z.item("user", "AAAA2222")], "better-bibtex")
-    (bibpaper / "references.bib").write_text(HAND + "\n" + current[("user", "AAAA2222")] + "\n")
+    (bibpaper / "references.bib").write_bytes((HAND + "\n" + current[("user", "AAAA2222")] + "\n").encode())
     before = bib(bibpaper)
     res = refs.refresh(cfg_of(bibpaper))
     assert res["updated"] == ["smith2021"] and res["unchanged"] == 1 and res["unknown"] == ["mine2000"]

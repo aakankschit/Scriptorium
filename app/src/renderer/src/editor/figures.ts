@@ -10,7 +10,9 @@
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import { figureLines, offered, parseCells } from '../lib/cells'
+import { shortcut } from '../lib/platform'
 import { ranIn } from '../lib/pyenv'
+import { useStore } from '../store'
 
 /** The last run of a cell, as the block under it shows it. */
 export interface CellRunView {
@@ -92,11 +94,12 @@ class RunButton extends WidgetType {
   toDOM(): HTMLElement {
     const wrap = el('span', 'cm-cell-run')
     const text = this.running ? 'Running…' : this.dirty ? '▶ Save & Run' : '▶ Run'
+    const runShortcut = shortcut('runCell', useStore.getState().platform)
     const title = this.running
       ? `${this.label} is running`
       : this.dirty
-        ? `Save this file, then run ${this.label} by itself with the paper’s Python (⇧⌘↩)`
-        : `Run ${this.label} by itself with the paper’s Python (⇧⌘↩)`
+        ? `Save this file, then run ${this.label} by itself with the paper’s Python (${runShortcut})`
+        : `Run ${this.label} by itself with the paper’s Python (${runShortcut})`
     const run = button('cm-run-button', text, title, () => this.source.onRun(this.label))
     run.disabled = this.running
     run.dataset.label = this.label

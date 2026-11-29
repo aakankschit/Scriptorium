@@ -15,7 +15,8 @@ import type { RenderJob, RenderState } from '../src/shared/types'
 
 describe('env', () => {
   it('merges PATH lists, first mention first', () => {
-    expect(mergePath('/a:/b', undefined, '/b:/c', '')).toBe('/a:/b:/c')
+    const list = (...dirs: string[]): string => dirs.join(path.delimiter)
+    expect(mergePath(list('/a', '/b'), undefined, list('/b', '/c'), '')).toBe(list('/a', '/b', '/c'))
   })
 
   it('splits a command line, keeping quoted words whole', () => {
@@ -32,9 +33,13 @@ describe('env', () => {
   })
 
   it('finds a program on the PATH it is given, and nothing that is not there', () => {
-    expect(which('sh', { PATH: '/nowhere:/bin' })).toBe('/bin/sh')
-    expect(which('sh', { PATH: '/nowhere' })).toBeNull()
-    expect(which('/bin/sh', {})).toBe('/bin/sh')
+    const program = path.basename(process.execPath)
+    const bin = path.dirname(process.execPath)
+    const missing = path.join(bin, 'no-such-folder')
+    expect(which(program, { PATH: [missing, bin].join(path.delimiter) })).toBe(process.execPath)
+    expect(which(program, { PATH: missing })).toBeNull()
+    expect(which(process.execPath, {})).toBe(process.execPath)
+    expect(which(bin, {})).toBeNull()
   })
 })
 
@@ -122,8 +127,8 @@ describe('quarto helpers', () => {
   })
 
   it('looks for the output under the project output-dir', () => {
-    expect(outputPath('/s', { doc: 'manuscript.qmd', format: 'html' }, { project: { 'output-dir': '_output' } })).toBe('/s/_output/manuscript.html')
-    expect(outputPath('/s', { doc: 'paper/main.qmd', format: 'pdf' }, {})).toBe('/s/paper/main.pdf')
+    expect(outputPath('/s', { doc: 'manuscript.qmd', format: 'html' }, { project: { 'output-dir': '_output' } })).toBe(path.join('/s', '_output', 'manuscript.html'))
+    expect(outputPath('/s', { doc: path.join('paper', 'main.qmd'), format: 'pdf' }, {})).toBe(path.join('/s', 'paper', 'main.pdf'))
   })
 })
 
@@ -272,10 +277,12 @@ describe('the shadow', () => {
       expect(isLink(copied), copied).toBe(false)
       expect(readFileSync(path.join(shadow, copied), 'utf8')).toBe(copied)
     }
-    for (const linked of ['references.bib', 'sections', 'figures']) {
+    for (const linked of ['sections', 'figures']) {
       expect(isLink(linked), linked).toBe(true)
-      expect(readlinkSync(path.join(shadow, linked))).toBe(path.join(repo, linked))
+      expect(path.resolve(readlinkSync(path.join(shadow, linked)))).toBe(path.join(repo, linked))
     }
+    if (process.platform !== 'win32') expect(isLink('references.bib')).toBe(true)
+    expect(readFileSync(path.join(shadow, 'references.bib'), 'utf8')).toBe('references.bib')
     expect(readFileSync(path.join(shadow, 'sections/_intro.qmd'), 'utf8')).toBe('sections/_intro.qmd')
   })
 
@@ -308,7 +315,8 @@ describe('the shadow', () => {
     const report = await syncShadow(repo, shadow, ['manuscript.qmd'])
     expect(report.copied).toEqual(['manuscript.qmd'])
     expect(readFileSync(path.join(shadow, 'manuscript.qmd'), 'utf8')).toBe('edited')
-    expect(isLink('extra.csl')).toBe(true)
+    if (process.platform !== 'win32') expect(isLink('extra.csl')).toBe(true)
+    expect(readFileSync(path.join(shadow, 'extra.csl'), 'utf8')).toBe('extra.csl')
     expect(existsSync(path.join(shadow, 'references.bib'))).toBe(false)
     expect(report.unlinked).toBe(1)
     expect(existsSync(path.join(shadow, '.quarto'))).toBe(true)
@@ -324,10 +332,12 @@ describe('the shadow', () => {
     await syncShadow(repo, shadow, ['paper/main.qmd'])
     expect(isLink('paper')).toBe(false)
     expect(isLink('paper/main.qmd')).toBe(false)
-    expect(isLink('paper/_part.qmd')).toBe(true)
+    if (process.platform !== 'win32') expect(isLink('paper/_part.qmd')).toBe(true)
+    expect(readFileSync(path.join(shadow, 'paper/_part.qmd'), 'utf8')).toBe('paper/_part.qmd')
     expect(existsSync(path.join(shadow, 'paper/main.tex'))).toBe(false)
     // manuscript.qmd is not a target here, so it is only linked
-    expect(isLink('manuscript.qmd')).toBe(true)
+    if (process.platform !== 'win32') expect(isLink('manuscript.qmd')).toBe(true)
+    expect(readFileSync(path.join(shadow, 'manuscript.qmd'), 'utf8')).toBe('manuscript.qmd')
   })
 
   it('knows a render output by its name', () => {
@@ -335,6 +345,7 @@ describe('the shadow', () => {
     expect(isRenderOutput('manuscript.tex', targets)).toBe(true)
     expect(isRenderOutput('manuscript_files', targets)).toBe(true)
     expect(isRenderOutput('paper/main.pdf', targets)).toBe(true)
+    expect(isRenderOutput('paper\\main.pdf', ['paper\\main.qmd'], 'win32')).toBe(true)
     expect(isRenderOutput('main.pdf', targets)).toBe(false)
     expect(isRenderOutput('SI.tex', targets)).toBe(false)
     expect(isRenderOutput('tex/preprint.tex', targets)).toBe(false)
@@ -343,7 +354,8 @@ describe('the shadow', () => {
 
 describe('paths and watching', () => {
   it('keeps file access inside the paper', () => {
-    expect(resolveInside('/papers/p', 'sections/_a.qmd')).toBe('/papers/p/sections/_a.qmd')
+    const root = path.resolve('/papers/p')
+    expect(resolveInside(root, 'sections/_a.qmd')).toBe(path.join(root, 'sections', '_a.qmd'))
     expect(() => resolveInside('/papers/p', '../other/secret.txt')).toThrow('outside')
     expect(() => resolveInside('/papers/p', '/etc/passwd')).toThrow('outside')
     expect(() => resolveInside('/papers/p', '../p-evil/x')).toThrow('outside')
@@ -380,7 +392,7 @@ describe('the API key', () => {
     expect(store.read()).toBeNull()
     expect(store.set('  ' + KEY + '\n')).toEqual({ present: true, hint: 'wxyz' })
     expect(readFileSync(file, 'utf8')).not.toContain('sk-ant')
-    expect(lstatSync(file).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(lstatSync(file).mode & 0o777).toBe(0o600)
     // another launch of the app reads the same key
     expect(new KeyStore(file, cipher).read()).toBe(KEY)
     expect(store.clear()).toEqual({ present: false, hint: null })

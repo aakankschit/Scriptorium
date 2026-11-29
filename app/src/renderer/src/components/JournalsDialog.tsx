@@ -3,6 +3,7 @@ import type { JournalRow } from '@shared/types'
 import { addJournal, askToFetch, cancelFetch, closeJournals, keepSizes, pickJournalFile, removeJournal, toggleAdding, useJournal, type JournalsState } from '../journals'
 import { extensionKind, listed, originWords, searchAcs, sizeRows, sizesQuestion, standing } from '../lib/journals'
 import { homePath } from '../lib/newPaper'
+import { thisMachine, thisMachinePossessive } from '../lib/platform'
 import { get, useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
 import { CloseIcon } from './icons'
@@ -10,7 +11,8 @@ import { CloseIcon } from './icons'
 /** One journal: what it is, where it comes from, whether it can be typeset here, and what can be done with it. */
 function Journal({ journal, busy }: { journal: JournalRow; busy: string | null }) {
   const [removing, setRemoving] = useState(false)
-  const stands = standing(journal)
+  const platform = useStore((s) => s.platform)
+  const stands = standing(journal, platform)
   const name = journal.short_name ?? journal.name
   return (
     <div className={'journal-row' + (journal.own ? ' own' : '')} data-key={journal.key}>
@@ -120,11 +122,12 @@ const WAYS = [
   { id: 'quarto', label: 'A Quarto journal format' },
 ] as const
 
-/** An ACS journal, found by its name among those this Mac's achemso class knows. What is typed lives
+/** An ACS journal, found by its name among those the installed achemso class knows. What is typed lives
  * and dies with the panel: opened again, it starts empty. */
 function AcsWay({ state, busy }: { state: JournalsState; busy: boolean }) {
   const [search, setSearch] = useState('')
-  if (!state.acs) return <p className="np-hint">Asking this Mac’s achemso class which journals it knows…</p>
+  const platform = useStore((s) => s.platform)
+  if (!state.acs) return <p className="np-hint">Asking {thisMachinePossessive(platform)} achemso class which journals it knows…</p>
   if (state.acs.problem) return <p className="np-error">{state.acs.problem}</p>
   return (
     <>
@@ -160,12 +163,13 @@ function RscWay({ busy }: { busy: boolean }) {
   )
 }
 
-/** A Quarto journal format: a folder of this Mac is added as it is; one named as org/name would be
+/** A Quarto journal format: a local folder is added as it is; one named as org/name would be
  * downloaded, so the author is asked first and nothing is sent to the backend until they agree. */
 function QuartoWay({ state, busy }: { state: JournalsState; busy: boolean }) {
   const [extension, setExtension] = useState('')
   const [to, setTo] = useState('')
-  const kind = extensionKind(extension)
+  const platform = useStore((s) => s.platform)
+  const kind = extensionKind(extension, platform)
   const ask = useAsked(!!state.fetchAsk)
   const add = (): void => {
     if (kind === 'github') askToFetch(extension, to.trim() || undefined)
@@ -174,7 +178,7 @@ function QuartoWay({ state, busy }: { state: JournalsState; busy: boolean }) {
   return (
     <>
       <span className="np-row">
-        <input className="np-input" name="extension" autoFocus value={extension} placeholder="A folder on this Mac, or org/name on GitHub" spellCheck={false} onChange={(e) => setExtension(e.target.value)} />
+        <input className="np-input" name="extension" autoFocus value={extension} placeholder={`A folder on ${thisMachine(platform)}, or org/name on GitHub`} spellCheck={false} onChange={(e) => setExtension(e.target.value)} />
         <button
           className="button"
           disabled={busy}
@@ -245,9 +249,10 @@ function Adding({ state }: { state: JournalsState }) {
   )
 }
 
-/** Journals: every journal there is on this Mac, adding one, removing one of your own, and choosing the paper's. */
+/** Journals: list, add, remove, and choose the paper's journal. */
 export function JournalsDialog() {
   const state = useStore((s) => s.journals)
+  const platform = useStore((s) => s.platform)
   const box = useDialogFocus(!!state)
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -284,7 +289,7 @@ export function JournalsDialog() {
             </ul>
           )}
           <Sizes state={state} />
-          <h4 className="dialog-section">The journals on this Mac</h4>
+          <h4 className="dialog-section">The journals on {thisMachine(platform)}</h4>
           {!state.list ? (
             <p className="dialog-text">Asking the backend…</p>
           ) : (
@@ -295,7 +300,7 @@ export function JournalsDialog() {
                   <Journal key={journal.key} journal={journal} busy={state.busy} />
                 ))}
               </div>
-              <p className="np-hint journal-folder">Your own journals are kept in {homePath(state.list.folder)}. Making a journal the paper’s also decides the sizes its figures should be drawn at.</p>
+              <p className="np-hint journal-folder">Your own journals are kept in {homePath(state.list.folder, platform)}. Making a journal the paper’s also decides the sizes its figures should be drawn at.</p>
             </>
           )}
           <h4 className="dialog-section">Add a journal</h4>

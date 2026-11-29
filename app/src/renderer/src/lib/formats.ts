@@ -3,6 +3,8 @@
  * is named here. */
 
 import { PREPRINT, type PaperFormat } from '@shared/types'
+import { isWindowsAbsolutePath, withForwardSlashes } from './paths'
+import { isWindows, thisMachinePossessive } from './platform'
 
 /** The menu's order: the paper's own journal first, then its own preprint format, then the journals
  * of the publisher it names, then the rest; within a journal, the layout that looks like the printed
@@ -55,12 +57,13 @@ export function menuGroups(formats: PaperFormat[]): FormatGroup[] {
   return groups
 }
 
-/** What a format lacks on this Mac, as one sentence: the backend gives file names, or a sentence of its own. */
-export function missingWords(format: Pick<PaperFormat, 'available' | 'missing' | 'problem'>): string {
+/** What a format lacks, as one sentence: the backend gives file names, or a sentence of its own. */
+export function missingWords(format: Pick<PaperFormat, 'available' | 'missing' | 'problem'>, platform: NodeJS.Platform = 'darwin'): string {
   if (format.problem) return format.problem
   if (format.available || !format.missing.length) return ''
   const files = format.missing.every((m) => /^[\w.-]+\.\w+$/.test(m))
-  return files ? `This Mac’s LaTeX lacks ${format.missing.join(', ')}.` : format.missing.join(' ')
+  const machine = thisMachinePossessive(platform).replace(/^this /, 'This ')
+  return files ? `${machine} LaTeX lacks ${format.missing.join(', ')}.` : format.missing.join(' ')
 }
 
 export interface JournalChoice {
@@ -88,16 +91,19 @@ export function sentLayout(choice: JournalChoice | undefined): PaperFormat | und
 }
 
 /** A folder to offer for a bundle: beside the paper's own, named for the paper and the journal. */
-export function proposedFolder(repo: string, journal: string): string {
-  const at = repo.lastIndexOf('/')
-  return `${repo.slice(0, at)}/${repo.slice(at + 1)}-${journal}-submission`
+export function proposedFolder(repo: string, journal: string, platform: NodeJS.Platform = 'darwin'): string {
+  const at = isWindows(platform) ? Math.max(repo.lastIndexOf('/'), repo.lastIndexOf('\\')) : repo.lastIndexOf('/')
+  return `${repo.slice(0, at)}${repo[at] ?? '/'}${repo.slice(at + 1)}-${journal}-submission`
 }
 
 /** What is wrong with the folder a bundle is to be written in, before the backend is asked. */
-export function exportFolderProblem(folder: string, repo: string): string | null {
-  const clean = folder.trim().replace(/\/+$/, '')
+export function exportFolderProblem(folder: string, repo: string, platform: NodeJS.Platform = 'darwin'): string | null {
+  const windows = isWindows(platform)
+  const typed = folder.trim()
+  const clean = windows ? withForwardSlashes(typed).replace(/\/+$/, '').toLowerCase() : typed.replace(/\/+$/, '')
   if (!clean) return 'Choose a folder to write the submission in.'
-  if (!clean.startsWith('/')) return 'Give the whole path of the folder.'
-  if (clean === repo || clean.startsWith(repo + '/')) return 'That is inside the paper’s own folder. A submission is not part of the paper: choose a folder outside it.'
+  if (windows ? !isWindowsAbsolutePath(typed) : !clean.startsWith('/')) return 'Give the whole path of the folder.'
+  const root = windows ? withForwardSlashes(repo).replace(/\/+$/, '').toLowerCase() : repo
+  if (clean === root || clean.startsWith(root + '/')) return 'That is inside the paper’s own folder. A submission is not part of the paper: choose a folder outside it.'
   return null
 }

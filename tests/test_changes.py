@@ -199,9 +199,9 @@ def entry(prefix: str, n: int, line: int, text: str, **fields) -> dict:
 @pytest.fixture
 def rounds(paper) -> Path:
     """WJ's third round and DM's second, both on the results section."""
-    (paper / "sections" / "_results.qmd").write_text(BEFORE)
+    (paper / "sections" / "_results.qmd").write_text(BEFORE, encoding="utf-8", newline="\n")
     (paper / "manuscript.qmd").write_text("---\ntitle: T\n---\n\n{{< include sections/_intro.qmd >}}\n\n"
-                                          "{{< include sections/_results.qmd >}}\n")
+                                          "{{< include sections/_results.qmd >}}\n", encoding="utf-8", newline="\n")
     reviews = paper / "reviews"
     for folder, prefix, who, comments in (
             ("2026-10-20_jespers", "WJ3", "Willem Jespers", [entry("WJ3", 8, 3, WELL), entry("WJ3", 11, 5, OUTRO)]),
@@ -212,15 +212,15 @@ def rounds(paper) -> Path:
             "schema": 2, "round": {"prefix": prefix, "reviewer": who, "round": int(prefix[-1]), "received": folder[:10],
                                    "source": "pdf", "send_id": None, "pdf": "annotated.pdf", "pages": 3,
                                    "pdf_sha256": "0" * 64},
-            "comments": comments}))
+            "comments": comments}), encoding="utf-8", newline="\n")
     return reviews
 
 
 def results(paper: Path, text: str | None = None) -> str:
     path = paper / "sections" / "_results.qmd"
     if text is not None:
-        path.write_text(text)
-    return path.read_text()
+        path.write_text(text, encoding="utf-8", newline="\n")
+    return path.read_text(encoding="utf-8")
 
 
 def edit_for(reviews: Path, paper: Path, cid: str, new_text: str, by: str = "hand") -> list[dict]:
@@ -228,6 +228,24 @@ def edit_for(reviews: Path, paper: Path, cid: str, new_text: str, by: str = "han
     old = results(paper)
     results(paper, new_text)
     return changes.record_edit(reviews, cid, "sections/_results.qmd", old, new_text, by=by)
+
+
+def test_existing_windows_change_paths_work_with_either_buffer_spelling(paper, rounds):
+    cid = "WJ3.08"
+    file, old_file = "sections/_results.qmd", r"sections\_results.qmd"
+    changes.record_edit(rounds, cid, file, BEFORE, AFTER, by="hand", turn="t1")
+    rd, data, c = changes.L.locate_id(rounds, cid)
+    c["changes"][0]["file"] = old_file
+    (rd / "comments.json").write_text(json.dumps(data), encoding="utf-8", newline="\n")
+
+    for spelling in (file, old_file):
+        buffers = {spelling: AFTER}
+        entry = changes.states(rounds, buffers)[cid]
+        assert entry["state"] == "stands"
+        assert entry["records"][0]["file"] == file
+        assert buffers == {spelling: AFTER}
+    assert changes.record_edit(rounds, cid, old_file, BEFORE, AFTER, by="hand") == []
+    assert changes.forget(rounds, turn="t1", files=[old_file]) == 1
 
 
 def test_a_recorded_change_is_kept_in_the_ledger_once(paper, rounds):
@@ -373,9 +391,10 @@ def test_when_nothing_is_left_the_baseline_moves_to_now(paper, rounds):
 def test_the_ledger_and_files_that_are_not_text_are_never_offered(paper, rounds):
     changes.ensure_baseline(paper)
     changes.L.set_fields(rounds, "WJ3.08", response="A response.")
-    (paper / "references.bib").write_text("@article{new2026, title = {Fetched from Zotero}}\n")
+    (paper / "references.bib").write_text("@article{new2026, title = {Fetched from Zotero}}\n",
+                                          encoding="utf-8", newline="\n")
     (paper / "figure.png").write_bytes(b"\x89PNG\x00\x01")
-    (paper / "notes.txt").write_text("not a source of the paper\n")
+    (paper / "notes.txt").write_text("not a source of the paper\n", encoding="utf-8", newline="\n")
     assert changes.candidates(paper, rounds) == []
 
 
@@ -398,7 +417,7 @@ def test_the_server_records_a_turn_and_takes_it_back(paper, rounds):
         assert status["ok"] and status["branch"] == "main" and "sections/_results.qmd" in [f["path"] for f in status["changed"]]
         before = c.result("history.checkpoint", kind="turn-before", meta={"turn": "t1", "comment": "WJ3.08"})
         results(paper, AFTER)
-        (paper / "sections" / "_new.qmd").write_text("A file the turn made.\n")
+        (paper / "sections" / "_new.qmd").write_text("A file the turn made.\n", encoding="utf-8", newline="\n")
         c.result("ledger.set", id="WJ3.08", response="Done.")
         after = c.result("history.checkpoint", kind="turn-after", meta={"turn": "t1", "comment": "WJ3.08"})
         files = c.result("history.changed", a=before["id"], b=after["id"])
@@ -455,7 +474,7 @@ def test_the_server_offers_and_ties_changes_made_by_hand(paper, rounds):
 def test_history_is_off_outside_a_repository_and_nothing_breaks(tmp_path, monkeypatch):
     folder = tmp_path / "loose"
     folder.mkdir()
-    (folder / "manuscript.qmd").write_text("---\ntitle: T\n---\n\nText.\n")
+    (folder / "manuscript.qmd").write_text("---\ntitle: T\n---\n\nText.\n", encoding="utf-8", newline="\n")
     monkeypatch.chdir(folder)
     c = Client(folder)
     try:
@@ -470,7 +489,8 @@ def test_history_is_off_outside_a_repository_and_nothing_breaks(tmp_path, monkey
 
 def test_a_whole_file_a_turn_wrote_is_not_kept_as_a_comments_change(paper, rounds):
     before = history.checkpoint(paper, kind="turn-before", meta={"turn": "t2"})
-    (paper / "sections" / "_long.qmd").write_text(" ".join(f"Sentence {i} of a long new section." for i in range(400)) + "\n")
+    (paper / "sections" / "_long.qmd").write_text(" ".join(f"Sentence {i} of a long new section." for i in range(400)) + "\n",
+                                                 encoding="utf-8", newline="\n")
     results(paper, AFTER)
     after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t2"})
     made = changes.record_turn(paper, rounds, "WJ3.08", before["id"], after["id"], by="claude", turn="t2")
@@ -484,7 +504,7 @@ def test_an_undo_that_leaves_a_file_keeps_the_record_of_that_file(paper, rounds)
         before = c.result("history.checkpoint", kind="turn-before", meta={"turn": "t3"})
         results(paper, AFTER)
         intro = paper / "sections" / "_intro.qmd"
-        intro.write_text(intro.read_text().replace("widens", "grows wider"))
+        intro.write_text(intro.read_text(encoding="utf-8").replace("widens", "grows wider"), encoding="utf-8", newline="\n")
         after = c.result("history.checkpoint", kind="turn-after", meta={"turn": "t3"})
         assert c.result("changes.record_turn", comment="WJ3.08", before=before["id"], after=after["id"], by="claude", turn="t3")["added"] == 2
         results(paper, AFTER.replace("42 neutral", "42 small neutral"))   # the author goes on in one of the two files
@@ -541,7 +561,7 @@ def test_a_turn_that_rewrote_another_comments_change_is_found_after_it(paper, ro
     edit_for(rounds, paper, "WJ3.08", AFTER)
     before = history.checkpoint(paper, kind="turn-before", meta={"turn": "t1", "comment": "DM2.19"})["id"]
     results(paper, page(INTRO, TABLE, OUTRO))
-    (paper / "sections" / "_intro.qmd").write_text("A new introduction.\n")
+    (paper / "sections" / "_intro.qmd").write_text("A new introduction.\n", encoding="utf-8", newline="\n")
     after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t1", "comment": "DM2.19"})["id"]
     found = changes.turn_touched(paper, rounds, before, after, but="DM2.19")
     assert [(t["id"], t["file"], t["new"]) for t in found] == [

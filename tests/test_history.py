@@ -30,6 +30,9 @@ TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 INTRO = "sections/_intro.qmd"
 NAMES = ["with space.qmd", "-n.qmd", 'quo"te.qmd', "it's.qmd", "résumé.qmd", "deep/er/nested.qmd",
          "a[1]*.qmd", ":(glob)s.qmd"]
+if os.name == "nt":
+    NAMES = ["with space.qmd", "-n.qmd", "it's.qmd", "résumé.qmd", "deep/er/nested.qmd",
+             "a[1].qmd", "(glob)s.qmd"]
 DECOYS = ["a1.qmd", "a1x.qmd"]
 
 
@@ -289,14 +292,12 @@ def test_available_without_git_on_path_is_not_ok_and_does_not_raise(paper, tmp_p
 
 
 def test_available_refuses_lfs_rules_when_git_lfs_is_missing(paper, tmp_path, monkeypatch):
-    gitbin = shutil.which("git")
-    bindir = tmp_path / "onlygit"
-    bindir.mkdir()
-    (bindir / "git").symlink_to(gitbin)
-    monkeypatch.setenv("PATH", str(bindir))
-    if subprocess.run(["git", "lfs", "version"], capture_output=True).returncode == 0 \
-            or subprocess.run(["git", "--version"], capture_output=True).returncode != 0:
-        pytest.skip("cannot hide git-lfs from git here")
+    git = history.git
+
+    def without_lfs(repo, *args, **kwargs):
+        return "" if args == ("lfs", "version") else git(repo, *args, **kwargs)
+
+    monkeypatch.setattr(history, "git", without_lfs)
     write(paper, ".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n")
     a = history.available(paper)
     assert a["ok"] is False and a["why"]

@@ -1,6 +1,5 @@
 /** One open paper: its backend, its renders and its file watcher. */
 
-import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import {
@@ -17,6 +16,8 @@ import {
   type ReplyRound,
 } from '@shared/types'
 import { Backend } from './backend'
+import { which } from './env'
+import { killProcessTree, spawnTool } from './proc'
 import { quartoRunner, type StyleRun } from './quarto'
 import { RenderQueue } from './renderQueue'
 import { syncShadow } from './shadow'
@@ -75,38 +76,35 @@ const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
 export function runStep(argv: string[], cwd: string, env: NodeJS.ProcessEnv, onLog: (text: string) => void, signal?: AbortSignal): Promise<number | null> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(null)
-    const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
-    const stop = (): void => {
-      try {
-        if (child.pid) process.kill(-child.pid, 'SIGTERM')
-      } catch {
-        // the group has ended already
-      }
-    }
+    const detached = process.platform !== 'win32'
+    const program = detached ? argv[0] : which(argv[0], env) ?? argv[0]
+    const child = spawnTool(program, argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached })
+    const stop = (): void => killProcessTree(child, { detached })
     signal?.addEventListener('abort', stop, { once: true })
     const end = (code: number | null): void => {
       signal?.removeEventListener('abort', stop)
       resolve(code)
     }
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
     const log = (chunk: string): void => onLog(chunk.replace(ANSI, ''))
-    child.stdout.on('data', log)
-    child.stderr.on('data', log)
+    child.stdout!.setEncoding('utf8').on('data', log)
+    child.stderr!.setEncoding('utf8').on('data', log)
     child.on('error', (e) => {
       onLog(`\n${e.message}\n`)
       end(null)
     })
-    child.on('exit', (code) => end(code))
+    child.on(detached ? 'exit' : 'close', (code) => end(signal?.aborted && !detached ? null : code))
   })
 }
 
 /** `rel` inside `root`, absolute; an error if it would land outside. */
 export function resolveInside(root: string, rel: string): string {
   const full = path.resolve(root, rel)
-  if (full !== root && !full.startsWith(root + path.sep)) {
-    throw new Error(`${rel} is outside the paper's folder`)
+  let inside = full === root || full.startsWith(root + path.sep)
+  if (process.platform === 'win32') {
+    const relative = path.relative(root, full)
+    inside = relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
   }
+  if (!inside) throw new Error(`${rel} is outside the paper's folder`)
   return full
 }
 

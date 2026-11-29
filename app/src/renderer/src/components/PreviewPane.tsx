@@ -7,6 +7,8 @@ import { editor } from '../editor/controller'
 import { choosePdfStyle } from '../formats'
 import { openJournals } from '../journals'
 import { formatName, layoutName, layoutNote, menuGroups, missingWords } from '../lib/formats'
+import { absoluteFileUrl } from '../lib/paths'
+import { shortcut } from '../lib/platform'
 import { get, previewJob, set, useStore } from '../store'
 import { ChevronIcon, LinkIcon, RefreshIcon } from './icons'
 
@@ -15,8 +17,8 @@ export const preview = {
   syncTo: (_chunks: string[]): void => {},
 }
 
-function fileUrl(path: string, version: number, format: RenderFormat): string {
-  const url = 'file://' + path.split('/').map(encodeURIComponent).join('/') + '?v=' + version
+function fileUrl(path: string, version: number, format: RenderFormat, platform: NodeJS.Platform): string {
+  const url = absoluteFileUrl(path, platform) + '?v=' + version
   // the PDF viewer: no thumbnail strip, pages fitted to the pane's width
   return format === 'pdf' ? url + '#navpanes=0&view=FitH' : url
 }
@@ -49,10 +51,11 @@ export function Viewer(props: {
   const css = useRef(props.css)
   css.current = props.css
   const preload = useStore((s) => s.previewPreload)
+  const platform = useStore((s) => s.platform)
 
   useEffect(() => {
     if (!host.current || !output || !preload) return
-    const url = fileUrl(output, version, format)
+    const url = fileUrl(output, version, format, platform)
     if (view.current) {
       view.current.src = url
       return
@@ -73,7 +76,7 @@ export function Viewer(props: {
     })
     host.current.appendChild(webview)
     view.current = webview
-  }, [output, version, preload, format, follow])
+  }, [output, version, preload, format, follow, platform])
 
   // a different document is a different page: start again from the top
   useEffect(() => {
@@ -138,9 +141,10 @@ function showLog(): void {
 }
 
 /** Which format the PDF is set in, and the menu to set it in another: the paper's own, or a journal
- * in one of its layouts. The list is the backend's; one this Mac's LaTeX cannot set says what it lacks. */
+ * in one of its layouts. The list says what each unavailable format needs. */
 function FormatMenu() {
   const formats = useStore((s) => s.formats)
+  const platform = useStore((s) => s.platform)
   const style = useStore((s) => s.pdfStyle)
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
@@ -188,7 +192,7 @@ function FormatMenu() {
                   }}
                 >
                   <span className="format-item-title">{layoutName(f)}</span>
-                  <span className="format-item-note">{f.available ? layoutNote(f) : missingWords(f)}</span>
+                  <span className="format-item-note">{f.available ? layoutNote(f) : missingWords(f, platform)}</span>
                 </button>
               ))}
             </div>
@@ -214,6 +218,7 @@ function FormatMenu() {
 
 export function PreviewPane() {
   const info = useStore((s) => s.info)
+  const platform = useStore((s) => s.platform)
   const doc = useStore((s) => s.previewDoc)
   const format = useStore((s) => s.previewFormat)
   const syncScroll = useStore((s) => s.syncScroll)
@@ -267,7 +272,7 @@ export function PreviewPane() {
         )}
         <button
           className="icon-button"
-          title={format === 'html' ? 'Render the preview again (⌘R)' : 'Render the PDF (⇧⌘R)'}
+          title={format === 'html' ? `Render the preview again (${shortcut('renderHtml', platform)})` : `Render the PDF (${shortcut('renderPdf', platform)})`}
           disabled={busy}
           onClick={() => (format === 'html' ? requestRender('html') : void renderPdf())}
         >

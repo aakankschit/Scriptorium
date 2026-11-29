@@ -27,22 +27,28 @@ import {
 import { AcpSession, lookAtAcp } from './acp'
 import { modeInForce, modelInForce } from '@shared/modes'
 import type { ChatSession, ChatSetup, Found } from './assistant'
+import { bundledClaudePath } from './bundledClaude'
 import { ClaudeSession, type Sdk } from './claude'
 import { CODEX_MISSING, CodexSession, lookAtCodex } from './codex'
-import { resolveEnv, which } from './env'
+import { resolveEnv } from './env'
 import { lookAtOllama } from './ollama'
 import { buildMenu } from './menu'
 import * as newPaper from './newPaper'
 import { PaperSession } from './paper'
+import { resolveCommand } from './peer'
 import { KeyStore } from './secrets'
 import { SettingsStore } from './settings'
 import { Turns } from './turns'
+
+export { bundledClaudePath } from './bundledClaude'
 
 // A separate user-data folder, for tests and for trying things without touching real settings.
 if (process.env.SCRIPTORIUM_USER_DATA) app.setPath('userData', process.env.SCRIPTORIUM_USER_DATA)
 
 // Where the papers' render shadows are kept. It must have no folder whose name starts with a dot.
-const cacheRoot = process.env.SCRIPTORIUM_CACHE || path.join(os.homedir(), 'Library', 'Caches', 'Scriptorium')
+const cacheRoot = process.env.SCRIPTORIUM_CACHE || (process.platform === 'win32'
+  ? path.join(process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Scriptorium') : app.getPath('userData'), 'Cache')
+  : path.join(os.homedir(), 'Library', 'Caches', 'Scriptorium'))
 /** Tests and tooling open windows that must not take the keyboard from whoever is at the computer. */
 const quiet = !!process.env.SCRIPTORIUM_NO_FOCUS
 if (quiet) {
@@ -136,6 +142,8 @@ function send(contents: WebContents, channel: string, ...payload: unknown[]): vo
 }
 
 function createWindow(paper: string | null): BrowserWindow {
+  const png = path.join(__dirname, '../../resources/icon.png')
+  const ico = path.join(__dirname, '../../resources/icon.ico')
   const win = new BrowserWindow({
     width: 1600,
     height: 980,
@@ -143,8 +151,9 @@ function createWindow(paper: string | null): BrowserWindow {
     minHeight: 560,
     show: false,
     title: 'Scriptorium',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 13 },
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } } as const
+      : { icon: process.platform === 'win32' && existsSync(ico) ? ico : png }),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -257,7 +266,7 @@ const ASSISTANTS: Record<AssistantId, { name: string; engine: string }> = {
   claude: { name: 'Claude', engine: 'Claude Code' },
   chatgpt: { name: 'ChatGPT', engine: 'Codex' },
   gemini: { name: 'Gemini', engine: 'Antigravity' },
-  local: { name: 'On this Mac', engine: 'Ollama' },
+  local: { name: process.platform === 'darwin' ? 'On this Mac' : process.platform === 'win32' ? 'On this PC' : 'On this computer', engine: 'Ollama' },
 }
 
 /** What has been learned about each assistant on this computer, by looking at it or by starting it. */
@@ -275,20 +284,6 @@ function loadSdk(): Promise<Sdk> {
     return { ...real, ...fake } as Sdk
   })()
   return sdk
-}
-
-/** Claude Code's executable inside the packaged app, where it sits outside the archive so it can be run. */
-function bundledClaude(): string | undefined {
-  if (!app.isPackaged) return undefined
-  const file = path.join(
-    process.resourcesPath,
-    'app.asar.unpacked',
-    'node_modules',
-    '@anthropic-ai',
-    `claude-agent-sdk-${process.platform}-${process.arch}`,
-    'claude',
-  )
-  return existsSync(file) ? file : undefined
 }
 
 /** Whether the author's own Claude Code settings already load the scriptorium plugin. */
@@ -387,7 +382,7 @@ function look(id: AssistantId, cwd: string): Promise<void> {
     else if (id === 'local') {
       const local = await lookAtOllama(ollamaUrl)
       // the models are Ollama's; the hands that edit with them are Codex's
-      learn(id, local.state === 'ready' && !which(codexCommand.split(' ')[0], e) ? { ...local, state: 'missing', help: `Local models are run through Codex. ${CODEX_MISSING}` } : local)
+      learn(id, local.state === 'ready' && !resolveCommand(codexCommand, e) ? { ...local, state: 'missing', help: `Local models are run through Codex. ${CODEX_MISSING}` } : local)
     }
     // Claude says who is signed in only once its process is started: see chat:start
   })()
@@ -434,7 +429,7 @@ async function chatFor(contents: WebContents, resume?: string): Promise<ChatSess
       ...setup,
       sdk: await loadSdk(),
       apiKey,
-      executable: bundledClaude(),
+      executable: app.isPackaged ? bundledClaudePath(process.resourcesPath) : undefined,
       plugin: !pluginEnabled() && paper.info.plugin_dir ? paper.info.plugin_dir : undefined,
     })
   } else if (id === 'chatgpt') chat = new CodexSession({ ...setup, command: codexCommand })
@@ -485,7 +480,7 @@ async function openPaper(contents: WebContents, folder: string): Promise<PaperSe
   settings.addRecent(session.repo)
   const win = BrowserWindow.fromWebContents(contents)
   win?.setTitle(session.info.name)
-  win?.setRepresentedFilename(session.repo)
+  if (process.platform === 'darwin') win?.setRepresentedFilename(session.repo)
   return session
 }
 
@@ -508,6 +503,7 @@ async function answer<T>(call: Promise<T>): Promise<BackendAnswer<T>> {
 function registerIpc(): void {
   ipcMain.handle('app:initial', (event): InitialState => ({
     appVersion: app.getVersion(),
+    platform: process.platform,
     paper: initialPaper.get(event.sender.id) ?? null,
     previewPreload: pathToFileURL(previewPreload).href,
     settings: settings.get(),
@@ -629,7 +625,10 @@ function registerIpc(): void {
     const win = BrowserWindow.fromWebContents(event.sender)
     const options = {
       title: 'Python Interpreter',
-      message: 'Choose a Python interpreter: the python or python3 inside an environment’s bin folder',
+      message: process.platform === 'win32'
+        ? 'Choose a Python interpreter: python.exe inside an environment’s Scripts folder'
+        : 'Choose a Python interpreter: the python or python3 inside an environment’s bin folder',
+      ...(process.platform === 'win32' ? { filters: [{ name: 'Python executable', extensions: ['exe'] }] } : {}),
       defaultPath: sessions.get(event.sender.id)?.repo,
       // an environment's folder often starts with a dot (.venv), and its python is a link
       properties: ['openFile' as const, 'showHiddenFiles' as const, 'noResolveAliases' as const, 'treatPackageAsDirectory' as const],
@@ -772,7 +771,7 @@ function registerIpc(): void {
   })
   ipcMain.on('window:dirty', (event, count: number) => {
     dirty.set(event.sender.id, count)
-    BrowserWindow.fromWebContents(event.sender)?.setDocumentEdited(count > 0)
+    if (process.platform === 'darwin') BrowserWindow.fromWebContents(event.sender)?.setDocumentEdited(count > 0)
   })
   ipcMain.on('window:close', (event) => {
     closing.add(event.sender.id)
@@ -787,7 +786,11 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_event, argv) => {
-    windowFor(paperFromArgs(argv))
+    const found = paperFromArgs(argv)
+    if (found) return windowFor(found)
+    const existing = BrowserWindow.getAllWindows()[0]
+    if (existing) bringForward(existing)
+    else createWindow(null)
   })
   app.on('web-contents-created', (_event, contents) => {
     if (contents.getType() === 'webview') guardPreview(contents)

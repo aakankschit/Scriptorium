@@ -81,6 +81,7 @@ except ImportError:
 from . import __version__ as VERSION
 from . import ledger as L
 from . import sends, texdiff
+from ._fs import rel_posix
 from .ledger import initials_of, sent_commit  # noqa: F401  (used here and re-exported)
 from .project import output_dir, walk_includes
 
@@ -145,10 +146,11 @@ def read_at(commit: str | None):
     def reader(path: Path) -> str | None:
         if not commit:
             try:
-                return path.read_text(errors="ignore")
+                return path.read_text(errors="ignore", encoding="utf-8")
             except OSError:
                 return None
-        r = subprocess.run(["git", "show", f"{commit}:{path.as_posix()}"], capture_output=True, text=True)
+        r = subprocess.run(["git", "show", f"{commit}:{path.as_posix()}"], capture_output=True, text=True,
+                           encoding="utf-8" if sys.platform == "win32" else None)
         return r.stdout if r.returncode == 0 else None
     return reader
 
@@ -159,6 +161,7 @@ def build_index(files: list[Path], reader) -> list[Src]:
         text = reader(f)
         if text is None:
             continue
+        file = f.as_posix()
         lines = text.splitlines()
         fm = bool(lines) and lines[0].strip() == "---"
         fm_key = None
@@ -189,7 +192,7 @@ def build_index(files: list[Path], reader) -> list[Src]:
             t = fold(md_text(body, front_matter=fm))
             if len(t.split()) < 2:
                 continue
-            out.append(Src(str(f), i, raw, t, len(out)))
+            out.append(Src(file, i, raw, t, len(out)))
     return out
 
 
@@ -469,23 +472,24 @@ def anchor_for(index, sentences, quote, window) -> tuple[dict | None, list[str]]
 
 def relocate(anchor: dict, index: list[Src]) -> dict:
     """Where the anchored sentence sits in `index` now."""
+    file, line = rel_posix(anchor["file"]), anchor["line"]
     target = fold(md_text(anchor.get("text") or ""))
     if not target or not index:
-        return {"file": anchor["file"], "line": anchor["line"], "state": "gone"}
+        return {"file": file, "line": line, "state": "gone"}
     best = None
     for s in index:
         r = fuzz.ratio(target, s.text)
-        bonus = (2.0 if s.file == anchor["file"] else 0.0) - min(4.0, abs(s.line - anchor["line"]) / 25)
+        bonus = (2.0 if s.file == file else 0.0) - min(4.0, abs(s.line - line) / 25)
         key = r + bonus
         if best is None or key > best[0]:
             best = (key, r, s)
     _, r, s = best
     if r >= 97:
-        state = "same" if (s.file, s.line) == (anchor["file"], anchor["line"]) else "moved"
+        state = "same" if (s.file, s.line) == (file, line) else "moved"
     elif r >= 65:
         state = "edited"
     else:
-        return {"file": anchor["file"], "line": anchor["line"], "state": "gone"}
+        return {"file": file, "line": line, "state": "gone"}
     return {"file": s.file, "line": s.line, "state": state}
 
 
@@ -717,7 +721,7 @@ def record(c: dict, worktree: list[Src] | None, **extra) -> dict:
     current = None
     if anc:
         cur = relocate(anc, worktree) if worktree is not None else \
-            {"file": anc["file"], "line": anc["line"], "state": "same"}
+            {"file": rel_posix(anc["file"]), "line": anc["line"], "state": "same"}
         current = {**cur, "checked": date.today().isoformat()}
     dup = (c.get("links") or {}).get("duplicate_of")
     out = {"id": c["id"], "seq": c["seq"], "page": c.get("page"), "type": c["type"],
@@ -1204,6 +1208,8 @@ def relocate_comments(data: dict, index: list[Src], every: bool = False) -> list
             continue
         cur = relocate(c["anchor"], index)
         old = c.get("current") or {}
+        if old.get("file"):
+            old = {**old, "file": rel_posix(old["file"])}
         if all(old.get(k) == v for k, v in cur.items()):
             continue
         c["current"] = {**cur, "checked": date.today().isoformat()}
@@ -1403,7 +1409,7 @@ def text_key(repo: Path, docs: list[Path]) -> str:
     h = hashlib.sha256()
     for f in files:
         if f.is_file():
-            h.update(os.path.relpath(f, repo).encode() + b"\0" + f.read_bytes() + b"\0")
+            h.update(Path(os.path.relpath(f, repo)).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
     return h.hexdigest()[:16]
 
 
@@ -1435,8 +1441,8 @@ def plain_diff(base: str, repo: Path, cfg: dict, root: Path, docs: list[Path], r
     pdf = work / "diff" / f"plain-{key}.pdf"
     meta = pdf.with_suffix(".json")
     if not rebuild and pdf.exists() and meta.exists():
-        print(f"  reusing the diff built {json.loads(meta.read_text())['built']} (nothing has changed since)")
-        return {**json.loads(meta.read_text()), "pdf": pdf, "reused": True}
+        print(f"  reusing the diff built {json.loads(meta.read_text(encoding="utf-8"))['built']} (nothing has changed since)")
+        return {**json.loads(meta.read_text(encoding="utf-8")), "pdf": pdf, "reused": True}
 
     new: dict[str, tuple[Path, Path]] = {}
     engine = None
@@ -1464,7 +1470,7 @@ def plain_diff(base: str, repo: Path, cfg: dict, root: Path, docs: list[Path], r
     info = {"key": key, "label": b["label"], "tag": tag, "base_commit": b["commit"], "dirty": dirty,
             "added": counts["added"], "deleted": counts["deleted"], "documents": counts["documents"],
             "tex_errors": counts["tex_errors"][:3], "built": datetime.now().isoformat(timespec="seconds")}
-    meta.write_text(json.dumps(info, indent=1) + "\n")
+    meta.write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     for old in sorted(pdf.parent.glob("plain-*.pdf"), key=lambda p: p.stat().st_mtime)[:-8]:
         old.unlink(missing_ok=True)   # keep the last few
         old.with_suffix(".json").unlink(missing_ok=True)

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -22,8 +23,12 @@ import pytest
 
 import standins
 from scriptorium import config, pyenv
+from scriptorium._fs import link_dir
 
-BASE_PYTHON = os.path.realpath(sys.executable)
+ENV_PYTHON = standins.ENV_PYTHON
+SYSTEM_PYTHON = "python3.exe" if os.name == "nt" else "python3"
+PATH_TAIL = [] if os.name == "nt" else ["/usr/bin", "/bin"]
+join_command = subprocess.list2cmdline if os.name == "nt" else shlex.join
 JUPYTER = ["ipykernel", "nbclient", "nbformat", "pyyaml"]
 CELL = "```{python}\n#| label: fig-line\nimport matplotlib.pyplot as plt\nfig, ax = plt.subplots()\nax.plot([1, 2, 3], [2, 4, 8])\n```\n"
 
@@ -33,26 +38,30 @@ def world(tmp_path, monkeypatch) -> SimpleNamespace:
     home, tools = tmp_path / "home", tmp_path / "bin"
     home.mkdir()
     tools.mkdir()
-    (tools / "python3").symlink_to(BASE_PYTHON)
+    standins.make_system_python(tools / SYSTEM_PYTHON)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), "/usr/bin", "/bin"]))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), *PATH_TAIL]))
     monkeypatch.setenv("SCRIPTORIUM_CONDA", str(tmp_path / "no-conda"))
     for var in ("CONDA_EXE", "MAMBA_EXE", "CONDA_ENVS_PATH", "CONDA_ENVS_DIRS", "MAMBA_ROOT_PREFIX", "CONDA_ROOT",
-                "VIRTUAL_ENV", "CONDA_PREFIX"):
+                "VIRTUAL_ENV", "CONDA_PREFIX", "APPDATA", "JUPYTER_DATA_DIR"):
         monkeypatch.delenv(var, raising=False)
 
     def tool(name: str) -> Path:
         """Put a program called `name` on PATH (one that does nothing)."""
-        exe = tools / name
-        exe.write_text("#!/bin/sh\n")
-        exe.chmod(0o755)
+        exe = tools / (f"{name}.cmd" if os.name == "nt" else name)
+        if os.name == "nt":
+            exe.write_text("@exit /b 0\n")
+        else:
+            exe.write_text("#!/bin/sh\n")
+            exe.chmod(0o755)
         return exe
 
     def conda(envs: dict, name: str = "conda") -> Path:
         """Install the stand-in conda, with these environments, and make it the one found."""
         exe = standins.make_conda(tmp_path / "miniforge", envs)
         if name != "conda":
-            exe = exe.rename(exe.with_name(name))
+            exe = exe.rename(exe.with_name(name + exe.suffix))
         monkeypatch.setenv("SCRIPTORIUM_CONDA", str(exe))
         return exe
 
@@ -81,42 +90,43 @@ def described(repo: Path, check: bool = True, **kwargs) -> dict:
 def test_a_path_is_taken_from_the_paper_from_home_or_as_it_is(world, paper):
     assert pyenv.resolve(paper, ".venv/bin/python")["python"] == str(paper / ".venv/bin/python")
     assert pyenv.resolve(paper, "~/envs/p/bin/python")["python"] == str(world.home / "envs/p/bin/python")
-    assert pyenv.resolve(paper, "/usr/bin/python3") == {
-        "python": "/usr/bin/python3", "setting": "/usr/bin/python3", "source": "setting", "why": "set in this paper's settings"}
+    external = world.tmp / "external" / ENV_PYTHON
+    assert pyenv.resolve(paper, external.as_posix()) == {
+        "python": str(external), "setting": external.as_posix(), "source": "setting", "why": "set in this paper's settings"}
 
 
 def test_a_command_is_looked_up_on_the_path(world, paper):
-    assert pyenv.resolve(paper, "python3")["python"] == str(world.bin / "python3")
+    assert pyenv.resolve(paper, "python3")["python"] == str(world.bin / SYSTEM_PYTHON)
     # one that is nowhere stays as written, so that running it fails by name
     assert pyenv.resolve(paper, "python3.99")["python"] == "python3.99"
 
 
 def test_uv_means_the_papers_own_venv_made_or_not(world, paper):
-    assert pyenv.resolve(paper, "uv")["python"] == str(paper / ".venv" / "bin" / "python")
+    assert pyenv.resolve(paper, "uv")["python"] == str(paper / ".venv" / ENV_PYTHON)
     standins.make_venv(paper / ".venv", uv=True)
-    assert pyenv.resolve(paper, "uv")["python"] == str(paper / ".venv" / "bin" / "python")
+    assert pyenv.resolve(paper, "uv")["python"] == str(paper / ".venv" / ENV_PYTHON)
 
 
 def test_conda_is_named_or_given_by_its_folder(world, paper):
     world.conda({"paper-env": [], "other": []})
     root = world.tmp / "miniforge"
-    assert pyenv.resolve(paper, "conda:paper-env")["python"] == str(root / "envs/paper-env/bin/python")
-    assert pyenv.resolve(paper, f"conda:{root}/envs/other")["python"] == str(root / "envs/other/bin/python")
+    assert pyenv.resolve(paper, "conda:paper-env")["python"] == str(root / "envs/paper-env" / ENV_PYTHON)
+    assert pyenv.resolve(paper, f"conda:{root}/envs/other")["python"] == str(root / "envs/other" / ENV_PYTHON)
     # one this computer does not have still gets a path (where conda would put it), which does not run
     missing = pyenv.resolve(paper, "conda:not-here")["python"]
-    assert missing == str(root / "envs/not-here/bin/python") and not pyenv.runs(missing)
+    assert missing == str(root / "envs/not-here" / ENV_PYTHON) and not pyenv.runs(missing)
     # a folder of the paper's own, marked as a folder by ./
-    assert pyenv.resolve(paper, "conda:./env")["python"] == str(paper / "env" / "bin" / "python")
+    assert pyenv.resolve(paper, "conda:./env")["python"] == str(paper / "env" / ENV_PYTHON)
 
 
 def test_load_gives_the_interpreter_and_keeps_how_it_was_written(world, paper):
     (paper / "scriptorium.toml").write_text('python = "uv"\n')
     cfg = config.load(paper)
-    assert cfg["python"] == str(paper.resolve() / ".venv" / "bin" / "python")
+    assert cfg["python"] == str(paper.resolve() / ".venv" / ENV_PYTHON)
     assert (cfg["python_setting"], cfg["python_source"]) == ("uv", "setting")
     (paper / "scriptorium.toml").write_text('root = "manuscript.qmd"\n')
     cfg = config.load(paper)
-    assert (cfg["python"], cfg["python_setting"], cfg["python_source"]) == (str(world.bin / "python3"), None, "auto")
+    assert (cfg["python"], cfg["python_setting"], cfg["python_source"]) == (str(world.bin / SYSTEM_PYTHON), None, "auto")
 
 
 # ---------------------------------------------------------------------------
@@ -124,32 +134,32 @@ def test_load_gives_the_interpreter_and_keeps_how_it_was_written(world, paper):
 # ---------------------------------------------------------------------------
 
 def test_with_nothing_in_the_paper_it_is_the_first_python3_on_path(world, paper):
-    assert pyenv.automatic(paper) == (str(world.bin / "python3"), "the first python3 on your PATH")
+    assert pyenv.automatic(paper) == (str(world.bin / SYSTEM_PYTHON), "the first python3 on your PATH")
 
 
 def test_an_environment_in_the_papers_folder_comes_first(world, paper):
     standins.make_venv(paper / "venv")
-    assert pyenv.automatic(paper) == (str(paper / "venv/bin/python"), "the environment in this paper's venv folder")
+    assert pyenv.automatic(paper) == (str(paper / "venv" / ENV_PYTHON), "the environment in this paper's venv folder")
     standins.make_venv(paper / ".venv", uv=True)
-    assert pyenv.automatic(paper)[0] == str(paper / ".venv/bin/python")
+    assert pyenv.automatic(paper)[0] == str(paper / ".venv" / ENV_PYTHON)
 
 
 def test_a_uv_project_gets_its_venv_even_before_it_is_made(world, paper):
     (paper / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0"\n\n[tool.uv]\npackage = false\n')
     python, why = pyenv.automatic(paper)
-    assert python == str(paper / ".venv/bin/python") and "pyproject.toml" in why
+    assert python == str(paper / ".venv" / ENV_PYTHON) and "pyproject.toml" in why
     # a pyproject.toml that is not uv's (no lock, no [tool.uv]) decides nothing
     (paper / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0"\n')
-    assert pyenv.automatic(paper)[0] == str(world.bin / "python3")
+    assert pyenv.automatic(paper)[0] == str(world.bin / SYSTEM_PYTHON)
 
 
 def test_environment_yml_names_the_conda_environment_if_it_is_here(world, paper):
     world.conda({"paper-env": []})
     (paper / "environment.yml").write_text("name: paper-env\ndependencies:\n  - python=3.11\n")
-    assert pyenv.automatic(paper) == (str(world.tmp / "miniforge/envs/paper-env/bin/python"),
+    assert pyenv.automatic(paper) == (str(world.tmp / "miniforge/envs/paper-env" / ENV_PYTHON),
                                       "the conda environment this paper's environment.yml names")
     (paper / "environment.yml").write_text("name: somewhere-else\n")
-    assert pyenv.automatic(paper)[0] == str(world.bin / "python3")
+    assert pyenv.automatic(paper)[0] == str(world.bin / SYSTEM_PYTHON)
     assert "somewhere-else, which is not on this computer" in described(paper, check=False)["notes"][0]
 
 
@@ -172,19 +182,19 @@ def test_a_uv_environment_in_a_uv_project(world, paper):
     assert (d["kind"], d["name"], d["in_paper"], d["project"], d["exists"]) == ("uv", ".venv", True, True, True)
     assert re.fullmatch(r"Python 3\.\d+ · \.venv \(uv\)", d["label"])
     assert (d["source"], d["why"]) == ("auto", "the environment in this paper's .venv folder")
-    assert d["activate"] == {"path": str(paper.resolve() / ".venv/bin"), "vars": {"VIRTUAL_ENV": str(paper.resolve() / ".venv")}}
+    assert d["activate"] == {"path": str(paper.resolve() / ".venv" / Path(ENV_PYTHON).parent), "vars": {"VIRTUAL_ENV": str(paper.resolve() / ".venv")}}
     assert (d["checked"], d["ok"]) == (False, None)   # nothing was run
 
 
 def test_a_plain_venv_elsewhere_goes_by_its_folders_name(world, paper):
     standins.make_venv(world.home / "envs" / "paper-two")
-    (paper / "scriptorium.toml").write_text('python = "~/envs/paper-two/bin/python"\n')
+    (paper / "scriptorium.toml").write_text(f'python = "~/envs/paper-two/{ENV_PYTHON}"\n')
     d = described(paper, check=False)
     assert (d["kind"], d["name"], d["in_paper"], d["project"], d["source"]) == ("venv", "paper-two", False, False, "setting")
     assert re.fullmatch(r"Python 3\.\d+ · paper-two", d["label"])
     # one called .venv in another project is told apart by that project's name
     standins.make_venv(world.home / "other-paper" / ".venv")
-    assert pyenv.classify(world.home / "other-paper/.venv/bin/python", paper)["name"] == "other-paper/.venv"
+    assert pyenv.classify(world.home / "other-paper/.venv" / ENV_PYTHON, paper)["name"] == "other-paper/.venv"
 
 
 def test_a_conda_environment_goes_by_condas_name_for_it(world, paper):
@@ -200,14 +210,16 @@ def test_a_conda_environment_goes_by_condas_name_for_it(world, paper):
 def test_a_python_in_no_environment_is_the_systems(world, paper):
     d = described(paper, check=False)
     assert (d["kind"], d["prefix"], d["activate"], d["in_paper"]) == ("system", None, None, False)
-    assert d["python"] == str(world.bin / "python3")
+    assert d["python"] == str(world.bin / SYSTEM_PYTHON)
 
 
 def test_activating_puts_the_environment_first_on_path(world, paper):
     python = standins.make_venv(paper / ".venv")
-    env = pyenv.activate({"PATH": "/usr/bin:/bin", "KEEP": "1"}, str(python))
-    assert env == {"PATH": f"{paper / '.venv/bin'}:/usr/bin:/bin", "KEEP": "1", "VIRTUAL_ENV": str(paper / ".venv")}
-    assert pyenv.activate({"PATH": "/usr/bin"}, "/usr/bin/python3") == {"PATH": "/usr/bin"}
+    first, second = str(world.bin), str(world.tmp / "other-bin")
+    env = pyenv.activate({"PATH": os.pathsep.join([first, second]), "KEEP": "1"}, str(python))
+    assert env == {"PATH": os.pathsep.join([str(python.parent), first, second]),
+                   "KEEP": "1", "VIRTUAL_ENV": str(paper / ".venv")}
+    assert pyenv.activate({"PATH": first}, str(world.bin / SYSTEM_PYTHON)) == {"PATH": first}
 
 
 # ---------------------------------------------------------------------------
@@ -311,11 +323,11 @@ def test_only_what_uv_sync_installs_counts_as_already_asked_for(world, paper):
 def test_the_fix_for_a_bare_uv_venv_and_for_a_pip_venv(world, paper):
     world.tool("uv")
     standins.make_venv(paper / ".venv", uv=True, packages=["matplotlib"])
-    assert fix_of(paper)[0] == "uv pip install --python .venv/bin/python ipykernel nbclient nbformat pyyaml"
+    assert fix_of(paper)[0] == f"uv pip install --python .venv/{ENV_PYTHON} ipykernel nbclient nbformat pyyaml"
     standins.make_venv(world.home / "envs" / "plain", packages=JUPYTER)
-    (paper / "scriptorium.toml").write_text('python = "~/envs/plain/bin/python"\n')
+    (paper / "scriptorium.toml").write_text(f'python = "~/envs/plain/{ENV_PYTHON}"\n')
     # in full: a shell would not expand a quoted ~
-    assert fix_of(paper)[0] == f"{world.home}/envs/plain/bin/python -m pip install matplotlib"
+    assert fix_of(paper)[0] == join_command([str(world.home / "envs/plain" / ENV_PYTHON), "-m", "pip", "install", "matplotlib"])
 
 
 @pytest.mark.parametrize("tool", ["conda", "mamba", "micromamba"])
@@ -332,9 +344,9 @@ def test_an_environment_of_another_conda_install_is_given_by_its_folder(world, p
     conda = world.conda({"paper-env": JUPYTER})
     standins.make_conda(world.tmp / "anaconda3", {"paper-env": JUPYTER})
     old = world.tmp / "anaconda3" / "envs" / "paper-env"
-    (paper / "scriptorium.toml").write_text(f'python = "conda:{old}"\n')
+    (paper / "scriptorium.toml").write_text(f'python = "conda:{old.as_posix()}"\n')
     fix = described(paper)["fix"]
-    assert fix["command"] == shlex.join(["conda", "install", "-p", str(old), "-c", "conda-forge", "matplotlib"])
+    assert fix["command"] == join_command(["conda", "install", "-p", str(old), "-c", "conda-forge", "matplotlib"])
     assert fix["run"] == [[str(conda), "install", "-y", "-p", str(old), "-c", "conda-forge", "matplotlib"]]
     # one of the conda that was found goes by its name
     (paper / "scriptorium.toml").write_text('python = "conda:paper-env"\n')
@@ -343,13 +355,13 @@ def test_an_environment_of_another_conda_install_is_given_by_its_folder(world, p
 
 def test_the_systems_python_is_not_installed_into(world, paper):
     command, note = fix_of(paper)
-    assert command == "python3 -m venv .venv && .venv/bin/python -m pip install ipykernel nbclient nbformat pyyaml matplotlib"
+    assert command == f"python3 -m venv .venv && {Path('.venv') / ENV_PYTHON} -m pip install ipykernel nbclient nbformat pyyaml matplotlib"
     assert note == "Makes an environment for this paper in .venv. Scriptorium then uses it without being told."
     world.tool("uv")
-    assert fix_of(paper)[0] == "uv venv && uv pip install --python .venv/bin/python ipykernel nbclient nbformat pyyaml matplotlib"
+    assert fix_of(paper)[0] == f"uv venv && uv pip install --python .venv/{ENV_PYTHON} ipykernel nbclient nbformat pyyaml matplotlib"
     # pinned to the system's Python while the paper has an environment: that one is the answer
     standins.make_venv(paper / ".venv", uv=True)
-    (paper / "scriptorium.toml").write_text(f'python = "{world.bin / "python3"}"\n')
+    (paper / "scriptorium.toml").write_text(f'python = "{(world.bin / SYSTEM_PYTHON).as_posix()}"\n')
     assert fix_of(paper) == (None, "This paper has an environment of its own in .venv. Choose it here.")
     assert described(paper)["fix"]["run"] is None
 
@@ -358,15 +370,19 @@ def test_the_venv_made_in_place_of_the_systems_python_gets_all_the_paper_needs(w
     """A system Python that has matplotlib and pyyaml lacks only Jupyter's parts, but the .venv
     made instead starts empty: it gets everything, or a second fix would be needed."""
     has_some = standins.make_venv(world.tmp / "hidden", packages=["matplotlib", "pyyaml"])
-    (world.bin / "python3").unlink()
-    (world.bin / "python3").write_text(f'#!/bin/sh\nexec "{has_some}" "$@"\n')
-    (world.bin / "python3").chmod(0o755)
+    system_python = world.bin / SYSTEM_PYTHON
+    if os.name == "nt":
+        standins.make_system_python(system_python, standins.site_packages(world.tmp / "hidden"))
+    else:
+        system_python.unlink()
+        system_python.write_text(f'#!/bin/sh\nexec {shlex.quote(str(has_some))} "$@"\n', newline="\n")
+        system_python.chmod(0o755)
     d = described(paper)
     assert (d["kind"], d["missing"]) == ("system", {"render": ["ipykernel", "nbclient", "nbformat"], "figures": []})
     assert d["fix"]["command"] == ("python3 -m venv .venv && "
-                                   ".venv/bin/python -m pip install ipykernel nbclient nbformat pyyaml matplotlib")
+                                   f"{Path('.venv') / ENV_PYTHON} -m pip install ipykernel nbclient nbformat pyyaml matplotlib")
     world.tool("uv")
-    assert fix_of(paper)[0] == "uv venv && uv pip install --python .venv/bin/python ipykernel nbclient nbformat pyyaml matplotlib"
+    assert fix_of(paper)[0] == f"uv venv && uv pip install --python .venv/{ENV_PYTHON} ipykernel nbclient nbformat pyyaml matplotlib"
 
 
 def test_a_fix_is_also_given_as_the_app_runs_it(world, paper):
@@ -376,33 +392,34 @@ def test_a_fix_is_also_given_as_the_app_runs_it(world, paper):
     fix = described(paper)["fix"]
     assert fix["command"] == "conda install -n paper-env -c conda-forge matplotlib"
     assert fix["run"] == [[str(conda), "install", "-y", "-n", "paper-env", "-c", "conda-forge", "matplotlib"]]
-    assert fix["run_command"] == f"{conda} install -y -n paper-env -c conda-forge matplotlib"
+    assert fix["run_command"] == join_command(fix["run"][0])
 
     # a uv environment with no uv on PATH: the command can be copied, and cannot be run from the app
     standins.make_venv(paper / ".venv", uv=True, packages=JUPYTER)
     (paper / "scriptorium.toml").write_text('python = "uv"\n')
     fix = described(paper)["fix"]
-    assert (fix["command"], fix["run"], fix["run_command"]) == ("uv pip install --python .venv/bin/python matplotlib", None, None)
+    assert (fix["command"], fix["run"], fix["run_command"]) == (f"uv pip install --python .venv/{ENV_PYTHON} matplotlib", None, None)
     uv = world.tool("uv")
     assert described(paper)["fix"]["run"] == [
-        [str(uv), "pip", "install", "--python", str(paper.resolve() / ".venv/bin/python"), "matplotlib"]]
+        [str(uv), "pip", "install", "--python", str(paper.resolve() / ".venv" / ENV_PYTHON), "matplotlib"]]
 
     # making an environment is two steps, run one after the other; the second names the new .venv,
     # so that an environment active in the Terminal it is pasted into is not the one installed into
     (paper / ".venv").rename(paper / "put-away")
     (paper / "scriptorium.toml").write_text("")
     fix = described(paper)["fix"]
-    assert fix["command"] == "uv venv && uv pip install --python .venv/bin/python ipykernel nbclient nbformat pyyaml matplotlib"
-    assert fix["run"] == [[str(uv), "venv"], [str(uv), "pip", "install", "--python", str(paper.resolve() / ".venv/bin/python"),
+    assert fix["command"] == f"uv venv && uv pip install --python .venv/{ENV_PYTHON} ipykernel nbclient nbformat pyyaml matplotlib"
+    assert fix["run"] == [[str(uv), "venv"], [str(uv), "pip", "install", "--python", str(paper.resolve() / ".venv" / ENV_PYTHON),
                                               *JUPYTER, "matplotlib"]]
-    assert fix["run_command"] == " && ".join(shlex.join(step) for step in fix["run"])
+    assert fix["run_command"] == " && ".join(join_command(step) for step in fix["run"])
 
 
 def test_a_kernel_registered_for_the_account_is_warned_of(world, paper, monkeypatch):
     jupyter = world.tmp / "jupyter"
+    old = str(world.tmp / "old-project" / ENV_PYTHON)
     (jupyter / "kernels" / "old-project").mkdir(parents=True)
     (jupyter / "kernels" / "old-project" / "kernel.json").write_text(json.dumps({
-        "argv": ["/opt/old-project/bin/python", "-m", "ipykernel_launcher", "-f", "{connection_file}"],
+        "argv": [old, "-m", "ipykernel_launcher", "-f", "{connection_file}"],
         "display_name": "Old project", "language": "python"}))
     (jupyter / "kernels" / "ir").mkdir()
     (jupyter / "kernels" / "ir" / "kernel.json").write_text(json.dumps({"argv": ["/usr/bin/R"], "language": "R"}))
@@ -410,7 +427,7 @@ def test_a_kernel_registered_for_the_account_is_warned_of(world, paper, monkeypa
     world.conda({"paper-env": [*JUPYTER, "matplotlib"]})
     (paper / "scriptorium.toml").write_text('python = "conda:paper-env"\n')
     (note,) = described(paper)["notes"]
-    assert note.startswith("A Jupyter kernel registered for your account (old-project, which runs /opt/old-project/bin/python)")
+    assert note.startswith(f"A Jupyter kernel registered for your account (old-project, which runs {old})")
     assert note.endswith("`jupyter kernelspec remove old-project` takes it away.")
     # a venv with a kernel of its own is the one Quarto prefers, so nothing is said
     python = standins.make_venv(paper / ".venv", uv=True, packages=[*JUPYTER, "matplotlib"])
@@ -429,7 +446,7 @@ def test_an_environment_that_is_not_made_yet(world, paper):
     d = described(paper, check=False)   # known without running anything
     assert (d["exists"], d["ok"], d["kind"], d["label"], d["trouble"]) == (False, False, "uv", "Python · .venv (uv)", "not made yet")
     assert d["problem"] == "This paper's environment (.venv) has not been made yet."
-    assert d["fix"]["command"] == "uv venv && uv pip install --python .venv/bin/python ipykernel nbclient nbformat pyyaml matplotlib"
+    assert d["fix"]["command"] == f"uv venv && uv pip install --python .venv/{ENV_PYTHON} ipykernel nbclient nbformat pyyaml matplotlib"
     (paper / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0"\n\n[tool.uv]\npackage = false\n')
     assert described(paper, check=False)["fix"]["command"] == "uv sync"
 
@@ -467,7 +484,7 @@ def test_a_conda_environment_given_by_its_folder_is_made_in_that_folder(world, p
         (paper / "scriptorium.toml").write_text(f'python = "{setting}"\n')
         d = described(paper, check=False)
         assert (d["kind"], d["trouble"], d["problem"]) == ("conda", "not found", f"There is no conda environment in {shown}.")
-        assert d["fix"]["command"] == shlex.join(["conda", "create", "-p", shown, "-c", "conda-forge", "python", *everything])
+        assert d["fix"]["command"] == join_command(["conda", "create", "-p", shown, "-c", "conda-forge", "python", *everything])
         assert d["fix"]["run"] == [[str(conda), "create", "-y", "-p", str(where), "-c", "conda-forge", "python", *everything]]
     # a name is still a name: conda makes it where it keeps its own
     (paper / "scriptorium.toml").write_text('python = "conda:paper-env"\n')
@@ -485,7 +502,8 @@ def test_a_missing_venv_in_a_folder_called_envs_is_not_taken_for_conda(world, pa
 def test_a_venv_whose_python_has_gone(world, paper):
     python = standins.make_venv(paper / ".venv")
     python.unlink()
-    python.symlink_to(world.tmp / "a-python-that-was-upgraded-away")
+    if os.name != "nt":
+        python.symlink_to(world.tmp / "a-python-that-was-upgraded-away")
     d = described(paper, check=False)
     assert (d["exists"], d["kind"], d["trouble"]) == (False, "venv", "broken")
     assert d["problem"] == "The environment in .venv is broken: the Python it was made from is no longer installed."
@@ -493,9 +511,10 @@ def test_a_venv_whose_python_has_gone(world, paper):
 
 
 def test_a_path_that_leads_nowhere(world, paper):
-    (paper / "scriptorium.toml").write_text('python = "/opt/gone/bin/python3"\n')
+    missing = world.tmp / "gone" / ENV_PYTHON
+    (paper / "scriptorium.toml").write_text(f'python = "{missing.as_posix()}"\n')
     d = described(paper, check=False)
-    assert (d["problem"], d["trouble"], d["fix"]) == ("/opt/gone/bin/python3 does not exist.", "not found", {
+    assert (d["problem"], d["trouble"], d["fix"]) == (f"{missing} does not exist.", "not found", {
         "command": None, "run": None, "run_command": None, "note": "Choose another environment here."})
 
 
@@ -513,12 +532,12 @@ def test_the_list_groups_the_papers_condas_and_the_rest(world, paper):
     standins.make_venv(paper / "venv")
     found = pyenv.environments(config.load(paper))
     assert [(r["name"], r["kind"], r["setting"], r["current"]) for r in rows(found, "paper")] == [
-        (".venv", "uv", "uv", True), ("venv", "venv", "venv/bin/python", False)]
+        (".venv", "uv", "uv", True), ("venv", "venv", f"venv/{ENV_PYTHON}", False)]
     assert [(r["name"], r["setting"], r["label"]) for r in rows(found, "conda")] == [
         ("paper-env", "conda:paper-env", "Python 3.11 · conda paper-env"), ("Zeta", "conda:Zeta", "Python 3.11 · conda Zeta")]
     first = rows(found, "other")[0]
-    assert (first["python"], first["kind"], first["setting"]) == (str(world.bin / "python3"), "system", str(world.bin / "python3"))
-    assert found["auto"]["python"] == str(paper.resolve() / ".venv/bin/python")
+    assert (first["python"], first["kind"], first["setting"]) == (str(world.bin / SYSTEM_PYTHON), "system", str(world.bin / SYSTEM_PYTHON))
+    assert found["auto"]["python"] == str(paper.resolve() / ".venv" / ENV_PYTHON)
     assert (found["setting"], found["source"]) == (None, "auto")
     assert found["tools"] == {"uv": False, "conda": "conda"}
     # the stand-in conda was asked for its list and for nothing else
@@ -534,7 +553,7 @@ def test_a_conda_that_does_not_answer_is_made_up_for_from_the_disk(world, paper)
         "conda did not answer when asked for its environments, so this list is from conda's own record of them "
         "and from its folders. An environment made a moment ago may be missing.")
     # and an environment found that way is chosen and found again by its name, with conda still silent
-    assert pyenv.resolve(paper, "conda:paper-env")["python"] == str(world.tmp / "miniforge/envs/paper-env/bin/python")
+    assert pyenv.resolve(paper, "conda:paper-env")["python"] == str(world.tmp / "miniforge/envs/paper-env" / ENV_PYTHON)
     assert next(g for g in pyenv.environments(config.load(paper))["groups"] if g["id"] == "conda")["note"] is not None
 
 
@@ -546,16 +565,16 @@ def test_without_conda_its_own_record_of_environments_is_read(world, paper):
     found = pyenv.environments(config.load(paper))
     assert [(r["name"], r["setting"]) for r in rows(found, "conda")] == [("old-env", "conda:old-env")]
     assert found["tools"]["conda"] is None
-    assert pyenv.resolve(paper, "conda:old-env")["python"] == str(world.tmp / "forgotten/envs/old-env/bin/python")
+    assert pyenv.resolve(paper, "conda:old-env")["python"] == str(world.tmp / "forgotten/envs/old-env" / ENV_PYTHON)
 
 
 def test_an_interpreter_chosen_by_hand_is_listed_too(world, paper):
     standins.make_venv(world.home / "envs" / "elsewhere")
-    (paper / "scriptorium.toml").write_text('python = "~/envs/elsewhere/bin/python"\n')
+    (paper / "scriptorium.toml").write_text(f'python = "~/envs/elsewhere/{ENV_PYTHON}"\n')
     found = pyenv.environments(config.load(paper))
     mine = [r for r in rows(found, "other") if r["current"]]
-    assert [(r["name"], r["setting"]) for r in mine] == [("elsewhere", "~/envs/elsewhere/bin/python")]
-    assert (found["setting"], found["source"]) == ("~/envs/elsewhere/bin/python", "setting")
+    assert [(r["name"], r["setting"]) for r in mine] == [("elsewhere", f"~/envs/elsewhere/{ENV_PYTHON}")]
+    assert (found["setting"], found["source"]) == (f"~/envs/elsewhere/{ENV_PYTHON}", "setting")
 
 
 def test_scriptorium_conda_does_not_leak_a_conda_activated_on_path(world, paper, monkeypatch):
@@ -564,16 +583,16 @@ def test_scriptorium_conda_does_not_leak_a_conda_activated_on_path(world, paper,
     standins.make_venv(host_base)
     (host_base / "conda-meta").mkdir()
     (host_base / "condabin").mkdir()
-    monkeypatch.setenv("PATH", os.pathsep.join([str(host_base / "bin"), str(world.bin), "/usr/bin", "/bin"]))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(host_base / Path(ENV_PYTHON).parent), str(world.bin), *PATH_TAIL]))
 
     found = pyenv.environments(config.load(paper))
     assert [r["setting"] for r in rows(found, "conda")] == ["conda:paper-env"]
 
     # An explicit setting pointing at that environment still lists it as current.
-    (paper / "scriptorium.toml").write_text(f'python = "conda:{host_base}"\n')
+    (paper / "scriptorium.toml").write_text(f'python = "conda:{host_base.as_posix()}"\n')
     explicit = pyenv.environments(config.load(paper))
     mine = [r for r in rows(explicit, "conda") if r["current"]]
-    assert len(mine) == 1 and Path(mine[0]["python"]).parent == host_base / "bin"
+    assert len(mine) == 1 and Path(mine[0]["python"]).parent == host_base / Path(ENV_PYTHON).parent
 
 
 def test_choosing_writes_the_form_that_travels(world, paper):
@@ -581,24 +600,26 @@ def test_choosing_writes_the_form_that_travels(world, paper):
     standins.make_venv(paper / ".venv", uv=True)
     standins.make_venv(paper / "venv")
     root = world.tmp / "miniforge"
-    assert pyenv.setting_for(paper, paper / ".venv/bin/python") == "uv"
-    assert pyenv.setting_for(paper, paper / "venv/bin/python") == "venv/bin/python"
-    assert pyenv.setting_for(paper, root / "envs/paper-env/bin/python") == "conda:paper-env"
-    assert pyenv.setting_for(paper, world.home / "envs/x/bin/python") == "~/envs/x/bin/python"
-    assert pyenv.setting_for(paper, "/usr/bin/python3") == "/usr/bin/python3"
+    assert pyenv.setting_for(paper, paper / ".venv" / ENV_PYTHON) == "uv"
+    assert pyenv.setting_for(paper, paper / "venv" / ENV_PYTHON) == f"venv/{ENV_PYTHON}"
+    assert pyenv.setting_for(paper, root / "envs/paper-env" / ENV_PYTHON) == "conda:paper-env"
+    assert pyenv.setting_for(paper, world.home / "envs/x" / ENV_PYTHON) == f"~/envs/x/{ENV_PYTHON}"
+    outside = world.tmp / "outside" / ENV_PYTHON
+    assert pyenv.setting_for(paper, outside) == str(outside)
 
 
 def test_the_paper_reached_through_a_link_is_still_the_paper(world, paper):
     """An interpreter given through a link to the paper's folder is written from the paper's
     folder all the same: the setting then travels, and a command does not start with a quoted ~."""
     link = world.home / "linked-paper"
-    link.symlink_to(paper.resolve(), target_is_directory=True)
+    if link_dir(paper.resolve(), link) == "copy":
+        pytest.skip("this filesystem cannot link directories")
     standins.make_venv(paper / ".venv", uv=True)
     standins.make_venv(paper / "venv", packages=JUPYTER)
-    assert pyenv.setting_for(paper.resolve(), link / ".venv/bin/python") == "uv"
-    assert pyenv.set_python(paper, str(link / "venv/bin/python")) == "venv/bin/python"
-    (paper / "scriptorium.toml").write_text(f'python = "{link}/venv/bin/python"\n')
-    assert fix_of(paper)[0] == "venv/bin/python -m pip install matplotlib"
+    assert pyenv.setting_for(paper.resolve(), link / ".venv" / ENV_PYTHON) == "uv"
+    assert pyenv.set_python(paper, str(link / "venv" / ENV_PYTHON)) == f"venv/{ENV_PYTHON}"
+    (paper / "scriptorium.toml").write_text(f'python = "{link.as_posix()}/venv/{ENV_PYTHON}"\n')
+    assert fix_of(paper)[0] == join_command([str(Path("venv") / ENV_PYTHON), "-m", "pip", "install", "matplotlib"])
 
 
 # ---------------------------------------------------------------------------
@@ -665,9 +686,9 @@ def test_set_python_turns_a_path_into_the_form_that_travels(world, paper):
     world.conda({"paper-env": []})
     standins.make_venv(paper / ".venv", uv=True)
     (paper / "scriptorium.toml").write_text('root = "manuscript.qmd"\n')
-    assert pyenv.set_python(paper, str(paper / ".venv/bin/python")) == "uv"
+    assert pyenv.set_python(paper, str(paper / ".venv" / ENV_PYTHON)) == "uv"
     assert (paper / "scriptorium.toml").read_text() == 'root = "manuscript.qmd"\npython = "uv"\n'
-    assert pyenv.set_python(paper, str(world.tmp / "miniforge/envs/paper-env/bin/python")) == "conda:paper-env"
+    assert pyenv.set_python(paper, str(world.tmp / "miniforge/envs/paper-env" / ENV_PYTHON)) == "conda:paper-env"
     assert pyenv.set_python(paper, "python3.12") == "python3.12"   # a command stays a command
 
 
@@ -698,7 +719,7 @@ def test_the_env_command_says_what_is_in_use_and_what_to_run(world, paper, monke
     assert re.match(r"Python 3\.\d+ · \.venv \(uv\)\n", out)
     assert "chosen automatically: the environment in this paper's .venv folder" in out
     assert "LACK  matplotlib" in out and "ok    nbclient" in out
-    assert "uv pip install --python .venv/bin/python matplotlib" in out
+    assert f"uv pip install --python .venv/{ENV_PYTHON} matplotlib" in out
     assert pyenv.main(["use", ""]) == 1 and "chosen automatically" in capsys.readouterr().out
     assert pyenv.main(["list"]) == 0
     assert re.search(r'\* Python 3\.\d+ · \.venv \(uv\) +python = "uv"', capsys.readouterr().out)

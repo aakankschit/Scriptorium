@@ -29,6 +29,7 @@ from . import config as kitconfig
 from . import ledger as L
 from . import pyenv
 from . import sends
+from ._fs import rel_posix
 from .project import INCLUDE_RE
 
 PARSE_ERROR = -32700
@@ -82,7 +83,7 @@ def include_tree(doc: Path, repo: Path) -> list[dict]:
         except ValueError:
             return   # an include from outside the repository: not ours to edit
         out.append({"path": rel, "depth": depth, "include_line": line})
-        for n, text in enumerate(p.read_text(errors="ignore").splitlines(), 1):
+        for n, text in enumerate(p.read_text(errors="ignore", encoding="utf-8").splitlines(), 1):
             for m in INCLUDE_RE.finditer(text):
                 walk(p.parent / m.group(1), depth + 1, n)
 
@@ -529,14 +530,14 @@ def ledger_relocate(p: dict) -> dict:
     maps a file to text that is not saved yet, which is read instead of the file, so
     the answer follows the editor. Nothing is written."""
     from . import review   # here, not at the top: it needs PyMuPDF and RapidFuzz, and says so by exiting
-    buffers = {os.path.normpath(k): v for k, v in (p.get("buffers") or {}).items()}
+    buffers = _buffers(p)
 
     def reader(path: Path) -> str | None:
-        text = buffers.get(os.path.normpath(path))
+        text = buffers.get(rel_posix(path))
         if text is not None:
             return text
         try:
-            return path.read_text(errors="ignore")
+            return path.read_text(errors="ignore", encoding="utf-8")
         except OSError:
             return None
 
@@ -717,7 +718,7 @@ def _protected() -> tuple[str, ...]:
 
 
 def _buffers(p: dict) -> dict[str, str]:
-    return {os.path.normpath(k): v for k, v in (p.get("buffers") or {}).items()}
+    return {rel_posix(k): v for k, v in (p.get("buffers") or {}).items()}
 
 
 @method("history.status", slow=True, locked=False)

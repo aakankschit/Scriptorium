@@ -6,6 +6,7 @@ import { setLayout } from '../actions'
 import { showChat } from '../chat'
 import { currentAssistant } from '../lib/assistants'
 import { backendVersionMismatch } from '../lib/backend'
+import { terminalName } from '../lib/platform'
 import { money } from '../lib/transcript'
 import { describeReply, summarize } from '../lib/replyStatus'
 import { showReply } from '../reply'
@@ -78,6 +79,7 @@ function BackendStatusItem({ showVersions }: { showVersions: (versions: BackendV
 const REINSTALL_BACKEND = 'uv tool install --reinstall "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
 
 function BackendVersionDialog({ appVersion, backendVersion, close }: BackendVersions & { close: () => void }) {
+  const platform = useStore((s) => s.platform)
   const box = useDialogFocus(true)
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
@@ -89,7 +91,7 @@ function BackendVersionDialog({ appVersion, backendVersion, close }: BackendVers
         </header>
         <div className="dialog-body">
           <p className="dialog-text">Scriptorium app {appVersion} is running with backend {backendVersion}.</p>
-          <p className="dialog-text">Reinstall the backend in Terminal, then reopen the paper.</p>
+          <p className="dialog-text">Reinstall the backend in {terminalName(platform)}, then reopen the paper.</p>
           <div className="copy-command">
             <code>{REINSTALL_BACKEND}</code>
             <CopyButton text={REINSTALL_BACKEND} />

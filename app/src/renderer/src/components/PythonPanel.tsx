@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { EnvNeed, EnvRow, PythonEnv } from '@shared/types'
+import { terminalName, thisMachine } from '../lib/platform'
 import { codeParts, doctorSections, envTitle, envTone, fixCount, kindWords, needsWords, shortPath, shownGroups, sourceWords, typeset } from '../lib/pyenv'
 import { checkPaper, chooseEnv, closePython, lookAgain, openChecks, openPython, pickInterpreter, runFix } from '../python'
 import { set, useStore } from '../store'
@@ -7,7 +8,7 @@ import { CopyButton } from './CopyButton'
 import { useDialogFocus } from './dialogFocus'
 import { CloseIcon } from './icons'
 
-const GROUP_TITLES = { paper: 'In this paper’s folder', conda: 'Conda environments', other: 'Other Pythons on this Mac' } as const
+const GROUP_TITLES = { paper: 'In this paper’s folder', conda: 'Conda environments' } as const
 
 /** Escape closes the dialog wherever the keyboard is: a button that was just pressed may have gone
  * grey and let go of it. */
@@ -72,11 +73,12 @@ function Needs({ title, needs }: { title: string; needs: EnvNeed[] }) {
  * be run (each program by its full path); the second runs exactly that. */
 function RunHere({ command }: { command: string }) {
   const running = useStore((s) => s.taskRunning)
+  const platform = useStore((s) => s.platform)
   const [asking, setAsking] = useState(false)
   if (!asking) {
     return (
       <p className="env-fix-note">
-        Run it in Terminal, in the paper’s folder; Scriptorium looks again when you come back. Or{' '}
+        Run it in {terminalName(platform)}, in the paper’s folder; Scriptorium looks again when you come back. Or{' '}
         <button className="link" disabled={running} onClick={() => setAsking(true)}>
           run it here…
         </button>
@@ -102,6 +104,7 @@ function RunHere({ command }: { command: string }) {
 /** What is in use: its kind, version and path, how it came to be chosen, and what it lacks with the way to add it. */
 function InUse({ env, repo }: { env: PythonEnv; repo: string }) {
   const checking = useStore((s) => s.envChecking)
+  const platform = useStore((s) => s.platform)
   const tone = envTone(env)
   const fine = needsWords(env)
   return (
@@ -113,10 +116,10 @@ function InUse({ env, repo }: { env: PythonEnv; repo: string }) {
       </div>
       {env.python ? (
         <>
-          <p className="dialog-text">This is {kindWords(env)}.</p>
+          <p className="dialog-text">This is {kindWords(env, platform)}.</p>
           <dl className="env-facts">
             <dt>Interpreter</dt>
-            <dd title={env.python}>{shortPath(env.python, repo)}</dd>
+            <dd title={env.python}>{shortPath(env.python, repo, platform)}</dd>
             <dt>Chosen</dt>
             <dd>{sourceWords(env)}</dd>
           </dl>
@@ -136,7 +139,7 @@ function InUse({ env, repo }: { env: PythonEnv; repo: string }) {
             (env.fix.run_command ? (
               <RunHere command={env.fix.run_command} />
             ) : (
-              <p className="env-fix-note">Run it in Terminal, in the paper’s folder. Scriptorium looks again when you come back.</p>
+              <p className="env-fix-note">Run it in {terminalName(platform)}, in the paper’s folder. Scriptorium looks again when you come back.</p>
             ))}
         </div>
       )}
@@ -158,6 +161,7 @@ function InUse({ env, repo }: { env: PythonEnv; repo: string }) {
 
 function Row({ row, on, inUse, repo }: { row: EnvRow; on: boolean; inUse: boolean; repo: string }) {
   const choosing = useStore((s) => s.envChoosing)
+  const platform = useStore((s) => s.platform)
   return (
     <button className={'pick-row env-row' + (on ? ' on' : '')} role="radio" aria-checked={on} disabled={choosing !== null} onClick={() => !on && void chooseEnv(row.setting)}>
       <span className="pick-mark" aria-hidden />
@@ -169,16 +173,17 @@ function Row({ row, on, inUse, repo }: { row: EnvRow; on: boolean; inUse: boolea
           {choosing === row.setting && <span className="pick-state">choosing…</span>}
         </span>
         <span className="pick-note env-path" title={row.python}>
-          {shortPath(row.python, repo)}
+          {shortPath(row.python, repo, platform)}
         </span>
       </span>
     </button>
   )
 }
 
-/** The paper's Python: what is in use and what it lacks, and the environments on this Mac to choose from. */
+/** The paper's Python: what is in use, what it lacks, and the environments to choose from. */
 export function PythonDialog() {
   const env = useStore((s) => s.env)
+  const platform = useStore((s) => s.platform)
   const list = useStore((s) => s.envList)
   const error = useStore((s) => s.envError)
   const choosing = useStore((s) => s.envChoosing)
@@ -209,7 +214,7 @@ export function PythonDialog() {
           )}
           <h4 className="dialog-section">Choose an environment</h4>
           {!list ? (
-            <p className="dialog-text">Looking for the environments on this Mac…</p>
+            <p className="dialog-text">Looking for the environments on {thisMachine(platform)}…</p>
           ) : (
             <div role="radiogroup" aria-label="Environment">
               <button className={'pick-row env-row' + (auto ? ' on' : '')} role="radio" aria-checked={auto} disabled={choosing !== null} onClick={() => !auto && void chooseEnv('')}>
@@ -226,7 +231,7 @@ export function PythonDialog() {
               </button>
               {groups.map((group) => (
                 <div key={group.id} className="env-group" data-group={group.id}>
-                  <div className="env-group-title">{GROUP_TITLES[group.id] ?? group.title}</div>
+                  <div className="env-group-title">{group.id === 'other' ? `Other Pythons on ${thisMachine(platform)}` : (GROUP_TITLES[group.id] ?? group.title)}</div>
                   {group.note && <p className="pick-about">{typeset(group.note)}</p>}
                   {group.envs.map((row) => (
                     <Row key={row.python} row={row} on={!auto && row.current} inUse={row.current} repo={repo} />

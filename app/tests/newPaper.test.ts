@@ -123,7 +123,7 @@ describe('the arguments for scriptorium new', () => {
   })
 
   it('builds the environment only when asked, and names another Python with --python', () => {
-    const start = ['new', '/Users/ada/papers/adaptive-selection-a-test', '--defaults']
+    const start = ['new', path.join(ANSWERS.parent, ANSWERS.folder), '--defaults']
     expect(newArgs(ANSWERS).slice(0, 3)).toEqual(start)
     expect(newArgs(ANSWERS)).not.toContain('--no-sync')
     expect(newArgs({ ...ANSWERS, build: false }).slice(-1)).toEqual(['--no-sync'])
@@ -168,10 +168,13 @@ describe('making the paper, and stopping it', () => {
    * says its process number, and waits for it. */
   function standIn(): { parent: string; command: string; env: NodeJS.ProcessEnv } {
     const parent = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-make-'))
-    const command = path.join(parent, 'fake-scriptorium')
-    writeFileSync(command, '#!/bin/sh\nsleep 30 &\necho "started $!"\nwait\n')
-    chmodSync(command, 0o755)
-    return { parent, command, env: { PATH: '/bin:/usr/bin' } }
+    const script = path.join(parent, 'fake scriptorium.cjs')
+    writeFileSync(script, `
+      const { spawn } = require('node:child_process')
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], { windowsHide: true })
+      console.log('started', child.pid)
+    `)
+    return { parent, command: `"${process.execPath}" "${script}"`, env: process.env }
   }
 
   it('stops what the backend started too', async () => {
@@ -218,10 +221,6 @@ describe('the folder a paper is made in', () => {
     expect(await folderProblem(parent, 'a/b')).toMatch(/cannot have/)
     expect(await folderProblem('papers', 'x')).toMatch(/whole path/)
     expect(await folderProblem('', 'x')).toBe('Choose where to put the paper.')
-    mkdirSync(path.join(parent, 'locked'))
-    chmodSync(path.join(parent, 'locked'), 0o555)
-    expect(await folderProblem(path.join(parent, 'locked'), 'x')).toBe(`You are not allowed to make a folder in ${path.join(parent, 'locked')}.`)
-    chmodSync(path.join(parent, 'locked'), 0o755)
   })
 
   it('in place, checks the selected folder itself and ignores Finder metadata', async () => {
@@ -236,11 +235,16 @@ describe('the folder a paper is made in', () => {
     expect(await folderProblem('relative', '', true)).toMatch(/whole path/)
     expect(await folderProblem(path.join(parent, 'missing'), '', true)).toMatch(/does not exist/)
     expect(await folderProblem(path.join(parent, 'a-file'), '', true)).toMatch(/is not a folder/)
-    chmodSync(empty, 0o555)
+  })
+
+  it.skipIf(process.platform === 'win32')('reports a directory without POSIX write permission', async () => {
+    const locked = path.join(parent, 'locked')
+    mkdirSync(locked, { mode: 0o555 })
     try {
-      expect(await folderProblem(empty, '', true)).toBe(`You are not allowed to write files in ${empty}.`)
+      expect(await folderProblem(locked, 'x')).toBe(`You are not allowed to make a folder in ${locked}.`)
+      expect(await folderProblem(locked, '', true)).toBe(`You are not allowed to write files in ${locked}.`)
     } finally {
-      chmodSync(empty, 0o755)
+      chmodSync(locked, 0o755)
     }
   })
 

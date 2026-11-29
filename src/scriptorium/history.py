@@ -130,7 +130,7 @@ def available(repo: Path) -> dict:
             return res
         res["head"] = git(repo, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False) or None
         attrs = repo / ".gitattributes"
-        if attrs.is_file() and re.search(r"filter=lfs\b", attrs.read_text(errors="replace")):
+        if attrs.is_file() and re.search(r"filter=lfs\b", attrs.read_text(errors="replace", encoding="utf-8")):
             if not git(repo, "lfs", "version", check=False):
                 res["why"] = "The paper keeps files in Git LFS, but Git LFS is not installed on this computer."
                 return res

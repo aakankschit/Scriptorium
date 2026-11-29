@@ -38,7 +38,7 @@ def find_root(explicit: str | None = None, *, repo: Path | None = None) -> Path 
     if (folder / "manuscript.qmd").exists():
         return Path("manuscript.qmd")
     for p in sorted(folder.glob("*.qmd")):
-        if not p.name.startswith("_") and INCLUDE_RE.search(p.read_text(errors="ignore")):
+        if not p.name.startswith("_") and INCLUDE_RE.search(p.read_text(errors="ignore", encoding="utf-8")):
             return p.relative_to(folder)
     return None
 
@@ -54,7 +54,7 @@ def walk_includes(root: Path, resolve: bool = False, order: list[Path] | None = 
         if p in order or not p.exists():
             return
         order.append(p)
-        for m in INCLUDE_RE.finditer(p.read_text(errors="ignore")):
+        for m in INCLUDE_RE.finditer(p.read_text(errors="ignore", encoding="utf-8")):
             walk(p.parent / m.group(1))
 
     walk(root)
@@ -95,5 +95,5 @@ def source_hash() -> str:
 def output_dir(repo: Path) -> Path:
     """Quarto's `output-dir`, or the repository itself."""
     q = repo / "_quarto.yml"
-    m = re.search(r"^\s*output-dir:\s*(\S+)", q.read_text(), re.M) if q.exists() else None
+    m = re.search(r"^\s*output-dir:\s*(\S+)", q.read_text(encoding="utf-8"), re.M) if q.exists() else None
     return repo / m.group(1) if m else repo

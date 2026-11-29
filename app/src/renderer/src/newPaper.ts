@@ -134,7 +134,7 @@ async function checkFolder(): Promise<string | null> {
 function loadTree(): void {
   const now = state()
   if (!now?.offer || !now.answers) return
-  const folder = now.answers.in_place ? folderBaseName(now.answers.parent) : ''
+  const folder = now.answers.in_place ? folderBaseName(now.answers.parent, get().platform) : ''
   const key = JSON.stringify([openSeq, layoutKey(now.answers, now.offer.layout_keys), folder])
   if (key === treeFor) return
   treeFor = key

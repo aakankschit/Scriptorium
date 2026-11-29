@@ -41,7 +41,7 @@ def paper(tmp_path, monkeypatch) -> Path:
 
 def hook(repo: Path, body: str) -> None:
     p = repo / ".git" / "hooks" / "pre-commit"
-    p.write_text("#!/bin/sh\n" + body + "\n")
+    p.write_text("#!/bin/sh\n" + body + "\n", newline="\n")
     p.chmod(0o755)
 
 

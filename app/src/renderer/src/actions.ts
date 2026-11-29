@@ -42,12 +42,15 @@ export function notify(text: string, tone: 'error' | 'info' = 'error'): void {
 
 export async function boot(): Promise<void> {
   const initial = await api.initial()
+  const platform = (initial as { platform?: NodeJS.Platform }).platform ?? 'darwin'
   set({
+    platform,
     appVersion: initial.appVersion,
     settings: initial.settings,
     previewPreload: initial.previewPreload,
     layout: { ...DEFAULT_LAYOUT, ...initial.settings.layout },
   })
+  document.documentElement.dataset.platform = platform
   stopListening.forEach((stop) => stop())
   stopListening = [
     api.onInfo((info) => void onInfo(info)),

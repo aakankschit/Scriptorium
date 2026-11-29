@@ -9,6 +9,7 @@ import { CloseIcon } from './icons'
 
 function Setup({ info }: { info: PaperInfo }) {
   const box = useDialogFocus(true)
+  const platform = useStore((s) => s.platform)
   const [journals, setJournals] = useState<JournalList | null>(null)
   const [journalProblem, setJournalProblem] = useState<string | null>(null)
   const [journal, setJournal] = useState('')
@@ -65,7 +66,7 @@ function Setup({ info }: { info: PaperInfo }) {
           <button className="icon-button" aria-label="Close" disabled={busy} onClick={close}><CloseIcon /></button>
         </header>
         <form id="init-paper-form" className="dialog-body" onSubmit={(e) => { e.preventDefault(); void submit() }}>
-          <p className="np-hint">{homePath(info.repo)}</p>
+          <p className="np-hint">{homePath(info.repo, platform)}</p>
           <label className="field-label" htmlFor="init-journal">Journal</label>
           <select className="np-input" id="init-journal" value={journal} onChange={(e) => setJournal(e.target.value)} disabled={busy}>
             <option value="">Generic / none</option>

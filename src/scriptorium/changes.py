@@ -21,7 +21,6 @@ words without either replacing the other.
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import secrets
 from datetime import datetime, timezone
@@ -31,6 +30,7 @@ from pathlib import Path
 from rapidfuzz import fuzz
 
 from . import ledger as L
+from ._fs import rel_posix
 
 CONTEXT = 60                      # letters of the text kept on each side of a change
 # The paper's prose. Not the .bib: a refresh from Zotero rewrites entries no comment asked for.
@@ -295,18 +295,27 @@ def replaced_by(record: dict, later: list[dict]) -> dict | None:
 # The records in the ledger
 # ---------------------------------------------------------------------------
 
-def _read(path: str, buffers: dict[str, str] | None = None) -> str | None:
-    text = (buffers or {}).get(os.path.normpath(path))
+def _buffer_text(file: str, buffers: dict[str, str] | None) -> str | None:
+    if buffers:
+        if file in buffers:
+            return buffers[file]
+        return next((text for path, text in buffers.items() if rel_posix(path) == file), None)
+    return None
+
+
+def _read(path: str | Path, buffers: dict[str, str] | None = None) -> str | None:
+    file = rel_posix(path)
+    text = _buffer_text(file, buffers)
     if text is not None:
         return text
     try:
-        return Path(path).read_text(errors="replace")
+        return Path(file).read_text(errors="replace", encoding="utf-8")
     except OSError:
         return None
 
 
 def all_records(reviews_dir: Path) -> list[tuple[dict, dict]]:
-    """Every recorded change with its comment, oldest first."""
+    """Every recorded change with its comment, oldest first, with normalized ledger paths."""
     out = [(c, r) for _, _, c in L.all_comments(reviews_dir) for r in c.get("changes") or []]
     return sorted(out, key=lambda cr: cr[1].get("at") or "")
 
@@ -318,7 +327,7 @@ def add_records(reviews_dir: Path, cid: str, found: list[dict], *, by: str, turn
     have = {(r["file"], squash(r["old"]), squash(r["new"])) for r in c.get("changes") or []}
     added = []
     for f in found:
-        file = os.path.normpath(f["file"])
+        file = rel_posix(f["file"])
         key = (file, squash(f.get("old")), squash(f.get("new")))
         if key in have or not (key[1] or key[2]):
             continue
@@ -343,7 +352,7 @@ def forget(reviews_dir: Path, *, cid: str | None = None, record: str | None = No
            files: list[str] | None = None) -> int:
     """Drop recorded changes: one (`cid` and `record`), or those a turn made (in
     `files` only, when given). Returns how many."""
-    only = None if files is None else {os.path.normpath(f) for f in files}
+    only = None if files is None else {rel_posix(f) for f in files}
     dropped = 0
     for rd in L.rounds(reviews_dir):
         data = L.load(rd)
@@ -483,7 +492,7 @@ def touching(reviews_dir: Path, file: str, before: str, after: str, *, but: str 
     """The comments whose standing changes an edit of `file` from `before` to
     `after` would rewrite, each once: `{id, reviewer, response, old, new}`.
     `but` is the comment the edit is being made for, which is not reported."""
-    file = os.path.normpath(file)
+    file = rel_posix(file)
     edits = spans(before, after)
     if not edits:
         return []
@@ -665,19 +674,18 @@ def candidates(repo: Path, reviews_dir: Path, cid: str | None = None, buffers: d
         _, _, c = L.locate_id(reviews_dir, cid)
         file, line = L.where(c)
         if file and line:
-            near_file, near_lines = os.path.normpath(file), _paragraph(file, line, buffers)
+            near_file, near_lines = file, _paragraph(file, line, buffers)
 
     out = []
     for ch in history.changed(repo, base, None, skip=(protect,) if protect else ()):
-        path = ch["path"]
+        path = rel_posix(ch["path"])
         if not is_text(path) or ch.get("binary"):
             continue
         was = history.text_at(repo, base, path) or ""
-        norm = os.path.normpath(path)
-        is_now = (buffers or {}).get(norm)
+        is_now = _buffer_text(path, buffers)
         if is_now is None:
-            is_now = _read(str(repo / path)) or ""
-        mine = [(c, r) for c, r in records if r["file"] == norm]
+            is_now = _read(repo / path) or ""
+        mine = [(c, r) for c, r in records if r["file"] == path]
         standing = [(c, r, st) for c, r in mine if (st := state(r, is_now))["state"] == "stands"]
         for sp in spans(was, is_now):
             layered = _layered(sp["old"], [r for _, r in mine])
@@ -704,10 +712,10 @@ def candidates(repo: Path, reviews_dir: Path, cid: str | None = None, buffers: d
                                                if not is_now[i].isspace())):
                 continue
             key = hashlib.sha1(f"{path}\0{squash(sp['old'])}\0{squash(sp['new'])}".encode()).hexdigest()[:12]
-            out.append({"key": key, "file": norm, "line": sp["line"],
+            out.append({"key": key, "file": path, "line": sp["line"],
                         "old": layered if layered != squash(sp["old"]) else sp["old"], "new": sp["new"],
                         "before": sp["before"], "after": sp["after"],
-                        "near": bool(near_file == norm and near_lines[0] - 1 <= sp["line"] <= near_lines[1] + 1),
+                        "near": bool(near_file == path and near_lines[0] - 1 <= sp["line"] <= near_lines[1] + 1),
                         "touches": [t for t in touches if not cid or t.lower() != cid.lower()]})
     files = L.source_files()
     return sorted(out, key=lambda o: (L.file_rank(o["file"], files), o["file"], o["line"]))

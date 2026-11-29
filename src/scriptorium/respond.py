@@ -37,6 +37,7 @@ from pathlib import Path
 
 from . import ledger as L
 from . import sends, texdiff
+from ._fs import rel_posix
 from .project import walk_includes
 
 # (header, relative width): pandoc takes a pipe table's column widths from the
@@ -99,7 +100,7 @@ def headings_at(path: str, line: int) -> list[str] | None:
     """The headings (level 1 to 3) a line sits under, outermost first, skipping code
     blocks. None when the line is in the file's YAML front matter."""
     try:
-        lines = Path(path).read_text(errors="ignore").splitlines()
+        lines = Path(path).read_text(errors="ignore", encoding="utf-8").splitlines()
     except OSError:
         return []
     start = 0
@@ -134,25 +135,26 @@ class Sections:
     "SI: S1 Additional methods", or "Title and abstract" for the root's front matter."""
 
     def __init__(self, docs: list[Path], repo: Path):
-        self.main = {os.path.normpath(os.path.relpath(f, repo)) for f in walk_includes(docs[0], resolve=True)} \
+        self.main = {rel_posix(os.path.relpath(f, repo)) for f in walk_includes(docs[0], resolve=True)} \
             if docs else set()
         self.other = set()
         for d in docs[1:]:
-            self.other |= {os.path.normpath(os.path.relpath(f, repo)) for f in walk_includes(d, resolve=True)}
+            self.other |= {rel_posix(os.path.relpath(f, repo)) for f in walk_includes(d, resolve=True)}
         self.other -= self.main
-        self.roots = {os.path.normpath(os.path.relpath(d.resolve(), repo)) for d in docs}
+        self.roots = {rel_posix(os.path.relpath(d.resolve(), repo)) for d in docs}
 
     def __call__(self, path: str | None, line: int | None) -> str:
         if not path:
             return "General"
+        path = rel_posix(path)
         hs = headings_at(path, line or 1)
         if hs is None:
-            label = "Title and abstract" if os.path.normpath(path) in self.roots else "Front matter"
+            label = "Title and abstract" if path in self.roots else "Front matter"
         elif not hs:
             label = L.section_title(path)
         else:
             label = hs[0] if len(hs) == 1 else f"{hs[0]} › {hs[-1]}"
-        return f"SI: {label}" if os.path.normpath(path) in self.other else label
+        return f"SI: {label}" if path in self.other else label
 
 
 def now_at(c: dict, with_diff: bool) -> str:
@@ -429,7 +431,7 @@ def write_round(p: Paper, rd: Path, data: dict, *, diff: bool, docx: bool, autho
     registry = sends.load_registry(p.reviews_dir)
     t = Target("round", [(rd, data)], sends.round_send(r, registry["sends"]), registry)
     has_diff = bool(out["diff"] or (not diff and r.get("diff") and (rd / "diff.pdf").exists()))
-    out["md"].write_text(markdown(t, p.title, p.repo, p.reviews_dir, p.docs, "diff.pdf" if has_diff else None))
+    out["md"].write_text(markdown(t, p.title, p.repo, p.reviews_dir, p.docs, "diff.pdf" if has_diff else None), encoding="utf-8")
     out["target"] = t
     if not has_diff:
         out["diff"] = None
@@ -462,7 +464,7 @@ def write_send(p: Paper, t: Target, *, diff: bool, docx: bool, rebuild: bool) ->
         review.mark_diff(pl["pdf"], datas, out["diff"], pl["label"])
         diff_name = out["diff"].name
     combined = Target("send", [(rd, d) for (rd, _), d in zip(t.rounds, datas)], t.send, t.registry)
-    out["md"].write_text(markdown(combined, p.title, p.repo, p.reviews_dir, p.docs, diff_name))
+    out["md"].write_text(markdown(combined, p.title, p.repo, p.reviews_dir, p.docs, diff_name), encoding="utf-8")
     out["target"] = combined
     if docx:
         out["docx"] = to_docx(out["md"], p.reviews_dir / f"{stem}.docx", p.work)

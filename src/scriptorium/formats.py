@@ -78,6 +78,7 @@ from pathlib import Path
 from . import __version__
 from . import config as kitconfig
 from . import texdiff
+from ._fs import is_link_or_junction, link_entry, unlink_or_rmtree
 from .project import output_dir, walk_includes
 
 EXTENSIONS = kitconfig.PACKAGE_DATA / "extensions"
@@ -237,7 +238,7 @@ def acs_catalog() -> dict:
         return {"version": None, "folder": None, "journals": {}}
     version, known = None, {}
     for cfg in sorted(folder.glob("achemso-*.cfg")):
-        text = "\n".join(ln for ln in cfg.read_text(errors="replace").splitlines() if not ln.lstrip().startswith("%"))
+        text = "\n".join(ln for ln in cfg.read_text(errors="replace", encoding="utf-8").splitlines() if not ln.lstrip().startswith("%"))
         m = ACS_PROVIDES.search(text)
         if not m or m.group(1) != cfg.stem[len("achemso-"):]:
             continue
@@ -391,7 +392,7 @@ def _definition(key: str, origin: str, path: Path, paper: Path | None, check_tex
     entry = {"key": key, "origin": origin, "source": str(path), "profile": {}, "family": None, "kind": None,
              "problem": None}
     try:
-        raw = tomllib.loads(path.read_text())
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         entry["problem"] = f"the file is not there ({path})"
         return entry
@@ -644,7 +645,7 @@ SECTION_REF = re.compile(r"(?<![\w.`])@[Ss]ec-[\w:-]*\w")
 
 def section_references(doc: Path) -> int:
     """How many times the document refers to a section by number (`@sec-...`)."""
-    return sum(len(SECTION_REF.findall(f.read_text(errors="ignore"))) for f in walk_includes(doc, resolve=True))
+    return sum(len(SECTION_REF.findall(f.read_text(errors="ignore", encoding="utf-8"))) for f in walk_includes(doc, resolve=True))
 
 
 def bibliography_files(folder: Path, doc: Path) -> list[Path]:
@@ -674,7 +675,7 @@ def glyph_lines(folder: Path, doc: Path) -> list[str]:
             path = base / str(name) if name else None
             if not (path and path.suffix == ".tex" and path.is_file()):
                 continue
-            for ln in path.read_text(errors="ignore").splitlines():
+            for ln in path.read_text(errors="ignore", encoding="utf-8").splitlines():
                 if GLYPH.match(ln) and ln.strip() not in lines:
                     lines.append(ln.strip())
     return lines
@@ -839,7 +840,7 @@ def template_main(name: str, folder: Path | None = None) -> Path | None:
     if not folder.is_dir():
         return None
     for tex in sorted(folder.rglob("*.tex"), key=lambda p: (len(p.parts), p.name)):
-        if TEMPLATES[name]["marker"] in tex.read_text(errors="replace"):
+        if TEMPLATES[name]["marker"] in tex.read_text(errors="replace", encoding="utf-8"):
             return tex
     return None
 
@@ -886,8 +887,7 @@ def keep_template(name: str, source: Path | str) -> Path:
         if not main:
             raise SystemExit(f"error: {source} does not hold {TEMPLATES[name]['name']}: no .tex in it has the "
                              f"line {TEMPLATES[name]['marker']}\n{template_help(name)}")
-        if dest.exists():
-            shutil.rmtree(dest)
+        unlink_or_rmtree(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(main.parent, dest)
     return dest
@@ -901,13 +901,13 @@ def real_dir(path: Path) -> Path:
     """`path` as a folder of this copy's own. In the desktop app's copy of a paper a
     top-level folder is a link to the paper's: writing into it would write into the
     paper. Such a link is replaced by a folder that links to each thing inside."""
-    if path.is_symlink():
+    if is_link_or_junction(path):
         target = path.resolve()
-        path.unlink()
+        unlink_or_rmtree(path)
         path.mkdir()
         if target.is_dir():
             for child in target.iterdir():
-                (path / child.name).symlink_to(child)
+                link_entry(child, path / child.name)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -1038,11 +1038,9 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
     ext = ours / kind["extension"]
     if not ext.resolve().is_relative_to(folder):   # a link we did not expect: never write through it
         raise SystemExit(f"error: {ext} leads outside {folder}; remove it and try again")
-    if ext.is_symlink():
-        ext.unlink()
-    shutil.rmtree(ext, ignore_errors=True)
+    unlink_or_rmtree(ext)
     put_extension(spec["kind"], ext)
-    (ours / ".gitignore").write_text(IGNORE_OURS)
+    (ours / ".gitignore").write_text(IGNORE_OURS, encoding="utf-8")
     made = ext / "prepared"
     made.mkdir()
     copies: dict[Path, Path] = {}   # each .bib of the paper -> its copy made safe for BibTeX
@@ -1073,7 +1071,7 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
             if bib not in copies:
                 name = bib.name if made / bib.name not in copies.values() else f"{bib.parent.name}-{bib.name}"
                 copies[bib] = made / name
-                copies[bib].write_text(clean_bib(bib.read_text(errors="replace"))[0])
+                copies[bib].write_text(clean_bib(bib.read_text(errors="replace", encoding="utf-8"))[0], encoding="utf-8")
             copy = copies[bib]
             # as LaTeX will ask for it: from the document's folder, without .bib
             bibs.append(Path(os.path.relpath(copy.with_suffix(""), here.parent)).as_posix())
@@ -1087,7 +1085,7 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
         name = fmt["id"] + ("" if role == "manuscript" else f"-{role}") + ".yml"
         # JSON is YAML: no quoting rules of our own to get wrong
         (made / name).write_text("# Written by `scriptorium` for one render; changes here are lost.\n"
-                                 + json.dumps(meta, indent=1, ensure_ascii=False) + "\n")
+                                 + json.dumps(meta, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         common = ["--metadata-file", (made / name).relative_to(folder).as_posix()]
         entry["args"] = ["--to", f"{kind['extension']}-pdf", *common]
         entry["tex_args"] = ["--to", f"{kind['extension']}-latex", *common]
@@ -1122,13 +1120,11 @@ def _write_prepared_quarto(result: dict, fmt: dict, prof: dict, folder: Path, do
     name = str(spec["extension"]).split("/")[-1]
     root = real_dir(folder / "_extensions")
     ours = real_dir(root / "scriptorium")
-    (ours / ".gitignore").write_text(IGNORE_OURS)
+    (ours / ".gitignore").write_text(IGNORE_OURS, encoding="utf-8")
     copy = ours / name
     if not copy.resolve().is_relative_to(folder):   # a link we did not expect: never write through it
         raise SystemExit(f"error: {copy} leads outside {folder}; remove it and try again")
-    if copy.is_symlink():
-        copy.unlink()
-    shutil.rmtree(copy, ignore_errors=True)
+    unlink_or_rmtree(copy)
     theirs = [d for d in [root / name, *sorted(root.glob(f"*/{name}"))]
               if d.parent != ours and _extension_yml(d)]
     kept = extension_dir(spec, Path(prof["source"]), None)
@@ -1151,13 +1147,13 @@ def _write_prepared_quarto(result: dict, fmt: dict, prof: dict, folder: Path, do
             # A Scriptorium paper is written for LuaLaTeX, with Greek letters and symbols typed in
             # its prose, and pdfLaTeX stops at each one it has no definition for: the table the
             # other journal formats use goes in, and the lines the paper has added to its own.
-            meta["include-in-header"] = [{"text": (SHARED / "glyphs.tex").read_text()
+            meta["include-in-header"] = [{"text": (SHARED / "glyphs.tex").read_text(encoding="utf-8")
                                           + "".join(ln + "\n" for ln in glyph_lines(folder, folder / entry["path"]))}]
         name = fmt["id"] + ("" if role == "manuscript" else f"-{role}")
         for suffix, more in (("", {}), ("-tex", {"keep-tex": True})):
             (made / f"{name}{suffix}.yml").write_text(
                 "# Written by `scriptorium` for one render; changes here are lost.\n"
-                + json.dumps({**meta, **more}, indent=1, ensure_ascii=False) + "\n")
+                + json.dumps({**meta, **more}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         common = (made / f"{name}.yml").relative_to(folder).as_posix()
         entry["own"] = False
         entry["args"] = ["--to", spec["to"], "--metadata-file", common]
@@ -1200,7 +1196,7 @@ def mirror(repo: Path, shadow: Path, targets: list[str], copied: set[str]) -> No
             elif entry.is_dir() and any(t.startswith(rel + "/") for t in [*targets, *copied]):
                 walk(rel)
             else:
-                dest.symlink_to(entry.resolve())
+                link_entry(entry.resolve(), dest)
 
     walk("")
 
@@ -1237,7 +1233,7 @@ def run_quarto(folder: Path, doc: str, args: list[str], python: str | None) -> s
         raise SystemExit("error: quarto was not found on the PATH (https://quarto.org)")
     env = texdiff.quarto_env(python)
     env["PYTHONDONTWRITEBYTECODE"] = "1"   # no __pycache__ through a link into the paper's code/
-    r = subprocess.run(["quarto", "render", doc, *args], cwd=folder, capture_output=True, text=True, env=env,
+    r = subprocess.run([texdiff.quarto_command(), "render", doc, *args], cwd=folder, capture_output=True, text=True, env=env,
                        stdin=subprocess.DEVNULL)
     log = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", r.stdout + r.stderr)
     if r.returncode != 0:
@@ -1308,7 +1304,7 @@ def collect(tex_path: Path, doc_dir: Path, dest: Path, *, si: bool = False,
     Returns {tex, figures: [{name, source, label, also}], bibs: [{name, source,
     report}], support: [name], cited, missing_keys}. `support` is a style that came
     with the format and not with LaTeX (rsc.bst)."""
-    tex = tex_path.read_text(errors="replace")
+    tex = tex_path.read_text(errors="replace", encoding="utf-8")
     dest.mkdir(parents=True, exist_ok=True)
     names: dict[str, Path] = {}
     figures: list[dict] = []
@@ -1372,16 +1368,16 @@ def collect(tex_path: Path, doc_dir: Path, dest: Path, *, si: bool = False,
             if not source.is_file():
                 raise SystemExit(f"error: the LaTeX reads its references from {asked}.bib, and there is no such "
                                  f"file in {doc_dir}")
-            text, report = clean_bib(source.read_text(errors="replace"), cited=cited, private=True)
+            text, report = clean_bib(source.read_text(errors="replace", encoding="utf-8"), cited=cited, private=True)
             name = Path(asked).name.removesuffix(".bib") + ".bib"
-            (dest / name).write_text(text)
+            (dest / name).write_text(text, encoding="utf-8")
             found.update(k.lower() for k in report["keys"])
             bibs.append({"name": name, "source": str(source), "report": report})
             plain.append(name.removesuffix(".bib"))
         return "\\bibliography{" + ",".join(plain) + "}"
 
     tex = BIBLIOGRAPHY.sub(bibliography, tex)
-    (dest / tex_path.name).write_text(tex)
+    (dest / tex_path.name).write_text(tex, encoding="utf-8")
     missing = sorted(k for k in cited if k != "*" and k.lower() not in found) if bibs else sorted(cited - {"*"})
     return {"tex": tex_path.name, "figures": figures, "bibs": bibs, "support": support, "cited": sorted(cited),
             "missing_keys": missing}
@@ -1472,7 +1468,7 @@ def compile_alone(folder: Path, stem: str, bibtex: bool = True, engine: str = "p
             failed = engine
             break
     log_path = folder / f"{stem}.log"
-    log = log_path.read_text(errors="replace") if log_path.exists() else ""
+    log = log_path.read_text(errors="replace", encoding="utf-8") if log_path.exists() else ""
     pages = re.search(r"Output written on .*?\((\d+) pages?", log.replace("\n", ""))
     bib_lines = [ln.strip() for ln in bib_out.splitlines()]
     bib_report = {
@@ -1568,7 +1564,7 @@ def _old_bundle_files(out: Path) -> list[str] | None:
     manifest = out / MANIFEST
     if not manifest.is_file():
         return None
-    text = manifest.read_text(errors="replace")
+    text = manifest.read_text(errors="replace", encoding="utf-8")
     if not text.startswith(MANIFEST_HEAD):
         return None
     section = text.split("\nFiles\n", 1)[-1].split("\n\n", 1)[0]
@@ -1658,7 +1654,7 @@ def write_manifest(out: Path, info: dict) -> None:
     for whose, asks in info.get("asked") or []:
         lines += ["", f"Asked for in {whose}"] + [f"  - {a}" for a in asks]
     lines += ["", "Not checked"] + [f"  - {u}" for u in unchecked]
-    (out / MANIFEST).write_text("\n".join(lines) + "\n")
+    (out / MANIFEST).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def prove(staged: dict, tmp: Path, say=print, best_effort: bool = False) -> dict:
@@ -1903,7 +1899,7 @@ def export(journal: str | None, out: Path | str, *, layout: str | None = None, c
         raise SystemExit(f"error: {out} has other things in it and is not an earlier bundle; name a new or "
                          "empty folder")
     archive = out.with_name(out.name + ".zip") if zip else None
-    if archive and (archive.is_symlink()
+    if archive and (is_link_or_junction(archive)
                     or archive.exists() and not (archive.is_file() and _old_bundle_zip(archive, out.name))):
         raise SystemExit(f"error: {archive} is in the way: the bundle is zipped to that name, and it is not a .zip an "
                          "earlier export made. Move it, name another folder, or leave the .zip out (--no-zip)")

@@ -52,6 +52,7 @@ from typing import Callable
 
 from . import ledger as L
 from . import sends
+from .config import config_dir
 
 try:   # the optional [google] extra: Google's own client libraries
     import google_auth_httplib2
@@ -109,19 +110,13 @@ def need_google() -> None:
 # The sign-in, kept outside any paper
 # ---------------------------------------------------------------------------
 
-def config_dir() -> Path:
-    if os.environ.get("SCRIPTORIUM_CONFIG_DIR"):
-        return Path(os.environ["SCRIPTORIUM_CONFIG_DIR"])
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "scriptorium"
-
-
 def store_path() -> Path:
     return config_dir() / "google.json"
 
 
 def load_store() -> dict:
     try:
-        return json.loads(store_path().read_text())
+        return json.loads(store_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -132,7 +127,8 @@ def save_store(data: dict) -> None:
     each writes a file of its own, and one at a time puts it in place."""
     d = config_dir()
     d.mkdir(parents=True, exist_ok=True)
-    os.chmod(d, 0o700)
+    if os.name != "nt":
+        os.chmod(d, 0o700)
     with STORE_LOCK:
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".google.", suffix=".tmp")   # made readable by you only
         try:
@@ -151,7 +147,7 @@ def signed_in_store(s: dict) -> bool:
 def read_client(path: str) -> dict:
     p = Path(path).expanduser()
     try:
-        d = json.loads(p.read_text())
+        d = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise SystemExit(f"error: cannot read the OAuth client file {p}: {e}")
     if "installed" not in d:
@@ -485,7 +481,7 @@ def check_in_place(d: "Drive", work: Path, R) -> int:
     files = []
     for i, m in enumerate(marks):
         md = work / f"check{i}.md"
-        md.write_text(f"# Scriptorium check\n\n| ID | Response |\n|---|---|\n| XY1.01 | {m} |\n")
+        md.write_text(f"# Scriptorium check\n\n| ID | Response |\n|---|---|\n| XY1.01 | {m} |\n", encoding="utf-8")
         out = R.to_docx(md, work / f"check{i}.docx", work)
         if not out:
             return 1
@@ -728,7 +724,7 @@ def cmd_publish(a) -> int:
     staging.mkdir(parents=True, exist_ok=True)
     md = staging / f"{R.safe_name(t.name)}.md"
     md.write_text(R.markdown(out["target"], p.title, p.repo, p.reviews_dir, p.docs,
-                             out["diff"].name if out.get("diff") else None, diff_link=link))
+                             out["diff"].name if out.get("diff") else None, diff_link=link), encoding="utf-8")
     docx = R.to_docx(md, md.with_suffix(".docx"), p.work)
     if not docx:
         return 1

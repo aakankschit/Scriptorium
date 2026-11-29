@@ -25,7 +25,12 @@ describe('a command run for the author', () => {
     const closed = new AbortController()
     let log = ''
     // as uv or conda would, it starts a program of its own and waits for it
-    const step = runStep(['/bin/sh', '-c', 'sleep 30 & echo "started $!"; wait'], '/', { PATH: '/bin:/usr/bin' }, (text) => (log += text), closed.signal)
+    const script = `
+      const { spawn } = require('node:child_process')
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], { windowsHide: true })
+      console.log('started', child.pid)
+    `
+    const step = runStep([process.execPath, '-e', script], process.cwd(), process.env, (text) => (log += text), closed.signal)
     await until(() => /started \d+/.test(log))
     const pid = Number(/started (\d+)/.exec(log)![1])
     try {
@@ -41,13 +46,13 @@ describe('a command run for the author', () => {
     const closed = new AbortController()
     closed.abort()
     let log = ''
-    expect(await runStep(['/bin/echo', 'should not run'], '/', { PATH: '/bin' }, (text) => (log += text), closed.signal)).toBeNull()
+    expect(await runStep([process.execPath, '-e', 'console.log("should not run")'], process.cwd(), process.env, (text) => (log += text), closed.signal)).toBeNull()
     expect(log).toBe('')
   })
 
   it('runs to its end and gives its exit code otherwise', async () => {
     let log = ''
-    expect(await runStep(['/bin/sh', '-c', 'echo done; exit 3'], '/', { PATH: '/bin' }, (text) => (log += text))).toBe(3)
+    expect(await runStep([process.execPath, '-e', 'console.log("done"); process.exitCode = 3'], process.cwd(), process.env, (text) => (log += text))).toBe(3)
     expect(log).toBe('done\n')
   })
 })

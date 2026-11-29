@@ -4,7 +4,7 @@
 
 # Scriptorium
 
-A desktop app for the lead author of a scientific paper written in [Quarto](https://quarto.org). It keeps the writing, the figures, the coauthors' comments and the journal's format in one window. For macOS on Apple silicon.
+A desktop app for the lead author of a scientific paper written in Quarto. It keeps the writing, the figures, the coauthors' comments and the journal's format in one window.
 
 **[Documentation](docs/README.md)** · **[Install](#install)** · **[Assistant CLIs](#assistant-clis-optional)** · **[Desktop App](app/README.md)** · **[CLI Reference](docs/command.md)** · **[Latest Release](https://github.com/aakankschit/Scriptorium/releases/latest)**
 
@@ -32,55 +32,34 @@ A desktop app for the lead author of a scientific paper written in [Quarto](http
 
 | Component | What it does | Guide |
 |---|---|---|
-| **Desktop app** | macOS (Apple silicon) window for writing, live preview, figure cells, importing and replying to reviews, initializing existing folders, journal export, and the assistant pane | [Desktop app](app/README.md) |
+| **Desktop app** | Writing, live preview, figure cells, review replies, journal export and assistants on macOS and Windows | [Desktop app](app/README.md) |
 | **`scriptorium` CLI** | Python backend behind the app, plus terminal workflows for sending stamped versions to coauthors (`send`) and importing comments from PDF, Word, or Google Docs (`intake`) | [CLI guide](docs/command.md) |
 | **Claude Code plugin** | Optional skills, agents, and `/comments` pane for triage, drafting replies, and porting figures | [Plugin guide](plugin/README.md) |
 
 ## Install
 
-Requires **macOS 13 or later** on Apple silicon. For full instructions, updating, or building from source, see [Installing](docs/install.md).
+The desktop app runs on **macOS 13 or later** on Apple silicon and **Windows 10/11 (x64)**.
 
-1. **Install prerequisites** ([uv](https://docs.astral.sh/uv/getting-started/installation/), [Quarto](https://quarto.org/docs/get-started/), [Git LFS](https://git-lfs.com), and LaTeX):
+1. Install Quarto, LuaLaTeX, `latexdiff`, uv, Git and Git LFS. [Prerequisites for macOS and Windows](docs/install.md#1-prerequisites)
+2. Install the `scriptorium` command and check your setup in Terminal on macOS or PowerShell on Windows.
 
-   ```bash
-   # Core tools: uv, Quarto, and Git LFS
-   brew install uv git-lfs
-   brew install --cask quarto
-   git lfs install
-
-   # LaTeX (LuaLaTeX) + latexdiff for PDFs and review diffs (skip if you already have TeX Live or MacTeX)
-   quarto install tinytex --update-path
-   tlmgr install latexdiff
-   ```
-
-   If `tlmgr` is not on your `PATH`, run `~/Library/TinyTeX/bin/universal-darwin/tlmgr install latexdiff`. Official installers and full setup details are in [Installing › Prerequisites](docs/install.md#1-prerequisites).
-
-2. **Install the `scriptorium` command and check your setup:**
-
-   ```bash
+   ```sh
    uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"
    scriptorium doctor --system
    ```
 
-   `scriptorium doctor --system` checks Quarto, LuaLaTeX/TinyTeX, `latexdiff`, git, Git LFS, and any installed assistant CLIs. Omit `[google]` (`"scriptorium @ git+https://…"`) if you won't sync replies to Google Docs.
+   The `[google]` extra is for syncing replies to Google Docs. Omit it if you do not use that feature.
 
-3. **Download and open the app:**
-   - Download `Scriptorium-<version>-arm64.dmg` from the [latest release](https://github.com/aakankschit/Scriptorium/releases/latest), open it, and drag **Scriptorium** into **Applications**.
-   - Because the app is not signed with an Apple developer certificate, allow it once on first launch: either open it, dismiss the warning, and click **Open Anyway** under **System Settings › Privacy & Security**, or run `xattr -dr com.apple.quarantine /Applications/Scriptorium.app`.
-   - Open Scriptorium and choose **New Paper…** or **Open Paper…**.
+3. Download the app for your computer. [Latest release](https://github.com/aakankschit/Scriptorium/releases/latest)
+
+   - **macOS.** Open `Scriptorium-<version>-arm64.dmg` and drag Scriptorium into **Applications**. If macOS blocks the first launch, choose **Open Anyway** under **System Settings › Privacy & Security**.
+   - **Windows.** Run `Scriptorium-<version>-x64-Setup.exe`. If SmartScreen flags the unsigned installer, choose **More info › Run anyway**.
+
+Open Scriptorium and choose **New Paper…** or **Open Paper…**. For updates and source builds, see [Installing](docs/install.md).
 
 ### Assistant CLIs (optional)
 
-The assistant pane runs through each maker's own command-line agent on your own sign-in. Install only the one(s) you plan to use:
-
-| Assistant | Official site | Install | Sign in & verify |
-|---|---|---|---|
-| **Claude** | [Claude Code](https://claude.com/product/claude-code) | `curl -fsSL https://claude.ai/install.sh \| bash`<br>or `brew install --cask claude-code` | `claude --version`<br>`claude` |
-| **ChatGPT** | [OpenAI Codex](https://developers.openai.com/codex/cli) | `brew install --cask codex`<br>or `npm install -g @openai/codex` | `codex --version`<br>`codex login` |
-| **Gemini** | [Antigravity CLI](https://antigravity.google/product/antigravity-cli) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash`<br>or `brew install --cask antigravity-cli` | `agy --version`<br>`agy --help \| grep -w acp`<br>`agy` |
-| **On this Mac** | [Ollama](https://ollama.com/download/mac) (+ Codex) | `brew install ollama`<br>(plus Codex above) | `ollama pull qwen3.5`<br>`ollama list` |
-
-Scriptorium bundles Claude Code inside the app, so using an [Anthropic API key](https://console.anthropic.com/settings/keys) requires no separate CLI install; install `claude` above to use your Claude plan or the Terminal plugin. Run `scriptorium doctor --system` to check which CLIs are ready, or see [Installing › Assistants in the window](docs/install.md#4-assistants-in-the-window-agentic-clis) for full setup and troubleshooting.
+The assistant pane uses Claude Code, OpenAI Codex or Google Antigravity on your own sign-in. Local models use Ollama with Codex. The app includes Claude Code for use with an Anthropic API key. [Assistant setup for macOS and Windows](docs/install.md#4-assistants-in-the-window-agentic-clis)
 
 ## Documentation
 

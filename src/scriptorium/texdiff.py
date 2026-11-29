@@ -20,6 +20,7 @@ Why the pieces are the way they are (learned on a 260-page dissertation diff):
 
 from __future__ import annotations
 
+import ntpath
 import os
 import re
 import shutil
@@ -32,6 +33,14 @@ from .project import output_dir
 
 TEX_GLOBS = ["~/Library/TinyTeX/bin/*", "~/.TinyTeX/bin/*", "/Library/TeX/texbin",
              "/usr/local/texlive/*/bin/*", "/opt/homebrew/bin", "/usr/local/bin"]
+WINDOWS_TEX_GLOBS = [
+    "%APPDATA%/TinyTeX/bin/windows",
+    "%LOCALAPPDATA%/TinyTeX/bin/windows",
+    "~/AppData/Roaming/TinyTeX/bin/*",
+    "C:/texlive/*/bin/windows",
+    "%LOCALAPPDATA%/Programs/MiKTeX/miktex/bin/x64",
+    "C:/Program Files/MiKTeX/miktex/bin/x64",
+]
 
 PREAMBLE = r"""%% Scriptorium diff markup: added text blue, deleted text red and in brackets.
 \RequirePackage{xcolor}
@@ -80,11 +89,17 @@ def tex_env() -> dict:
     """PATH with the usual TeX install folders added: TinyTeX is often missing from a
     non-login shell's PATH even though Quarto finds it."""
     found: list[str] = []
-    for pattern in TEX_GLOBS:
-        p = Path(pattern).expanduser()
-        if "*" in str(p):
-            head = Path(str(p).split("*")[0])
-            found += [str(d) for d in sorted(head.parent.glob(str(p.relative_to(head.parent)))) if d.is_dir()]
+    windows = sys.platform == "win32"
+    patterns = [*TEX_GLOBS, *WINDOWS_TEX_GLOBS] if windows else TEX_GLOBS
+    for pattern in patterns:
+        expanded = (ntpath if windows else os.path).expandvars(pattern)
+        p = Path(expanded).expanduser()
+        wildcard = next((i for i, part in enumerate(p.parts) if "*" in part), None)
+        if wildcard is not None:
+            root = Path(*p.parts[:wildcard])
+            if root.is_dir():
+                suffix = Path(*p.parts[wildcard:]).as_posix()
+                found += [str(d) for d in sorted(root.glob(suffix)) if d.is_dir()]
         elif p.is_dir():
             found.append(str(p))
     env = dict(os.environ)
@@ -94,6 +109,11 @@ def tex_env() -> dict:
 
 def which(tool: str, env: dict) -> str | None:
     return shutil.which(tool, path=env["PATH"])
+
+
+def quarto_command() -> str:
+    # On Windows Quarto can be a .cmd file. CreateProcess does not search PATHEXT.
+    return (shutil.which("quarto") or "quarto") if sys.platform == "win32" else "quarto"
 
 
 def quarto_env(python: str | None = None) -> dict:
@@ -116,7 +136,7 @@ def render(repo: Path, root: Path, extra: list[str] = (), python: str | None = N
     """`quarto render <root> --to pdf`, keeping the .tex. Returns the .tex and the
     LaTeX engine Quarto ran (from its log), so a diff compiles the same way."""
     env = quarto_env(python)
-    cmd = ["quarto", "render", str(root.relative_to(repo)), "--to", "pdf", "-M", "keep-tex:true", *extra]
+    cmd = [quarto_command(), "render", root.relative_to(repo).as_posix(), "--to", "pdf", "-M", "keep-tex:true", *extra]
     start = time.time()
     r = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, env=env)
     log = r.stdout + r.stderr
@@ -134,7 +154,7 @@ def render(repo: Path, root: Path, extra: list[str] = (), python: str | None = N
 def render_docx(repo: Path, root: Path, python: str | None = None) -> Path:
     """`quarto render <root> --to docx`. Returns the .docx."""
     start = time.time()
-    r = subprocess.run(["quarto", "render", str(root.relative_to(repo)), "--to", "docx"], cwd=repo,
+    r = subprocess.run([quarto_command(), "render", root.relative_to(repo).as_posix(), "--to", "docx"], cwd=repo,
                        capture_output=True, text=True, env=quarto_env(python))
     if r.returncode != 0:
         raise SystemExit(f"quarto render --to docx failed in {repo}:\n{(r.stdout + r.stderr)[-3000:]}")
@@ -150,16 +170,20 @@ def build(old: Path, new: Path, compile_dir: Path, out_dir: Path, engine: str = 
     """latexdiff old -> new, compiled in `compile_dir`. Writes <name>.pdf and <name>.tex
     to `out_dir` and returns counts. Raises SystemExit with the first TeX errors on failure."""
     env = tex_env()
+    tools = {}
     for tool in ("latexdiff", engine):
-        if not which(tool, env):
+        found = which(tool, env)
+        if not found:
             raise SystemExit(f"{tool} not found. latexdiff ships with TeX Live and TinyTeX: "
                              f"`tlmgr install latexdiff`" if tool == "latexdiff" else f"{tool} not found")
+        tools[tool] = found if sys.platform == "win32" else tool
     out_dir.mkdir(parents=True, exist_ok=True)
     pre = out_dir / ".diff-preamble.tex"
-    pre.write_text(PREAMBLE)
-    r = subprocess.run(["latexdiff", "--type=UNDERLINE", f"--preamble={pre}", "--math-markup=whole",
+    pre.write_text(PREAMBLE, encoding="utf-8")
+    output = {"encoding": "utf-8", "errors": "replace"} if sys.platform == "win32" else {"text": True}
+    r = subprocess.run([tools["latexdiff"], "--type=UNDERLINE", f"--preamble={pre}", "--math-markup=whole",
                         "--exclude-textcmd=chapter,section,subsection,subsubsection,paragraph",
-                        str(old), str(new)], capture_output=True, text=True, env=env)
+                        str(old), str(new)], capture_output=True, env=env, **output)
     pre.unlink(missing_ok=True)
     if r.returncode != 0:
         raise SystemExit(f"latexdiff failed:\n{r.stderr[-2000:]}")
@@ -177,21 +201,22 @@ def build(old: Path, new: Path, compile_dir: Path, out_dir: Path, engine: str = 
 
     stem = "_mk_reviewdiff"
     staged = compile_dir / f"{stem}.tex"
-    staged.write_text(text)
+    staged.write_text(text, encoding="utf-8")
     try:
         bib = "biber" if r"\addbibresource" in text else "bibtex" if re.search(r"\\bibliography\{", text) else None
         for n in range(3):
-            subprocess.run([engine, "-interaction=nonstopmode", "-file-line-error", staged.name],
+            subprocess.run([tools[engine], "-interaction=nonstopmode", "-file-line-error", staged.name],
                            cwd=compile_dir, capture_output=True, text=True, env=env)
-            if n == 0 and bib and which(bib, env):
-                subprocess.run([bib, stem], cwd=compile_dir, capture_output=True, text=True, env=env)
+            if n == 0 and bib and (found := which(bib, env)):
+                subprocess.run([found if sys.platform == "win32" else bib, stem], cwd=compile_dir,
+                               capture_output=True, text=True, env=env)
         log = compile_dir / f"{stem}.log"
-        errs = re.findall(r"^(?:\S+:\d+: |! ).*", log.read_text(errors="replace"), re.M) if log.exists() else []
+        errs = re.findall(r"^(?:\S+:\d+: |! ).*", log.read_text(errors="replace", encoding="utf-8"), re.M) if log.exists() else []
         pdf = compile_dir / f"{stem}.pdf"
         if not pdf.exists():
             raise SystemExit("the diff did not compile:\n  " + "\n  ".join(errs[:8] or ["(no log)"]))
         shutil.move(str(pdf), out_dir / f"{name}.pdf")
-        (out_dir / f"{name}.tex").write_text(text)
+        (out_dir / f"{name}.tex").write_text(text, encoding="utf-8")
     finally:
         for junk in compile_dir.glob(f"{stem}.*"):
             junk.unlink(missing_ok=True)

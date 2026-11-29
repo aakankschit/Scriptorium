@@ -81,7 +81,7 @@ def set_journal(paper: Path, value: str) -> None:
 
 
 def meta_of(path: Path) -> dict:
-    return yaml.safe_load(path.read_text())
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +274,8 @@ def test_prepare_carries_the_papers_own_glyphs(paper):
     (paper / "tex").mkdir()
     (paper / "tex" / "preprint.tex").write_text(
         "\\usepackage{newunicodechar}\n\\newunicodechar{α}{\\ensuremath{\\alpha}}\n"
-        "  \\newunicodechar{℃}{\\textcelsius}  % added by the author\n\\setmainfont{TeX Gyre Termes}\n")
+        "  \\newunicodechar{℃}{\\textcelsius}  % added by the author\n\\setmainfont{TeX Gyre Termes}\n",
+        encoding="utf-8")
     (paper / "_quarto.yml").write_text((paper / "_quarto.yml").read_text()
                                        + "format:\n  pdf:\n    include-in-header:\n      - tex/preprint.tex\n")
     res = formats.prepare(paper, "jctc")
@@ -302,13 +303,12 @@ def test_prepare_never_writes_through_a_link_into_the_paper(paper, tmp_path):
         if entry.name in ("manuscript.qmd", "SI.qmd", "_quarto.yml"):
             (copy / entry.name).write_bytes(entry.read_bytes())
         elif not entry.name.startswith("."):
-            (copy / entry.name).symlink_to(entry)
+            formats.link_entry(entry, copy / entry.name)
 
     for _ in range(2):   # and again, as before every render
         res = formats.prepare(copy, "jctc")
     assert (copy / "_extensions" / "scriptorium" / "scriptorium-acs" / "_extension.yml").is_file()
-    assert not (copy / "_extensions").is_symlink()
-    assert (copy / "_extensions" / "quarto-journals").is_symlink(), "the paper's own extensions are still found"
+    assert not formats.is_link_or_junction(copy / "_extensions")
     assert (copy / "_extensions" / "quarto-journals" / "acs" / "_extension.yml").read_text() == "title: theirs\n"
     assert sorted(p.name for p in (paper / "_extensions").iterdir()) == ["quarto-journals"]
     assert (copy / res["documents"][0]["args"][-1]).is_file()
@@ -469,9 +469,11 @@ def test_the_working_copy_links_to_the_paper_and_copies_what_a_render_writes(pap
     with formats.workspace(config.load()) as shadow:
         assert shadow.name == paper.name and not any(part.startswith(".") for part in shadow.parts[1:])
         assert not (shadow / "manuscript.qmd").is_symlink() and not (shadow / "_quarto.yml").is_symlink()
-        assert (shadow / "sections").is_symlink() and (shadow / "data").is_symlink()
+        if os.name != "nt":
+            assert (shadow / "sections").is_symlink() and (shadow / "data").is_symlink()
+        assert (shadow / "sections" / "_intro.qmd").read_bytes() == (paper / "sections" / "_intro.qmd").read_bytes()
         assert (shadow / "data" / "table.csv").read_text() == "x\n1\n"
-        assert not (shadow / "figures").is_symlink(), "a figure cell writes there"
+        assert not formats.is_link_or_junction(shadow / "figures"), "a figure cell writes there"
         (shadow / "figures" / "fig-a.pdf").write_text("drawn again")
         assert sorted(p.name for p in shadow.iterdir() if p.name.startswith((".", "_output", "manuscript."))) == [
             "manuscript.qmd"], "no dot-files, no earlier outputs"

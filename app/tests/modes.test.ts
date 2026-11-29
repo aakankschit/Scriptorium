@@ -99,7 +99,7 @@ describe('the files an edit may be made to without asking', () => {
   mkdirSync(path.join(dir, 'elsewhere'))
   writeFileSync(path.join(paper, 'sections', '_results.qmd'), 'A sentence.\n')
   writeFileSync(path.join(dir, 'elsewhere', 'notes.md'), 'x\n')
-  symlinkSync(path.join(dir, 'elsewhere'), path.join(paper, 'linked'))
+  symlinkSync(path.join(dir, 'elsewhere'), path.join(paper, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
 
   it('are the paper’s own: inside its folder, by a path from it or a whole one', () => {
     for (const ok of ['sections/_results.qmd', path.join(paper, 'sections', '_results.qmd'), 'manuscript.qmd', 'figures/new/fig-x.py', 'reviews/DM2/response.md']) {

@@ -22,3 +22,15 @@ mac:
   gatekeeperAssess: false
 dmg:
   sign: false
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  artifactName: Scriptorium-${version}-${arch}-Setup.${ext}
