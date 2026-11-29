@@ -13,10 +13,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "e2e": "npm run build && playwright test",
-    "dist": "npm run build && electron-builder --mac --dir",
-    "dist:dmg": "npm run build && electron-builder --mac dmg",
-    "dist:win": "npm run build && electron-builder --win --dir",
-    "dist:nsis": "npm run build && electron-builder --win nsis --x64"
+    "dist": "npm run build && electron-builder --mac --dir --publish never",
+    "dist:dmg": "npm run build && electron-builder --mac dmg --publish never",
+    "dist:win": "npm run build && electron-builder --win --dir --publish never",
+    "dist:nsis": "npm run build && electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
