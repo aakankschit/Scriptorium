@@ -52,3 +52,129 @@ jobs:
           name: scriptorium-windows-x64-installer
           path: app/dist/Scriptorium-*-Setup.exe
           if-no-files-found: error
+
+  windows-smoke:
+    needs: [app]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install Quarto
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $download = Join-Path $env:RUNNER_TEMP 'quarto-dl'
+          gh release download --repo quarto-dev/quarto-cli --pattern "*-win.zip" --dir $download
+          $root = Join-Path $env:RUNNER_TEMP 'quarto'
+          $zip = Get-ChildItem $download -File -Filter '*-win.zip' | Select-Object -First 1
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $root
+          $quarto = Get-ChildItem $root -Recurse -File -Filter quarto.exe | Select-Object -First 1
+          if (!$quarto) { throw 'quarto.exe missing from Windows distribution' }
+          $quarto.DirectoryName >> $env:GITHUB_PATH
+          $env:PATH = "$($quarto.DirectoryName);$env:PATH"
+          quarto --version
+
+      - name: Install TinyTeX and latexdiff
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          quarto install tinytex --no-prompt --update-path
+          $tlmgr = foreach ($parent in $env:APPDATA, $env:LOCALAPPDATA) {
+            $root = Join-Path $parent 'TinyTeX'
+            if (Test-Path $root) {
+              $found = Get-ChildItem $root -Recurse -File -Filter tlmgr.bat | Select-Object -First 1
+              if ($found) { $found; break }
+            }
+          }
+          if (!$tlmgr) { throw 'tlmgr.bat missing from TinyTeX' }
+          $texBin = Split-Path $tlmgr.FullName
+          $texBin >> $env:GITHUB_PATH
+          $env:PATH = "$texBin;$env:PATH"
+          if (!(Get-Command lualatex.exe -ErrorAction SilentlyContinue)) {
+            & $tlmgr.FullName install luatex
+          }
+          & $tlmgr.FullName install latexdiff
+          lualatex --version
+          latexdiff --version
+
+      - name: Install and exercise the CLI
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git config --global user.name "Test Author"
+          git config --global user.email "test@example.org"
+          git config --global core.autocrlf false
+          git lfs install
+          uv tool install --force .
+          $bin = (uv tool dir --bin).Trim()
+          $bin >> $env:GITHUB_PATH
+          $env:PATH = "$bin;$env:PATH"
+          scriptorium --version
+          scriptorium doctor --system
+          $smokePaper = Join-Path $env:RUNNER_TEMP 'smoke-paper'
+          scriptorium new $smokePaper --defaults -q -d 'title=Windows Smoke Paper' -d 'author_name=Test Author' -d 'affiliation=Test University' -d 'journal=generic'
+          Push-Location $smokePaper
+          try {
+            if ((Get-Content scriptorium.toml -Raw) -notmatch 'python = "uv"') { throw 'Paper did not select uv' }
+            if (!(Test-Path '.venv\Scripts\python.exe' -PathType Leaf)) { throw 'Paper Python missing' }
+            scriptorium doctor
+            scriptorium fig run sections/_results.qmd fig-example
+            foreach ($file in 'figures\fig-example.png', 'figures\fig-example.pdf') {
+              if ((Get-Item $file).Length -le 0) { throw "Empty figure: $file" }
+            }
+          } finally {
+            Pop-Location
+          }
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: scriptorium-windows-x64-installer
+          path: installer-artifact
+      - name: Silently install Scriptorium
+        run: |
+          $installer = Get-ChildItem installer-artifact -File -Filter 'Scriptorium-*-Setup.exe' | Select-Object -First 1
+          if (!$installer) { throw 'NSIS installer missing from artifact' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'ScriptoriumApp'
+          $proc = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Installer exited with $($proc.ExitCode)" }
+          "SCRIPTORIUM_INSTALL_DIR=$installDir" >> $env:GITHUB_ENV
+          foreach ($file in 'Scriptorium.exe', 'Uninstall Scriptorium.exe', 'resources\app.asar',
+              'resources\app.asar.unpacked\node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe') {
+            if (!(Test-Path (Join-Path $installDir $file) -PathType Leaf)) { throw "Missing installed file: $file" }
+          }
+          "SCRIPTORIUM_PACKAGED=$installDir\Scriptorium.exe" >> $env:GITHUB_ENV
+          "SCRIPTORIUM_SHOTS=$env:RUNNER_TEMP\windows-smoke-shots" >> $env:GITHUB_ENV
+
+      - name: Run installed Windows Electron smoke tests
+        working-directory: app
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          npx playwright test e2e/windows-smoke.spec.ts
+      - name: Upload Windows screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-smoke-screenshots
+          path: ${{ runner.temp }}/windows-smoke-shots/*.png
+          if-no-files-found: warn
+      - name: Silently uninstall Scriptorium
+        if: always() && env.SCRIPTORIUM_INSTALL_DIR != ''
+        run: |
+          $deadline = (Get-Date).AddSeconds(10)
+          while ((Get-Process -Name Scriptorium -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+          }
+          $uninst = Join-Path $env:SCRIPTORIUM_INSTALL_DIR 'Uninstall Scriptorium.exe'
+          $uproc = Start-Process -FilePath $uninst -ArgumentList '/S', "_?=$($env:SCRIPTORIUM_INSTALL_DIR)" -Wait -PassThru
+          if ($uproc.ExitCode -ne 0) { throw "Uninstaller exited with $($uproc.ExitCode)" }
+          if (Test-Path (Join-Path $env:SCRIPTORIUM_INSTALL_DIR 'Scriptorium.exe')) { throw 'Scriptorium.exe survived uninstall' }
