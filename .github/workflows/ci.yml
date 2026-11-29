@@ -132,9 +132,11 @@ jobs:
             if (!(Test-Path '.venv\Scripts\python.exe' -PathType Leaf)) { throw 'Paper Python missing' }
             scriptorium doctor
             scriptorium fig run sections/_results.qmd fig-example
-            foreach ($file in 'figures\fig-example.png', 'figures\fig-example.pdf') {
+            foreach ($file in '.scriptorium\preview\fig-example.png', '.scriptorium\preview\fig-example.pdf') {
+              if (!(Test-Path $file -PathType Leaf)) { throw "Missing figure: $file" }
               if ((Get-Item $file).Length -le 0) { throw "Empty figure: $file" }
             }
+            if (Test-Path 'figures\fig-example.png') { throw 'Preview wrote to figures\fig-example.png' }
           } finally {
             Pop-Location
           }
