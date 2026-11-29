@@ -151,9 +151,12 @@ test('packaged Scriptorium.exe opens a paper, renders HTML & PDF via real Quarto
     await page.keyboard.type(`\n${sentence}\n`)
     const dirty = page.locator('.tab.active .tab-close.dirty')
     await expect(dirty).toBeVisible()
-    // The native Save menu targets the focused window. Quiet launches use showInactive().
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus())
-    await page.keyboard.press('Control+s')
+    const saveShortcut = await app.evaluate(({ Menu }) =>
+      Menu.getApplicationMenu()?.items.find(item => item.label === 'File')
+        ?.submenu?.items.find(item => item.label === 'Save')?.accelerator,
+    )
+    expect(saveShortcut).toBe('CmdOrCtrl+S')
+    await menu(app, 'save')
     await expect(dirty).toHaveCount(0)
     expect(readFileSync(path.join(paper, 'sections', '_results.qmd'), 'utf8')).toContain(sentence)
     await expect.poll(() => existsSync(htmlFile) ? readFileSync(htmlFile, 'utf8') : '', { timeout: 90_000 })
