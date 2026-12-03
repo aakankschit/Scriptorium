@@ -4,6 +4,7 @@
 import { renderKey, type RenderJob, type RenderState } from '@shared/types'
 
 export interface RunResult {
+  notes?: string[]
   code: number | null
   /** Absolute path of what the render wrote, when it worked. */
   output?: string
@@ -116,6 +117,7 @@ export class RenderQueue {
         exitCode: 0,
         finishedAt: this.now(),
         output: result.output,
+        notes: result.notes,
         outputVersion: before.outputVersion + 1,
         error: undefined,
       })

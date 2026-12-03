@@ -2,6 +2,8 @@ import { AppliedDialog, ChangesDialog, HistoryStatusItem, UndoDialog } from './H
 import { ComparePicker, LayersDialog, PushDialog, RestorePaperDialog, SaveDialog, VersionStatusItems } from './VersionParts'
 import { useEffect, useRef, useState } from 'react'
 import { renderKey, type RenderFormat } from '@shared/types'
+import { openJournals } from '../journals'
+import { missingWords } from '../lib/formats'
 import { setLayout } from '../actions'
 import { showChat } from '../chat'
 import { currentAssistant } from '../lib/assistants'
@@ -18,6 +20,13 @@ import { JournalsDialog } from './JournalsDialog'
 import { CloseIcon } from './icons'
 import { ChecksDialog, DoctorStatusItem, EnvStatusItem, PythonDialog } from './PythonPanel'
 import { ReferencesDialog, ReferencesStatusItem } from './ReferencesDialog'
+
+function JournalTemplateStatus() {
+  const missing = useStore((s) => s.formats.find((f) => f.own && f.fetch_template))
+  const platform = useStore((s) => s.platform)
+  if (!missing) return null
+  return <button className="status-item" data-tone="warn" title={missingWords(missing, platform)} onClick={openJournals}>Journal template needed</button>
+}
 
 function RenderStatus() {
   const format = useStore((s) => s.previewFormat)
@@ -156,6 +165,7 @@ export function StatusBar() {
     <>
       <footer className="statusbar">
         <RenderStatus />
+        <JournalTemplateStatus />
         {notice && (
           <span className="status-item status-notice" data-tone={tone} role={tone === 'error' ? 'alert' : 'status'}>
             {notice}

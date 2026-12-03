@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { JournalRow } from '@shared/types'
-import { addJournal, askToFetch, cancelFetch, closeJournals, keepSizes, pickJournalFile, removeJournal, toggleAdding, useJournal, type JournalsState } from '../journals'
+import type { JournalRow, SpringerReferenceStyle } from '@shared/types'
+import { addJournal, askToFetch, askToFetchTemplate, fetchTemplate, cancelFetch, closeJournals, keepSizes, pickJournalFile, removeJournal, toggleAdding, useJournal, type JournalsState } from '../journals'
 import { extensionKind, listed, originWords, searchAcs, sizeRows, sizesQuestion, standing } from '../lib/journals'
 import { homePath } from '../lib/newPaper'
 import { thisMachine, thisMachinePossessive } from '../lib/platform'
@@ -13,6 +13,7 @@ function Journal({ journal, busy }: { journal: JournalRow; busy: string | null }
   const [removing, setRemoving] = useState(false)
   const platform = useStore((s) => s.platform)
   const stands = standing(journal, platform)
+  const template = journal.fetch_template
   const name = journal.short_name ?? journal.name
   return (
     <div className={'journal-row' + (journal.own ? ' own' : '')} data-key={journal.key}>
@@ -40,7 +41,12 @@ function Journal({ journal, busy }: { journal: JournalRow; busy: string | null }
           </>
         ) : (
           <>
-            {!journal.own && (
+            {template && (
+              <button className="chip-button" disabled={busy !== null} onClick={() => askToFetchTemplate(template)}>
+                {busy === 'template' ? 'Downloading…' : 'Download template…'}
+              </button>
+            )}
+            {!journal.own && !template && (
               <button className="chip-button" disabled={busy !== null || !stands.ok} title="Make this the paper’s journal: one line of scriptorium.toml" onClick={() => void useJournal(journal.key, name)}>
                 {busy === journal.key ? 'Working…' : 'Use for this paper'}
               </button>
@@ -118,6 +124,7 @@ function Sizes({ state }: { state: JournalsState }) {
 const WAYS = [
   { id: 'acs', label: 'An ACS journal' },
   { id: 'rsc', label: 'An RSC journal' },
+  { id: 'springer', label: 'A Springer Nature journal' },
   { id: 'file', label: 'A definition file' },
   { id: 'quarto', label: 'A Quarto journal format' },
 ] as const
@@ -160,6 +167,37 @@ function RscWay({ busy }: { busy: boolean }) {
       </span>
       <p className="np-hint">Royal Society of Chemistry journals share one layout: the name is what changes on the page.</p>
     </>
+  )
+}
+
+const referenceStyles: Record<SpringerReferenceStyle, string> = {
+  'sn-basic': 'Basic Springer / chemistry',
+  'sn-mathphys-num': 'Mathematics and physics, numbered',
+  'sn-mathphys-ay': 'Mathematics and physics, author and year',
+  'sn-vancouver-num': 'Vancouver numbered',
+  'sn-vancouver-ay': 'Vancouver, author and year',
+  'sn-nature': 'Nature',
+  'sn-chicago': 'Chicago',
+  'sn-apa': 'American Psychological Association',
+  'sn-aps': 'American Physical Society',
+}
+
+function SpringerWay({ busy }: { busy: boolean }) {
+  const [name, setName] = useState('')
+  const [style, setStyle] = useState<SpringerReferenceStyle>('sn-basic')
+  return (
+    <form className="journal-way" onSubmit={(e) => {
+      e.preventDefault()
+      if (!busy && name.trim()) void addJournal({ springer: name.trim(), reference_style: style })
+    }}>
+      <input className="np-input" aria-label="Journal name" autoFocus value={name} placeholder="The journal’s name, as it is written" onChange={(e) => setName(e.target.value)} />
+      <label className="np-field">Reference style
+        <select className="np-input" value={style} onChange={(e) => setStyle(e.target.value as SpringerReferenceStyle)}>
+          {Object.entries(referenceStyles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <button className="button" disabled={busy || !name.trim()}>Add</button>
+    </form>
   )
 }
 
@@ -218,7 +256,7 @@ function QuartoWay({ state, busy }: { state: JournalsState; busy: boolean }) {
   )
 }
 
-/** The four ways of adding a journal. Each is a panel of its own, there only while it is open. */
+/** The ways of adding a journal. Each is a panel of its own, there only while it is open. */
 function Adding({ state }: { state: JournalsState }) {
   const busy = state.busy !== null
   return (
@@ -234,6 +272,7 @@ function Adding({ state }: { state: JournalsState }) {
         <div className="journal-way">
           {state.adding === 'acs' && <AcsWay state={state} busy={busy} />}
           {state.adding === 'rsc' && <RscWay busy={busy} />}
+          {state.adding === 'springer' && <SpringerWay busy={busy} />}
           {state.adding === 'file' && (
             <>
               <button className="button" disabled={busy} onClick={() => void pickJournalFile()}>
@@ -253,6 +292,8 @@ function Adding({ state }: { state: JournalsState }) {
 export function JournalsDialog() {
   const state = useStore((s) => s.journals)
   const platform = useStore((s) => s.platform)
+  const templateBox = useAsked(!!state?.templateAsk)
+  const errorBox = useAsked(!!state?.error)
   const box = useDialogFocus(!!state)
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -277,9 +318,9 @@ export function JournalsDialog() {
         </header>
         <div className="dialog-body">
           {state.error && (
-            <p className="dialog-error journal-error" role="alert">
+            <div className="dialog-error journal-error" ref={errorBox} role="alert">
               {state.error}
-            </p>
+            </div>
           )}
           {state.notes.length > 0 && (
             <ul className="export-list journal-notes" role="status">
@@ -287,6 +328,15 @@ export function JournalsDialog() {
                 <li key={note}>{note}</li>
               ))}
             </ul>
+          )}
+          {state.templateAsk && (
+            <div className="journal-sizes" role="group" aria-label="Download the template" ref={templateBox}>
+              <p>Download Springer Nature’s LaTeX template from Springer Nature’s website? Scriptorium keeps it in your Scriptorium settings folder. It installs nothing into LaTeX and puts nothing into your paper.</p>
+              <div className="env-run-buttons">
+                <button className="chip-button primary" onClick={() => void fetchTemplate()}>Download it</button>
+                <button className="chip-button" onClick={cancelFetch}>Cancel</button>
+              </div>
+            </div>
           )}
           <Sizes state={state} />
           <h4 className="dialog-section">The journals on {thisMachine(platform)}</h4>

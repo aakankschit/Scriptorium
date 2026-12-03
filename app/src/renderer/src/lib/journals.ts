@@ -14,6 +14,7 @@ export function originWords(journal: Pick<JournalRow, 'origin'>): string {
 /** Whether it can be typeset here, and if not, why. */
 export function standing(journal: JournalRow, platform: NodeJS.Platform = 'darwin'): { ok: boolean; words: string } {
   if (journal.problem) return { ok: false, words: journal.problem }
+  if (journal.fetch_template) return { ok: false, words: 'It is typeset with Springer Nature’s LaTeX template, which is not on this computer.' }
   if (!journal.available) return { ok: false, words: missingWords({ available: false, missing: journal.missing }, platform) || `It cannot be typeset on ${thisMachine(platform)}.` }
   return { ok: true, words: journal.typeset ?? '' }
 }

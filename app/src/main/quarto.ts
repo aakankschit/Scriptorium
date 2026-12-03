@@ -74,13 +74,15 @@ export interface QuartoOptions {
   /** Called before each render, to bring the shadow up to date. */
   prepare: () => Promise<void>
   /** For a PDF set as a journal (`job.style`): makes the shadow ready for that format and says what to
-   * run. Null when this document is rendered as the paper's ordinary PDF even so (some journals' SI). */
-  style?: (job: RenderJob) => Promise<StyleRun | null>
+   * run. Some journals use the ordinary PDF for SI and return only notes for that document. */
+  style?: (job: RenderJob) => Promise<PreparedStyle>
   /** The folder a PDF is kept in after its render, one for each format (`job.style`), the paper's own
    * included: every format writes the same file in the shadow, and each one's last PDF must outlive the
    * next one's render. Without it, a PDF in the paper's own format is shown where Quarto wrote it. */
   kept?: (job: RenderJob) => string
 }
+
+export type PreparedStyle = StyleRun | { own: true; notes: string[] }
 
 export interface StyleRun {
   /** What follows `quarto render <doc>`. */
@@ -131,7 +133,8 @@ export function quartoRunner(options: QuartoOptions): Runner {
     const project = await readMeta(path.join(options.shadow, '_quarto.yml'))
     let args = quartoArgs(job, pdfNumbersSections(frontMatter(docText), project))
     let output = outputPath(options.shadow, job, project)
-    const styled = job.format === 'pdf' && job.style && job.style !== PREPRINT && options.style ? await options.style(job) : null
+    const prepared = job.format === 'pdf' && job.style && job.style !== PREPRINT && options.style ? await options.style(job) : null
+    const styled = prepared && 'args' in prepared ? prepared : null
     if (styled) {
       args = ['render', job.doc, ...styled.args]
       output = styled.output
@@ -140,7 +143,7 @@ export function quartoRunner(options: QuartoOptions): Runner {
     const env = renderEnv(options.env, python)
     onLog(`$ quarto ${args.join(' ')}\n`)
     if (job.format === 'pdf') onLog(styled ? `  set as ${job.style}\n` : job.style && job.style !== PREPRINT ? `  ${job.doc} is set in the paper’s own format for ${job.style}\n` : '  set in the paper’s own format\n')
-    for (const note of styled?.notes ?? []) onLog(`  note: ${note}\n`)
+    for (const note of prepared?.notes ?? []) onLog(`  note: ${note}\n`)
     if (python?.python) onLog(`  with ${python.python}\n`)
     if (process.platform === 'win32' && signal.aborted) return { code: null }
     const code = await new Promise<number | null>((resolve) => {
@@ -164,7 +167,7 @@ export function quartoRunner(options: QuartoOptions): Runner {
     if (code === 0 && keep) {
       await fs.mkdir(path.dirname(keep), { recursive: true })
       await fs.copyFile(output, keep)
-      return { code, output: keep }
+      return { code, output: keep, notes: prepared?.notes }
     }
     return { code, output }
   }

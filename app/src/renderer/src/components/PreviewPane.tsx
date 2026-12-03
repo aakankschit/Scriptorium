@@ -280,6 +280,12 @@ export function PreviewPane() {
         </button>
       </div>
 
+      {state?.status === 'ok' && !!state.notes?.length && (
+        <details key={state.output} className="render-notes">
+          <summary>Render notes ({state.notes.length})</summary>
+          <ul>{state.notes.map((note, i) => <li key={i}>{note}</li>)}</ul>
+        </details>
+      )}
       {state?.status === 'failed' && state.output && (
         <div className="banner warn" role="alert">
           <span>The last render failed. This is the one before it.</span>
