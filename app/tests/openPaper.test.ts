@@ -57,7 +57,7 @@ const OTHER = {
 
 describe('opening another paper', () => {
   it('closes the Journals window, which marks the last paper’s journal and would write into this one’s settings', async () => {
-    const journals = { list: null, error: null, busy: null, adding: null, acs: null, notes: [], fetchAsk: null, sizes: null } satisfies JournalsState
+    const journals = { list: null, error: null, busy: null, adding: null, acs: null, notes: [], fetchAsk: null, templateAsk: null, sizes: null } satisfies JournalsState
     set({ phase: 'ready', journals, exporting: { phase: 'form' } as unknown as ExportState })
     api.openPaper.mockResolvedValue({ info: OTHER, backend: { state: 'ready' }, renders: [] })
     await openPaper(OTHER.repo)

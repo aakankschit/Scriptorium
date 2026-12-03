@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { formatCalls, launch, makePaper, menu, quit, shot, type Running } from './helpers'
 
-// The journals are the stand-in's (tests/serve_fake_formats.py): two that "ship", a broken one of the
+// The journals are the stand-in's (tests/serve_fake_formats.py): three that "ship", a broken one of the
 // author's own, four that achemso "knows". Nothing is downloaded and nothing of this computer's own
 // journals is read or written: asked to fetch a format, the stand-in only writes down that it was.
 
@@ -35,7 +35,7 @@ test.describe('the Journals window', () => {
   })
 
   test('lists every journal with where it comes from and whether it can be typeset here', async () => {
-    await expect(dialog(page).locator('.journal-name')).toHaveText([/^J\. Tests\s*this paper’s journal$/, 'broken', 'Other Lett.'])
+    await expect(dialog(page).locator('.journal-name')).toHaveText([/^J\. Tests\s*this paper’s journal$/, 'broken', 'J. Cheminform.', 'Other Lett.'])
     await expect(journal(page, 'jtest')).toContainText('Journal of Tests · Society of Tests · Comes with Scriptorium')
     await expect(journal(page, 'jtest')).toContainText('Typeset here: with ACS\'s achemso class')
     await expect(journal(page, 'other').locator('.journal-note.wrong')).toHaveText('This Mac’s LaTeX lacks otherclass.cls, otherfont.sty.')
@@ -52,7 +52,36 @@ test.describe('the Journals window', () => {
     await expect(dialog(page).locator('.journal-notes')).toContainText('broken was removed.')
   })
 
-  test('adds a journal in each of four ways, asking before anything is downloaded', async () => {
+  test('asks before downloading the template and refreshes both lists after consent', async () => {
+    const row = journal(page, 'jcheminf')
+    await expect(row).toContainText('Comes with Scriptorium')
+    await expect(row).toContainText('Springer Nature’s LaTeX template, which is not on this computer.')
+    const offer = row.getByRole('button', { name: 'Download template…' })
+    const question = dialog(page).getByRole('group', { name: 'Download the template' })
+    await offer.click()
+    await expect(question).toContainText('Springer Nature’s website')
+    await question.getByText('Cancel').click()
+    await expect(question).toHaveCount(0)
+    expect(calls(running, 'journal.template.fetch')).toEqual([])
+    await offer.click()
+    await question.getByText('Download it').click()
+    await expect(row.getByRole('button', { name: 'Use for this paper' })).toBeEnabled()
+    expect(calls(running, 'journal.template.fetch')).toEqual([{ name: 'sn-article' }])
+    await dialog(page).getByText('Done', { exact: true }).click()
+    await page.locator('.format-button').click()
+    await expect(page.getByRole('group', { name: 'J. Cheminform.' }).getByRole('menuitemradio').first()).toBeEnabled()
+  })
+
+  test('shows the manual download instructions when the publisher cannot be reached', async () => {
+    const message = 'Download the ZIP by hand and keep it with scriptorium template sn-article PATH.'
+    writeFileSync(path.join(running.formats, 'control.json'), JSON.stringify({ template_error: message }))
+    await journal(page, 'jcheminf').getByText('Download template…').click()
+    await dialog(page).getByText('Download it', { exact: true }).click()
+    await expect(dialog(page).getByRole('alert')).toHaveText(message)
+    await expect(journal(page, 'jcheminf').getByText('Download template…')).toBeEnabled()
+  })
+
+  test('adds a journal in each of five ways, asking before anything is downloaded', async () => {
     // an ACS journal, found by its name among those achemso knows
     await dialog(page).getByRole('tab', { name: 'An ACS journal' }).click()
     await expect(dialog(page).getByRole('option')).toHaveCount(4)
@@ -74,6 +103,12 @@ test.describe('the Journals window', () => {
     await dialog(page).locator('[name="rsc-name"]').fill('Chemical Science')
     await dialog(page).getByRole('button', { name: 'Add', exact: true }).click()
     await expect(journal(page, 'chemical-science')).toContainText('Royal Society of Chemistry · Added by you')
+
+    await dialog(page).getByRole('tab', { name: 'A Springer Nature journal' }).click()
+    await dialog(page).getByLabel('Journal name').fill('Journal of Molecular Modeling')
+    await dialog(page).getByLabel('Reference style').selectOption({ label: 'Vancouver numbered' })
+    await dialog(page).getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(journal(page, 'journal-of-molecular-modeling')).toContainText('Springer Nature · Added by you')
 
     // a definition file
     const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'scriptorium-journal-')), 'my-journal.toml')
@@ -110,6 +145,7 @@ test.describe('the Journals window', () => {
     expect(calls(running, 'journal.add')).toEqual([
       { acs: 'orlef7' },
       { rsc: 'Chemical Science' },
+      { springer: 'Journal of Molecular Modeling', reference_style: 'sn-vancouver-num' },
       { file },
       { extension: 'quarto-journals/elsevier', fetch: true },
       { extension: folder },
@@ -148,7 +184,7 @@ test.describe('the Journals window', () => {
   })
 })
 
-// The window on the real backend, with no stand-in for the journals: the three that ship are listed, and a
+// The window on the real backend, with no stand-in for the journals: the four that ship are listed, and a
 // journal is added, made the paper's and removed. Nothing is downloaded and no LaTeX is run; the author's own
 // journals are a folder of the test's (launch points SCRIPTORIUM_CONFIG_DIR at one), never this computer's.
 test('with the real backend: a journal is added, made the paper’s, and removed', async () => {
@@ -161,7 +197,7 @@ test('with the real backend: a journal is added, made the paper’s, and removed
     await page.locator('.segmented button', { hasText: 'PDF' }).click()
     await page.locator('.format-button').click()
     await page.getByRole('menuitem', { name: /^Journals…/ }).click()
-    for (const key of ['jctc', 'jcim', 'dd']) await expect(journal(page, key)).toContainText('Comes with Scriptorium')
+    for (const key of ['jctc', 'jcim', 'dd', 'jcheminf']) await expect(journal(page, key)).toContainText('Comes with Scriptorium')
     await expect(dialog(page).locator('.journal-folder')).toContainText(path.join('config', 'journals'))
     expect(existsSync(path.join(own, 'chemical-science.toml'))).toBe(false)
 
@@ -208,7 +244,14 @@ test('with the real backend: a journal is added, made the paper’s, and removed
     // and one that ships cannot be
     await expect(journal(page, 'jctc').getByRole('button', { name: 'Remove…' })).toHaveCount(0)
 
-    // The other three ways of adding one, on the real backend as well.
+    await dialog(page).getByRole('tab', { name: 'A Springer Nature journal' }).click()
+    await dialog(page).getByLabel('Journal name').fill('Journal of Molecular Modeling')
+    await expect(dialog(page).getByLabel('Reference style')).toHaveValue('sn-basic')
+    await dialog(page).getByLabel('Reference style').selectOption('sn-vancouver-num')
+    await dialog(page).getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(journal(page, 'journal-of-molecular-modeling')).toBeVisible()
+    expect(readFileSync(path.join(own, 'journal-of-molecular-modeling.toml'), 'utf8')).toContain('reference_style = "sn-vancouver-num"')
+
     // An ACS journal, from this computer's own achemso class (a LaTeX without the class says so instead).
     await dialog(page).getByRole('tab', { name: 'An ACS journal' }).click()
     const search = dialog(page).locator('[name="acs-search"]')

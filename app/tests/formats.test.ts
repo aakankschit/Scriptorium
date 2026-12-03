@@ -46,6 +46,7 @@ describe('the formats a paper can be set in', () => {
     expect(formatName(undefined)).toBe('the paper’s own format')
     expect(missingWords(FORMATS[1])).toBe('It is being reworked.')
     expect(missingWords({ ...FORMATS[1], missing: ['achemso.cls', 'mciteplus.sty'] })).toBe('This Mac’s LaTeX lacks achemso.cls, mciteplus.sty.')
+    expect(missingWords({ available: false, missing: ['sn-basic.bst'], fetch_template: 'sn-article' })).toBe('Missing: sn-basic.bst. Download Springer Nature’s LaTeX template in Journals…')
     expect(missingWords(FORMATS[6])).toBe('')
   })
 
