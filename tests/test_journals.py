@@ -72,16 +72,16 @@ def test_the_personal_folder_is_in_the_authors_settings(tmp_path, monkeypatch):
 
 
 def test_a_personal_journal_is_listed_after_the_shipped_ones_and_found_by_its_name(paper, personal):
-    assert list(formats.journals()) == ["dd", "jcim", "jctc"]
-    assert [r["origin"] for r in journals.listing()["journals"]] == ["shipped"] * 3
+    assert list(formats.journals()) == ["dd", "jcheminf", "jcim", "jctc"]
+    assert [r["origin"] for r in journals.listing()["journals"]] == ["shipped"] * 4
     (personal / "nano.toml").write_text(NANO)
     known = formats.journals()
-    assert list(known) == ["dd", "jcim", "jctc", "nano"]
-    assert [known[k]["origin"] for k in known] == ["shipped", "shipped", "shipped", "personal"]
+    assert list(known) == ["dd", "jcheminf", "jcim", "jctc", "nano"]
+    assert [known[k]["origin"] for k in known] == ["shipped"] * 4 + ["personal"]
     assert known["nano"]["source"] == str(personal / "nano.toml") and known["nano"]["family"] == "acs"
     assert known["nano"]["figure"] == ACS_FIGURE and known["nano"]["format"]["code"] == "ancac3"
     assert config.profile("nano")["name"] == "ACS Nano", "a bare name is looked for there too"
-    assert config.profile_names() == ["acs", "generic", "rsc", "dd", "jcim", "jctc"], "what ships is what ships"
+    assert config.profile_names() == ["acs", "bmc", "generic", "rsc", "springer", "dd", "jcheminf", "jcim", "jctc"], "what ships is what ships"
 
     listed = journals.listing()
     assert listed["folder"] == str(personal) and listed["paper"]["journal"] is None
@@ -220,10 +220,10 @@ BROKEN = {
     "nocode": ('extends = "acs"\nname = "No Code"\n[format]\nkind = "achemso"\n',
                "an achemso journal needs `code` in its [format] table"),
     "oddkind": ('extends = "acs"\n[format]\nkind = "elsevier"\n',
-                '`kind = "elsevier"` is not a way Scriptorium typesets a journal; there are: achemso, rsc, quarto'),
+                '`kind = "elsevier"` is not a way Scriptorium typesets a journal; there are: achemso, springer, rsc, quarto'),
     "nokind": ('extends = "acs"\n[format]\ncode = "ancac3"\n', "its [format] table has no `kind`; there are: achemso"),
     "badparent": ('extends = "wiley"\n[format]\nkind = "rsc"\n',
-                  "it builds on `wiley` (`extends`), and there is no such profile: the publishers' are acs, generic, rsc"),
+                  "it builds on `wiley` (`extends`), and there is no such profile: the publishers' are acs, bmc, generic, rsc, springer"),
     "wrongcode": ('extends = "acs"\n[format]\nkind = "achemso"\ncode = "zzzzz"\n',
                   "achemso 3.14 on this computer has no journal `zzzzz`"),
     "noformat": ('name = "No format"\n', "it has no [format] table, which says how the journal is typeset"),
@@ -235,7 +235,7 @@ BROKEN = {
     # valid TOML, with a value of the wrong type
     "numberparent": ('extends = 1\n[format]\nkind = "rsc"\n', "names what it builds on (a publisher's profile"),
     "kindlist": ('extends = "rsc"\n[format]\nkind = ["rsc"]\n',
-                 '`kind = ["rsc"]` is not a way Scriptorium typesets a journal; there are: achemso, rsc, quarto'),
+                 '`kind = ["rsc"]` is not a way Scriptorium typesets a journal; there are: achemso, springer, rsc, quarto'),
     "figurenumber": ('extends = "rsc"\nfigure = 5\n[format]\nkind = "rsc"\n', "`figure = 5` should be a table"),
     "oddvalues": ('extends = "rsc"\nname = 5\nfigure.dpi = "high"\n[format]\nkind = "rsc"\nmanuscript_types = "article"\n',
                   '`name = 5` should be a string; `figure.dpi = "high"` should be a number; '
@@ -295,7 +295,7 @@ def test_a_broken_definition_is_listed_with_the_reason_and_never_used(paper, per
     assert listed["nocode"]["name"] == "No Code" and listed["notoml"]["name"] == "notoml"
     assert listed["oddvalues"]["name"] == "oddvalues", "a name that is not a string is not shown"
     assert listed["numberparent"]["family"] is None and listed["kindlist"]["kind"] is None
-    assert list(formats.journals()) == ["dd", "jcim", "jctc"], "what can be typeset"
+    assert list(formats.journals()) == ["dd", "jcheminf", "jcim", "jctc"], "what can be typeset"
 
     all_formats = formats.formats()
     for key, (_, reason) in BROKEN.items():
@@ -342,7 +342,7 @@ def test_a_journal_file_that_is_not_toml_is_said_and_never_stops_the_paper(paper
     assert journals.acs()["problem"] is None and len(journals.acs()["journals"]) == 6
     unusable = {f["journal"]: f for f in formats.formats() if f.get("problem")}
     assert set(unusable) == {"broken", "child", "latin1"} and unusable["broken"]["own"]
-    assert list(formats.journals()) == ["dd", "jcim", "jctc"]
+    assert list(formats.journals()) == ["dd", "jcheminf", "jcim", "jctc"]
 
     c = Client(paper)   # as the app asks: a paper that names the broken file still opens
     try:
@@ -777,7 +777,7 @@ def test_use_for_a_paper_with_no_figure_sizes_of_its_own(paper):
     assert journals.use("")["journal"] is None and "journal =" not in toml.read_text().split("[journal_profile]")[0]
     publisher = journals.use("acs")
     assert publisher["is_journal"] is False and any("a profile of figure sizes, not a journal" in n for n in publisher["notes"])
-    with pytest.raises(SystemExit, match="there is no journal 'nosuch'; there are: dd, jcim, jctc"):
+    with pytest.raises(SystemExit, match="there is no journal 'nosuch'; there are: dd, jcheminf, jcim, jctc"):
         journals.use("nosuch")
     with pytest.raises(SystemExit, match="there is no file"):
         journals.use("gone.toml")
@@ -815,17 +815,18 @@ def test_a_paper_whose_journal_is_not_on_this_computer_still_lists_its_formats(p
     assert "journal_problem" not in config.load(tmp_path)
 
     listed = formats.formats()
-    assert [f["id"] for f in listed] == ["preprint", "dd-journal", "dd-submission", "jcim-journal", "jcim-submission",
+    assert [f["id"] for f in listed] == ["preprint", "dd-journal", "dd-submission", "jcheminf-journal", "jcheminf-submission",
+                                         "jcim-journal", "jcim-submission",
                                          "jcim-template", "jctc-journal", "jctc-submission", "jctc-template",
                                          "someones-own-journal"]
-    assert all(f["available"] for f in listed[:-1])
+    assert all(f["available"] for f in listed[:-1] if f["journal"] != "jcheminf")
     gone = listed[-1]
     assert (gone["journal"], gone["own"], gone["available"], gone["missing"]) == ("someones-own", True, False, [])
     assert (gone["origin"], gone["source"], gone["kind"]) == (None, None, None), "it is defined nowhere here"
     reason = "this paper names the journal `someones-own` (in scriptorium.toml), which is not on this computer"
     assert gone["problem"].startswith(reason) and "scriptorium journal add" in gone["problem"]
     assert journals.listing()["paper"]["problem"] == gone["problem"]
-    assert [r["key"] for r in journals.listing()["journals"]] == ["dd", "jcim", "jctc"]
+    assert [r["key"] for r in journals.listing()["journals"]] == ["dd", "jcheminf", "jcim", "jctc"]
 
     assert formats.prepare(paper, "preprint")["documents"][0]["args"] == ["--to", "pdf"], "the preprint is untouched by it"
     assert formats.prepare(paper, "jctc")["format"] == "jctc-journal"
@@ -865,7 +866,7 @@ def test_the_app_can_list_add_use_and_remove(paper, personal, tmp_path):
     c = Client(paper)
     try:
         listed = c.result("journal.list")
-        assert [j["key"] for j in listed["journals"]] == ["dd", "jcim", "jctc"] and listed["folder"] == str(personal)
+        assert [j["key"] for j in listed["journals"]] == ["dd", "jcheminf", "jcim", "jctc"] and listed["folder"] == str(personal)
         assert set(listed["journals"][0]) >= {"key", "name", "short_name", "publisher", "kind", "typeset", "family",
                                               "origin", "source", "own", "layouts", "sends", "available", "missing",
                                               "problem", "removable", "figure"}
@@ -942,7 +943,7 @@ def test_the_command_line(paper, personal, tmp_path, capsys):
     assert "yours: CANNOT BE USED: an achemso journal needs `code`" in text and str(personal / "nocode.toml") in text
     assert f"Your own journals are kept in {personal}" in text
     assert cli.main(["journal", "list", "--json"]) == 0
-    assert [j["key"] for j in json.loads(capsys.readouterr().out)["journals"]][3:] == ["ancac3", "chemical-science", "nocode"]
+    assert [j["key"] for j in json.loads(capsys.readouterr().out)["journals"]][4:] == ["ancac3", "chemical-science", "nocode"]
 
     assert cli.main(["journal", "acs"]) == 0
     text = capsys.readouterr().out
@@ -985,3 +986,64 @@ def test_doctor_says_a_missing_journal_and_carries_on_with_the_other_checks(pape
     toml.write_text(toml.read_text().replace('journal = "someones-own"\n', ""))
     cli.main(["doctor"])
     assert "journal" not in "".join(ln for ln in capsys.readouterr().out.splitlines() if "FIX" in ln)
+
+
+def test_fetchable_springer_template(paper, tmp_path, monkeypatch):
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    monkeypatch.setattr(formats.texdiff, "which", lambda *args: None)
+    assert row("jcheminf")["fetch_template"] == "sn-article"
+    assert row("jcheminf")["layouts"] == ["journal", "submission"]
+    for layout in ("journal", "submission"):
+        choice = formats.find(config.load(), "jcheminf", layout)
+        assert choice["available"] is False and choice["missing"] == ["sn-jnl.cls", "sn-basic.bst"]
+        assert choice["fetch_template"] == "sn-article"
+    for action in (lambda: formats.prepare(paper, "jcheminf"), lambda: formats.render("jcheminf"),
+                   lambda: formats.export("jcheminf", tmp_path / "out")):
+        with pytest.raises(SystemExit, match="scriptorium template sn-article --fetch"):
+            action()
+    source = journal_standins.springer_template(tmp_path / "publisher")
+    journal_standins.zipped(source, tmp_path / "template.zip")
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=tmp_path)) as http:
+        listener = Thread(target=http.serve_forever, daemon=True)
+        listener.start()
+        try:
+            monkeypatch.setitem(formats.TEMPLATES["sn-article"], "url", f"http://127.0.0.1:{http.server_port}/template.zip")
+            result = server.journal_template_fetch({"name": "sn-article"})
+        finally:
+            http.shutdown()
+            listener.join()
+    assert result == {"name": "sn-article", "folder": str(formats.templates_dir() / "sn-article")}
+    assert row("jcheminf")["available"] and "fetch_template" not in row("jcheminf")
+    assert formats.main(["template", "sn-article", str(source)]) == 0
+    added = server.journal_add({"springer": "Journal of Molecular Modeling", "reference_style": "sn-vancouver-num"})
+    assert added["journal"]["family"] == "springer"
+    assert added["journal"]["missing"] == ["sn-vancouver-num.bst"]
+    assert journals.use("jcheminf")["journal"] == "jcheminf"
+
+
+def test_fetch_recovers_a_moved_publisher_download(tmp_path, monkeypatch):
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    source = journal_standins.springer_template(tmp_path / "publisher")
+    journal_standins.zipped(source, tmp_path / "new.zip")
+    (tmp_path / "support.html").write_text('<a href="new.zip"><span>Article template</span></a>')
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=tmp_path)) as http:
+        base = f"http://127.0.0.1:{http.server_port}"
+        listener = Thread(target=http.serve_forever, daemon=True)
+        listener.start()
+        try:
+            monkeypatch.setitem(formats.TEMPLATES["sn-article"], "url", base + "/old.zip")
+            monkeypatch.setitem(formats.TEMPLATES["sn-article"], "support", base + "/support.html")
+            assert formats.main(["template", "sn-article", "--fetch"]) == 0
+            (tmp_path / "new.zip").unlink()
+            with pytest.raises(SystemExit, match="scriptorium template sn-article FOLDER-OR-ZIP"):
+                formats.main(["template", "sn-article", "--fetch"])
+            assert formats.template_main("sn-article").is_file()
+        finally:
+            http.shutdown()
+            listener.join()

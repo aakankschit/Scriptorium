@@ -513,3 +513,23 @@ def test_a_journal_of_the_authors_own_is_added_and_rendered(journal_paper, tmp_p
     text = text_of(tmp_path / "nano" / "manuscript.pdf")
     assert "Adaptive sampling of made-up libraries" in re.sub(r"\s+", " ", text) and "??" not in text
     assert not re.search(r"^1\s+Introduction", text, re.M), "achemso does not number ACS Nano's sections"
+
+
+def test_springer_template_renders_and_travels_with_bundle(journal_paper, tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.chdir(journal_paper)
+    monkeypatch.setenv("SCRIPTORIUM_CONFIG_DIR", str(tmp_path / "settings"))
+    env = texdiff.tex_env()
+    bst = subprocess.check_output([texdiff.which("kpsewhich", env), "unsrtnat.bst"], env=env, text=True).strip()
+    formats.keep_template("sn-article", journal_standins.springer_template(tmp_path / "publisher", Path(bst).read_bytes()))
+    out = tmp_path / "bundle"
+    result = formats.export("jcheminf", out, say=quiet)
+    assert all(c["ok"] for c in result["checks"])
+    assert (out / "sn-jnl.cls").is_file() and (out / "sn-basic.bst").is_file()
+    tex = (out / "manuscript.tex").read_text()
+    assert "Numbered,referee,lineno]{sn-jnl}" in tex and "\\author*[1]" in tex
+    assert "\\equalcont{" in tex and "\\affil[2]" in tex
+    for words in ("Mira K. Solberg", "Jun-ho Baek", "Tomas R. Okafor", "t_okafor@example.org"):
+        assert words in text_of(out / "manuscript.pdf")
+    assert formats.render("jcheminf-journal", tmp_path / "journal", say=quiet)["files"] == ["SI.pdf", "manuscript.pdf"]
