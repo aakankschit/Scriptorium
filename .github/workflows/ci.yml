@@ -145,6 +145,12 @@ jobs:
         with:
           name: scriptorium-windows-x64-installer
           path: installer-artifact
+      - name: Verify default-location Windows install
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $installer = Get-ChildItem installer-artifact -File -Filter 'Scriptorium-*-Setup.exe' | Select-Object -First 1
+          if (!$installer) { throw 'NSIS installer missing from artifact' }
+          & .github/scripts/verify-windows-install.ps1 -InstallerPath $installer.FullName
       - name: Silently install Scriptorium
         run: |
           $installer = Get-ChildItem installer-artifact -File -Filter 'Scriptorium-*-Setup.exe' | Select-Object -First 1
