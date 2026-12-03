@@ -222,7 +222,8 @@ def springer_template(folder: Path, style: bytes = b"% stand-in") -> Path:
 \newcommand\orgname[1]{#1}
 \newcommand\email[1]{\g@addto@macro\details{\par #1}}
 \newcommand\equalcont[1]{\g@addto@macro\details{\par #1}}
-\renewcommand\abstract[1]{\g@addto@macro\details{\par #1}}
+% sn-jnl leaves bold math active after setting the authors in the title block.
+\renewcommand\abstract[1]{\g@addto@macro\details{\par{\boldmath #1\par}}}
 \newcommand\keywords[1]{\g@addto@macro\details{\par #1}}
 \renewcommand\maketitle{\section*{\@title}\people\details\par}
 """)

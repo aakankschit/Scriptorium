@@ -518,7 +518,11 @@ def test_a_journal_of_the_authors_own_is_added_and_rendered(journal_paper, tmp_p
 def test_springer_template_renders_and_travels_with_bundle(journal_paper, tmp_path, monkeypatch):
     import subprocess
 
-    monkeypatch.chdir(journal_paper)
+    paper = tmp_path / "paper"
+    shutil.copytree(journal_paper, paper)
+    manuscript = paper / "manuscript.qmd"
+    manuscript.write_text(manuscript.read_text().replace("abstract: |\n", "abstract: |\n  We counted $314159$ products.\n"))
+    monkeypatch.chdir(paper)
     monkeypatch.setenv("SCRIPTORIUM_CONFIG_DIR", str(tmp_path / "settings"))
     env = texdiff.tex_env()
     bst = subprocess.check_output([texdiff.which("kpsewhich", env), "unsrtnat.bst"], env=env, text=True).strip()
@@ -533,3 +537,8 @@ def test_springer_template_renders_and_travels_with_bundle(journal_paper, tmp_pa
     for words in ("Mira K. Solberg", "Jun-ho Baek", "Tomas R. Okafor", "t_okafor@example.org"):
         assert words in text_of(out / "manuscript.pdf")
     assert formats.render("jcheminf-journal", tmp_path / "journal", say=quiet)["files"] == ["SI.pdf", "manuscript.pdf"]
+    for pdf in (out / "manuscript.pdf", tmp_path / "journal" / "manuscript.pdf"):
+        with pymupdf.open(pdf) as document:
+            fonts = [span["font"] for block in document[0].get_text("dict")["blocks"]
+                     for line in block.get("lines", []) for span in line["spans"] if "314159" in span["text"]]
+        assert fonts and all("bold" not in font.lower() for font in fonts), fonts

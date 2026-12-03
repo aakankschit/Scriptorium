@@ -9,7 +9,8 @@ $for(by-affiliation)$
 \affil[$it.number$]{$if(it.department)$\orgdiv{$it.department$}, $endif$\orgname{$it.name$}$if(it.address)$, $it.address$$endif$$if(it.city)$, $it.city$$endif$$if(it.region)$, $it.region$$endif$$if(it.postal-code)$ $it.postal-code$$endif$$if(it.country)$, $it.country$$endif$}
 $endfor$
 $if(abstract)$
-\abstract{$abstract$}
+$-- sn-jnl's author font leaves bold math active in the title block.
+\abstract{\unboldmath $abstract$}
 $endif$
 $if(keywords)$
 \keywords{$for(keywords)$$keywords$$sep$, $endfor$}
