@@ -1020,6 +1020,8 @@ def test_fetchable_springer_template(paper, tmp_path, monkeypatch):
     assert formats.main(["template", "sn-article", str(source)]) == 0
     added = server.journal_add({"springer": "Journal of Molecular Modeling", "reference_style": "sn-vancouver-num"})
     assert added["journal"]["family"] == "springer"
+    assert added["journal"]["figure"]["single_column_cm"] == 7.6
+    assert added["journal"]["figure"]["double_column_cm"] == 16.0
     assert added["journal"]["missing"] == ["sn-vancouver-num.bst"]
     assert journals.use("jcheminf")["journal"] == "jcheminf"
 

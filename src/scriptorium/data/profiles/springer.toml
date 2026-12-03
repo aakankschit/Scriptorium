@@ -1,9 +1,10 @@
-# Working figure defaults from the generic preprint profile until the journal specifies its sizes.
+# The reading layout of sn-jnl v3.1 (iicol) has two 76 mm columns and an 8 mm gap.
+# These are working widths from the class. Individual journals set their own submission rules.
 name = "Springer Nature"
 checked = false
 
-figure.single_column_cm = 8.5
-figure.double_column_cm = 17.0
+figure.single_column_cm = 7.6
+figure.double_column_cm = 16.0
 figure.dpi = 300
 figure.submission_format = "png"
 figure.font_size_pt = 8
