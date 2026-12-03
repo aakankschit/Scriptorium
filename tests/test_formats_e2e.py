@@ -101,6 +101,7 @@ ENTRIES = """
   title = {A Made-up Survey of Ultralarge Libraries},
   journal = {J. Chem. Inf. Model.},
   year = {2021}, volume = {61}, pages = {1--12},
+  note = {PR #6 used pairwise_tukeyhsd & kept 95% coverage. See https://example.org/a_b%20c#d},
   file = {/Users/someone/Zotero/storage/ABCD1234/solberg2021.pdf}
 }
 
@@ -119,7 +120,7 @@ ENTRIES = """
 
 @article{uncited2020,
   author = {Nobody, A.},
-  title = {Never Cited},
+  title = {Never Cited}, note = {Internal draft},
   journal = {J. Irrelevant Results}, year = {2020}, volume = {1}, pages = {1}
 }
 """
@@ -166,6 +167,33 @@ def text_of(pdf: Path) -> str:
 
 def quiet(*_):
     pass
+
+
+def test_acs_prints_plain_text_in_reference_notes(journal_paper, tmp_path):
+    paper = tmp_path / "paper"
+    shutil.copytree(journal_paper, paper)
+    intro = paper / "sections" / "_introduction.qmd"
+    intro.write_text(intro.read_text() + "\nData and preprint [@data; @pre].\n")
+    with (paper / "references.bib").open("a") as bib:
+        bib.write("""
+@misc{data, author={Fox, Mira}, year={2023}, title={Dataset},
+  howpublished={See https://example.org/pub_b%20c#d}, url={https://example.org/url_b%20c#d}}
+@unpublished{pre, author={Fox, Mira}, year={2024}, title={Preprint},
+  doi={10.1234/id_b%20c#d}}
+""")
+    for journal in ("jcim", "dd"):
+        out = tmp_path / journal
+        result = formats.render(journal, out, layout="submission", cfg=config.load(paper), say=quiet)
+        pdf = out / "manuscript.pdf"
+        with pymupdf.open(pdf) as doc:
+            links = {link.get("uri") for page in doc for link in page.get_links()}
+        assert {"https://example.org/pub_b%20c#d", "https://example.org/url_b%20c#d",
+                "https://doi.org/10.1234/id_b%20c#d"} <= links
+        if journal == "jcim":
+            assert "PR #6 used pairwise_tukeyhsd & kept 95% coverage" in " ".join(text_of(pdf).split())
+            assert "https://example.org/a_b%20c#d" in links
+            notes = [n for n in result["notes"] if "prints the note field" in n]
+            assert len(notes) == 1 and "solberg2021." in notes[0] and "uncited2020" not in notes[0]
 
 
 def test_both_journals_render(journal_paper, tmp_path):
@@ -236,6 +264,8 @@ def test_a_bundle_is_built_and_compiles_on_its_own(journal_paper, tmp_path):
 
     manifest = (out / "MANIFEST.txt").read_text()
     assert "Journal of Chemical Theory and Computation" in manifest and "To fix before this is sent" not in manifest
+    notice = next(n for n in res["notes"] if "prints the note field" in n)
+    assert "solberg2021." in notice and notice in manifest and "uncited2020" not in manifest
     assert "the 3 entries the manuscript cites, of the 4 in the paper's references.bib" in manifest
     assert "Figure 2 as TIFF at 600 dpi" in manifest and "pdfTeX" in manifest
     assert "Asked for in American Chemical Society's author guidelines, as read on 2026-11-12" in manifest

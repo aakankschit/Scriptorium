@@ -339,6 +339,56 @@ def test_a_bib_is_read_as_bibtex_reads_it():
     assert [(p["key"], p["closed"]) for p in cut] == [("open2020", False)]
 
 
+@pytest.mark.parametrize(("value", "expected"), [
+    ('{Chemistry & {Cell_Biology}: PR #6, 95% ^}', r'{Chemistry \& {Cell\_Biology}: PR \#6, 95\% \textasciicircum{}}'),
+    ('"A ) brace-free title & {nested {quotes}}"', r'"A ) brace-free title \& {nested {quotes}}"'),
+    ('jan # "~1 & 2" # {_%}', r'jan # "~1 \& 2" # {\_\%}'),
+    (r'{\#\&\%\_ \^o \$5 & ~}', r'{\#\&\%\_ \^o \$5 \& ~}'),
+    (r'{$x_i^2$ $$a&b$$ \(x_1\) \[y^2\] \ensuremath{{x_y}^2} &}',
+     r'{$x_i^2$ $$a&b$$ \(x_1\) \[y^2\] \ensuremath{{x_y}^2} \&}'),
+    (r'"\href{https://a/b_c%20#d}{label & {value_1}}"', r'"\href{https://a/b_c%20#d}{label \& {value\_1}}"'),
+    (r'{\verb|x&%#_|, \verb*+a_b+ &}', r'{\verb|x&%#_|, \verb*+a_b+ \&}'),
+    (r'{See (https://example.org/a_b%20c#d).}', r'{See (\url{https://example.org/a_b%20c#d}).}'),
+])
+def test_bibtex_escapes_only_prose_in_delimited_values(value, expected):
+    safe, report = formats.clean_bib('@misc(key, NoTe = ' + value + ')\n')
+    assert safe == '@misc(key, NoTe = ' + expected + ')\n'
+    assert report["escaped"] == {"key": ["note"]}
+    assert formats.clean_bib(safe)[0] == safe
+
+
+@pytest.mark.parametrize("command", ["url", "href", "path", "nolinkurl", "doi", "cite", "ref", "label"])
+def test_bibtex_preserves_literal_command_arguments(command):
+    entry = '@book{key, title = {\\' + command + '{path_#%&}{B & C}}}\n'
+    assert formats.clean_bib(entry)[0] == entry.replace("B & C", r"B \& C")
+
+
+def test_bibtex_preserves_literal_fields_and_nonentry_directives():
+    text = ('@string{m = "A&B"}\n\n@preamble{"#1_%"}\n\n'
+            '@misc( key,\n' + ',\n'.join('  ' + name + ' = "a_#&%b"'
+                                        for name in ("UrL", "doi", "eprint", "file", "crossref")) +
+            ',\n month = jan # "~1", title = {{Kept}  as written},\n)\n')
+    safe, report = formats.clean_bib(text)
+    assert safe == text and report["escaped"] == {}
+
+
+def test_prepare_warns_when_the_style_prints_an_entry_note(paper):
+    with_bibliography(paper)
+    bib = paper / "references.bib"
+    original = bib.read_text() + """
+@misc{dataset, note = {file_1}}
+@unpublished{draft, note = {private}}
+@unpublished{final, note = {private}, doi = {10.123/a_b}}
+"""
+    bib.write_text(original)
+    acs = formats.prepare(paper, "jcim")["notes"]
+    rsc = formats.prepare(paper, "dd")["notes"]
+    assert any("smith2020, dataset, draft, final if cited" in n for n in acs)
+    assert any("dataset, draft if cited" in n for n in rsc)
+    assert not any("smith2020" in n or "final" in n for n in rsc)
+    assert bib.read_text() == original
+
+
 def test_cleaning_keeps_entries_and_drops_what_trips_bibtex():
     text, report = formats.clean_bib(BIB)
     assert report["entries"] == 5 == report["kept"] and report["loose"] == 1 and report["comments"] == 1

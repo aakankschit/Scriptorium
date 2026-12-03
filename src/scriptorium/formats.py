@@ -184,7 +184,8 @@ TEXLIVE = {"achemso.cls": "achemso", "achemso.bst": "achemso", "achemso.sty": "a
 
 # A file that goes into a bundle with the manuscript because not every LaTeX has it.
 SHIPPED = {"rsc.bst": "the reference style (CTAN's rsc package by Joseph Wright, LPPL 1.3c, unmodified), here "
-                      "because not every LaTeX has it"}
+                      "because not every LaTeX has it",
+           "scriptorium-rsc-doi.bst": "the RSC reference style adapted to print DOIs with literal URL characters"}
 
 # Top-level entries a render writes, and the files it leaves beside a document.
 RENDER_DIRS = {"_output", "_site", "_book", "_freeze"}
@@ -648,15 +649,19 @@ def section_references(doc: Path) -> int:
     return sum(len(SECTION_REF.findall(f.read_text(errors="ignore", encoding="utf-8"))) for f in walk_includes(doc, resolve=True))
 
 
-def bibliography_files(folder: Path, doc: Path) -> list[Path]:
+def _bibliography_paths(folder: Path, doc: Path) -> list[Path]:
     """The .bib files the document cites from: the project's, then its own."""
     out: list[Path] = []
     for base, meta in ((folder, _yaml(folder / "_quarto.yml")), (doc.parent, _front_matter(doc))):
         for name in _listed(meta.get("bibliography")):
-            p = (base / str(name)).resolve() if not Path(str(name)).is_absolute() else Path(str(name))
+            p = base / str(name)
             if p.suffix == ".bib" and p.exists() and p not in out:
                 out.append(p)
     return out
+
+
+def bibliography_files(folder: Path, doc: Path) -> list[Path]:
+    return list(dict.fromkeys(p.resolve() for p in _bibliography_paths(folder, doc)))
 
 
 GLYPH = re.compile(r"^\s*\\newunicodechar\{[^}]+\}\{.*\}\s*(?:%.*)?$")
@@ -686,7 +691,7 @@ def glyph_lines(folder: Path, doc: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 BIB_ENTRY = re.compile(r"@\s*([A-Za-z]+)\s*([{(])")
-BIB_BRACKET = re.compile(r"[{})]")
+BIB_BRACKET = re.compile(r'[{})"]')
 BIB_CROSSREF = re.compile(r"\bcrossref\s*=\s*[{\"]\s*([^}\"]+?)\s*[}\"]", re.I)
 # What a reference manager keeps for itself: where the PDF is on this computer, notes,
 # tags, dates of filing. No BibTeX style prints them and a journal has no use for them.
@@ -713,6 +718,7 @@ def bib_pieces(text: str) -> list[dict]:
             continue
         opener = m.end() - 1
         depth, end = (1, None) if m.group(2) == "{" else (0, None)
+        quoted = False
         for b in BIB_BRACKET.finditer(text, opener + 1):
             c = b.group()
             if c == "{":
@@ -722,7 +728,9 @@ def bib_pieces(text: str) -> list[dict]:
                 if depth == 0 and m.group(2) == "{":
                     end = b.end()
                     break
-            elif depth == 0 and m.group(2) == "(":
+            elif c == '"' and depth == 0:
+                quoted = not quoted
+            elif c == ")" and depth == 0 and not quoted and m.group(2) == "(":
                 end = b.end()
                 break
         if text[start:at].strip():
@@ -778,12 +786,107 @@ def without_private_fields(entry: str) -> tuple[str, list[str]]:
     return entry[:m.end()] + key.strip() + "".join(f",\n  {f}" for f in kept) + f"\n{closer}", dropped
 
 
+# BibTeX copies identifiers literally into the style's URL and cross-reference macros.
+LITERAL_FIELDS = {"url", "doi", "eprint", "file", "crossref"}
+TEX_TOKEN = re.compile(r"""\\(?:[A-Za-z]+|.)|\$\$?|https?://[^\s{}"\\]+|[#&%_^]""", re.S)
+LITERAL_ARGUMENTS = {r"\url", r"\href", r"\path", r"\nolinkurl", r"\doi", r"\cite", r"\ref",
+                     r"\label", r"\ensuremath"}
+MATH_TOKEN = re.compile(r"\\.|\$\$?", re.S)
+MATH_CLOSE = {"$": "$", "$$": "$$", r"\(": r"\)", r"\[": r"\]"}
+TEXT_ESCAPE = {c: "\\" + c for c in "#&%_"} | {"^": r"\textasciicircum{}"}
+
+
+def _value_end(text: str, start: int) -> int:
+    """Offset of a BibTeX value's closing brace or quote, respecting brace groups."""
+    depth = 0
+    close = "}" if text[start] == "{" else '"'
+    for pos in range(start + 1, len(text)):
+        c = text[pos]
+        if depth == 0 and c == close:
+            return pos
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+    return len(text)
+
+
+def _escape_prose(value: str, field: str) -> str:
+    parts = []
+    start = pos = 0
+    while token := TEX_TOKEN.search(value, pos):
+        word = token.group()
+        pos = token.end()
+        if word in MATH_CLOSE:
+            for closing in MATH_TOKEN.finditer(value, pos):
+                if closing.group() == MATH_CLOSE[word]:
+                    pos = closing.end()
+                    break
+        elif word in LITERAL_ARGUMENTS:
+            argument = re.match(r"\s*\{", value[pos:])
+            if argument:
+                pos = _value_end(value, pos + argument.end() - 1) + 1
+        elif word == r"\verb":
+            delim = pos + value.startswith("*", pos)
+            if delim < len(value):
+                end = value.find(value[delim], delim + 1)
+                if end >= 0:
+                    pos = end + 1
+        elif word.startswith(("http://", "https://")):
+            # These fields are emitted as prose. A bare URL needs a TeX URL command.
+            if (field in {"note", "howpublished"} and not value.startswith("\\", pos)
+                    and any(c in TEXT_ESCAPE for c in word)):
+                url = word.rstrip(".,;:!?")
+                while url.endswith(")") and url.count(")") > url.count("("):
+                    url = url[:-1]
+                parts.extend((value[start:token.start()], r"\url{" + url + "}"))
+                start = pos = token.start() + len(url)
+            else:
+                # A URL in other prose is still ordinary text to TeX.
+                parts.extend((value[start:token.start()], "".join(TEXT_ESCAPE.get(c, c) for c in word)))
+                start = pos
+        elif word in TEXT_ESCAPE:
+            parts.extend((value[start:token.start()], TEXT_ESCAPE[word]))
+            start = pos
+    return "".join(parts) + value[start:]
+
+
+def _escape_entry(entry: str) -> tuple[str, list[str], dict[str, str]]:
+    """Edit just delimited string literals. Bare macros and concatenation are BibTeX syntax."""
+    opener = BIB_ENTRY.match(entry).end()
+    fields = _fields(entry[opener:-1])
+    escaped = []
+    values = {}
+    for index, field in enumerate(fields[1:], 1):
+        lhs, sep, rhs = field.partition("=")
+        name = lhs.strip().lower()
+        if not sep:
+            continue
+        values[name] = rhs.strip()
+        if name in LITERAL_FIELDS:
+            continue
+        chunks = []
+        start = 0
+        while match := re.search('[{"]', rhs[start:]):
+            begin = start + match.start()
+            end = _value_end(rhs, begin)
+            chunks.extend((rhs[start:begin + 1], _escape_prose(rhs[begin + 1:end], name), rhs[end:end + 1]))
+            start = end + 1
+        safe = "".join(chunks) + rhs[start:]
+        if safe != rhs:
+            escaped.append(name)
+            fields[index] = lhs + sep + safe
+    return entry[:opener] + ",".join(fields) + entry[-1], escaped, values
+
+
 def clean_bib(text: str, cited: set[str] | None = None, private: bool = False) -> tuple[str, dict]:
     """The .bib with only what BibTeX should read: its entries, @string and @preamble.
     Loose text and @comment go (BibTeX trips over an `@` in them). With `cited`, only
     the entries with those keys are kept (`*` for all), and any they cross-reference;
     with `private`, reference-manager fields are left out of each. Returns the new
-    text and what was done: {entries, kept, loose, comments, unclosed, fields, keys}."""
+    text and a report. In it, escaped maps each changed key to its fields, notes lists
+    nonempty notes with entry type and DOI presence, and literal_doi flags DOIs
+    that need verbatim typesetting when a style prints them."""
     pieces = bib_pieces(text)
     entries = [p for p in pieces if p["kind"] == "entry"]
     everything = cited is None or "*" in cited
@@ -800,7 +903,7 @@ def clean_bib(text: str, cited: set[str] | None = None, private: bool = False) -
                     todo.append(parent)
     out: list[str] = []
     report = {"entries": len(entries), "kept": 0, "loose": 0, "comments": 0, "unclosed": [], "fields": {},
-              "keys": []}
+              "keys": [], "escaped": {}, "notes": {}, "literal_doi": False}
     for p in pieces:
         if p["kind"] == "text":
             report["loose"] += 1
@@ -816,6 +919,15 @@ def clean_bib(text: str, cited: set[str] | None = None, private: bool = False) -
                 body, dropped = without_private_fields(body)
                 for name in dropped:
                     report["fields"][name] = report["fields"].get(name, 0) + 1
+            if p["closed"]:
+                body, escaped, values = _escape_entry(body)
+                if escaped:
+                    report["escaped"][p["key"]] = escaped
+                if any(c in values.get("doi", "") for c in TEXT_ESCAPE) or re.search(r"\\doi\s*\{", body):
+                    report["literal_doi"] = True
+                empty = {"", "{}", '""'}
+                if values.get("note", "") not in empty:
+                    report["notes"][p["key"]] = (p["type"], values.get("doi", "") not in empty)
             out.append(body)
             report["kept"] += 1
             report["keys"].append(p["key"])
@@ -1027,6 +1139,130 @@ def _rsc_meta(fmt: dict, prof: dict, role: str, manuscript: str, said: dict) -> 
 KIND_META = {"achemso": _achemso_meta, "rsc": _rsc_meta}
 
 
+# The entry functions in rsc.bst print note for misc (also its default.type), and
+# for unpublished only in the branch where doi is empty. The remaining types omit it.
+RSC_WITHOUT_NOTE = set("article book booklet conference inbook incollection inpress inproceedings manual "
+                       "mastersthesis other patent phdthesis proceedings techreport control".split())
+
+
+def _custom_style_notes(safe: str, keys: dict, style: str, style_file: Path | None) -> list[str]:
+    """For an unfamiliar .bst, let BibTeX select the entries whose note it outputs.
+    Substitute tags for their notes in a scratch database, keeping conditionals on
+    the entry type and other fields, aliases, and string definitions intact."""
+    env = texdiff.tex_env()
+    bibtex = texdiff.which("bibtex", env)
+    if not bibtex:
+        return []
+    tags = {key: f"scriptoriumnote{i}end" for i, key in enumerate(keys)}
+    entries = []
+    for piece in bib_pieces(safe):
+        text = piece["text"]
+        if piece["key"] in tags:
+            opener = BIB_ENTRY.match(text).end()
+            fields = _fields(text[opener:-1])
+            for i, field in enumerate(fields[1:], 1):
+                if field.partition("=")[0].strip().lower() == "note":
+                    fields[i] = "note={" + tags[piece["key"]] + "}"
+            text = text[:opener] + ",".join(fields) + text[-1]
+        entries.append(text)
+    with tempfile.TemporaryDirectory(prefix="scriptorium-bst-") as tmp:
+        folder = Path(tmp)
+        if style_file:
+            shutil.copyfile(style_file, folder / "style.bst")
+            style = "style"
+        (folder / "refs.bib").write_text("\n".join(entries), encoding="utf-8")
+        (folder / "probe.aux").write_text(f"\\citation{{*}}\n\\bibstyle{{{style}}}\n\\bibdata{{refs}}\n",
+                                          encoding="utf-8")
+        subprocess.run([bibtex, "probe"], cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        bbl = folder / "probe.bbl"
+        printed = bbl.read_text(errors="replace", encoding="utf-8").lower() if bbl.is_file() else ""
+    return [key for key, tag in tags.items() if tag in printed]
+
+
+def _prepared_bibs(folder: Path, here: Path, made: Path, copies: dict, style: str,
+                   style_file: Path | None = None) -> tuple[list[str], list[str], bool]:
+    paths, notes = [], []
+    literal_doi = False
+    for bib in bibliography_files(folder, here):
+        if bib not in copies:
+            dest = made / bib.name
+            used = {path for path, _ in copies.values()}
+            number = 1
+            while dest in used or dest == bib:
+                number += 1
+                dest = made / f"{number}-{bib.name}"
+            safe, report = clean_bib(bib.read_text(errors="replace", encoding="utf-8"))
+            dest.unlink(missing_ok=True)   # a previous preparation can be a link in a shadow
+            dest.write_text(safe, encoding="utf-8")
+            copies[bib] = dest, report
+        dest, report = copies[bib]
+        literal_doi |= report["literal_doi"]
+        paths.append(Path(os.path.relpath(dest, here.parent)).as_posix())
+        if not style or not report["notes"]:
+            continue
+        if style_file or style not in {"achemso", "rsc", "sn-basic", "plainnat"}:
+            notes.extend(_custom_style_notes(dest.read_text(encoding="utf-8"), report["notes"], style, style_file))
+            continue
+        for key, (kind, has_doi) in report["notes"].items():
+            if style == "rsc":
+                prints = kind not in RSC_WITHOUT_NOTE and not (kind == "unpublished" and has_doi)
+            else:
+                # achemso and sn-basic call format.note; plainnat writes note directly.
+                prints = style != "achemso" or kind != "control"
+            if prints:
+                notes.append(key)
+    return paths, notes, literal_doi
+
+
+# Read the identifier with hyperref's URL catcodes before TeX can interpret a
+# percent sign as a comment. Some databases store the resolver URL itself.
+DOI_HEADER = r"""
+\makeatletter
+\def\ScriptoriumDOI{\hyper@normalise\ScriptoriumDOIlink}
+\def\ScriptoriumDOIlink#1{\in@{://}{#1}\ifin@\url@{#1}\else
+  \hyper@linkurl{\Hurl{#1}}{https://doi.org/#1}\fi}
+\AtBeginDocument{\let\doi\ScriptoriumDOI}
+\makeatother
+"""
+
+
+def _rsc_doi_style(ext: Path, made: Path) -> Path:
+    """rsc.bst emits a DOI as ordinary text (even in its hyperlink label). Keep
+    its decisions about which DOIs to print, but give the literal to a URL reader."""
+    source = (ext / "rsc" / "rsc.bst").read_text(encoding="utf-8")
+    literal = r'bbl.doi "\ScriptoriumDOI{" doi * "}" * tie.or.space.connect'
+    start = source.index("          link.doi\n")
+    end = source.index("          output\n", start)
+    source = source[:start] + "          " + literal + "\n" + source[end:]
+    source = source.replace("bbl.doi doi tie.or.space.connect output", literal + " output")
+    dest = made / "scriptorium-rsc-doi.bst"
+    dest.write_text("%% Derived by Scriptorium from rsc.bst to typeset literal DOI characters.\n" + source,
+                    encoding="utf-8")
+    return dest
+
+
+def _reference_note(doc: dict, cited: set[str] | None = None) -> str:
+    keys = doc.get("reference_notes", [])
+    if cited is not None and "*" not in cited:
+        wanted = {key.lower() for key in cited}
+        keys = [key for key in keys if key.lower() in wanted]
+    if not keys:
+        return ""
+    qualifier = " if cited" if cited is None else ""
+    return (f"{doc['path']}: this reference style prints the note field for {', '.join(keys)}{qualifier}. "
+            "Remove the note field from the .bib to take it out of the reference list.")
+
+
+def _known_citations(prep: dict, doc: dict, tex: Path) -> None:
+    prior = _reference_note(doc)
+    if prior and tex.is_file():
+        prep["notes"].remove(prior)
+        actual = _reference_note(doc, cited_keys(tex.read_text(errors="replace", encoding="utf-8")))
+        if actual:
+            prep["notes"].append(actual)
+
+
 def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents: list, manuscript: str) -> dict:
     """The writing half of `prepare`: the extension, the .bib copies and a metadata
     file for each document, all under `folder`/_extensions/scriptorium/."""
@@ -1043,7 +1279,7 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
     (ours / ".gitignore").write_text(IGNORE_OURS, encoding="utf-8")
     made = ext / "prepared"
     made.mkdir()
-    copies: dict[Path, Path] = {}   # each .bib of the paper -> its copy made safe for BibTeX
+    copies = {}   # each .bib of the paper -> its copy made safe for BibTeX
     result["written"].append(ext.relative_to(folder).as_posix())
     said: dict = {"has_si": any(role == "si" for _, (_, role) in documents)}
     doc_dir = (folder / documents[0][0]["path"]).parent
@@ -1066,20 +1302,19 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
         here = folder / entry["path"]
         meta = KIND_META[spec["kind"]](fmt, prof, role, manuscript, said)
         entry["own"] = False
-        bibs = []
-        for bib in bibliography_files(folder, here):
-            if bib not in copies:
-                name = bib.name if made / bib.name not in copies.values() else f"{bib.parent.name}-{bib.name}"
-                copies[bib] = made / name
-                copies[bib].write_text(clean_bib(bib.read_text(errors="replace", encoding="utf-8"))[0], encoding="utf-8")
-            copy = copies[bib]
-            # as LaTeX will ask for it: from the document's folder, without .bib
-            bibs.append(Path(os.path.relpath(copy.with_suffix(""), here.parent)).as_posix())
+        bibs, entry["reference_notes"], literal_doi = _prepared_bibs(folder, here, made, copies, spec["kind"])
+        if note := _reference_note(entry):
+            result["notes"].append(note)
         meta["scriptorium"]["column-cm"] = (prof.get("figure") or {}).get("single_column_cm", 8.46)
         if bibs:
-            meta["scriptorium"]["bibliography"] = bibs
+            meta["scriptorium"]["bibliography"] = [path.removesuffix(".bib") for path in bibs]
         meta["number-sections"] = bool(spec.get("number_sections", True))
         glyphs = glyph_lines(folder, here)
+        if literal_doi:
+            glyphs.append(DOI_HEADER)
+            if spec["kind"] == "rsc":
+                style = _rsc_doi_style(ext, made).with_suffix("")
+                meta["scriptorium-rsc"]["style"] = Path(os.path.relpath(style, here.parent)).as_posix()
         if glyphs:
             meta["include-in-header"] = [{"text": "\n".join(glyphs) + "\n"}]
         name = fmt["id"] + ("" if role == "manuscript" else f"-{role}") + ".yml"
@@ -1113,7 +1348,7 @@ def _write_prepared_quarto(result: dict, fmt: dict, prof: dict, folder: Path, do
     """`prepare` for a journal a Quarto extension typesets. The extension kept with the
     definition is copied into `folder`/_extensions/scriptorium/ (which ignores itself),
     unless the paper has the extension itself, which is then the one used. The format
-    is the extension's as it is; all Scriptorium adds is that Quarto must install
+    is the extension's, with copies of its BibTeX databases. Quarto must install
     nothing into the author's LaTeX (latex-auto-install), and for the bundle that it
     leaves the LaTeX it wrote (keep-tex)."""
     spec = prof["format"]
@@ -1137,18 +1372,43 @@ def _write_prepared_quarto(result: dict, fmt: dict, prof: dict, folder: Path, do
     else:
         raise SystemExit(f"error: the Quarto extension {spec['extension']} is neither kept with the journal "
                          f"({prof['source']}) nor in {folder / '_extensions'}")
-    made = ours / "prepared"
-    made.mkdir(exist_ok=True)
+    made = real_dir(ours / "prepared")
+    copies = {}
     result["written"].append(made.relative_to(folder).as_posix())
-    settings = _extension(theirs[0] if theirs else copy, None)["settings"].get("pdf") or {}
+    ext = theirs[0] if theirs else copy
+    settings = _extension(ext, None)["settings"].get("pdf") or {}
+    bib_filter = None
     for entry, (doc, role) in documents:
         meta: dict = {"latex-auto-install": False}
+        here = folder / entry["path"]
+        options = {**settings, **_yaml(folder / "_quarto.yml"), **_front_matter(here)}
+        style = Path(str(options.get("biblio-style", "plainnat") if options.get("cite-method") == "natbib"
+                         else "")).stem
+        style_file = next(ext.rglob(style + ".bst"), None) if style else None
+        bibs, entry["reference_notes"], literal_doi = _prepared_bibs(folder, here, made, copies, style, style_file)
+        if bibs:
+            replacements = {}
+            for source in _bibliography_paths(folder, here):
+                dest = copies[source.resolve()][0]
+                relative = Path(os.path.relpath(dest, here.parent)).as_posix()
+                for spelling in (os.path.relpath(source, here.parent), source, source.resolve()):
+                    replacements[Path(os.path.normpath(spelling)).as_posix()] = relative
+            meta["scriptorium-bibtex-copies"] = replacements
+            if bib_filter is None:
+                bib_filter = made / "bibtex-copies.lua"
+                bib_filter.unlink(missing_ok=True)
+                shutil.copyfile(SHARED / bib_filter.name, bib_filter)
+            meta["filters"] = [{"path": bib_filter.relative_to(folder).as_posix(), "at": "pre-ast"}]
+        if note := _reference_note(entry):
+            result["notes"].append(note)
         if settings.get("pdf-engine") == "pdflatex":
             # A Scriptorium paper is written for LuaLaTeX, with Greek letters and symbols typed in
             # its prose, and pdfLaTeX stops at each one it has no definition for: the table the
             # other journal formats use goes in, and the lines the paper has added to its own.
             meta["include-in-header"] = [{"text": (SHARED / "glyphs.tex").read_text(encoding="utf-8")
                                           + "".join(ln + "\n" for ln in glyph_lines(folder, folder / entry["path"]))}]
+        if literal_doi and style in {"achemso", "sn-basic"}:
+            meta.setdefault("include-in-header", []).append({"text": DOI_HEADER})
         name = fmt["id"] + ("" if role == "manuscript" else f"-{role}")
         for suffix, more in (("", {}), ("-tex", {"keep-tex": True})):
             (made / f"{name}{suffix}.yml").write_text(
@@ -1542,10 +1802,17 @@ def render(format: str, out: Path | str | None = None, *, layout: str | None = N
         out.mkdir(parents=True, exist_ok=True)
         for doc in prep["documents"]:
             say(f"  rendering {doc['path']} as {fmt['id']} ...")
-            run_quarto(shadow, doc["path"], doc["tex_args"] if tex else doc["args"], cfg.get("python"))
+            args = doc["tex_args"] if tex else doc["args"]
+            if not tex and doc.get("reference_notes"):
+                args = [*args, "-M", "keep-tex:true"]
+            run_quarto(shadow, doc["path"], args, cfg.get("python"))
             made = shadow / (doc["tex_output"] if tex else doc["output"])
             if not made.exists():
                 raise SystemExit(f"error: quarto finished, but {made.name} was not written")
+            kept_tex = shadow / doc["tex_output"]
+            if not kept_tex.exists():
+                kept_tex = (shadow / doc["path"]).with_suffix(".tex")
+            _known_citations(prep, doc, kept_tex)
             if tex and not doc["own"]:
                 # a folder each: the manuscript and the SI cite different entries of one .bib
                 stem = Path(doc["path"]).stem
@@ -1921,14 +2188,15 @@ def export(journal: str | None, out: Path | str, *, layout: str | None = None, c
             run_quarto(shadow, doc["path"], doc["tex_args"], cfg.get("python"))
             made = shadow / doc["tex_output"]
             theirs = shadow / doc["output"]   # (with a Quarto extension, the PDF is built in the same run)
+            if best and not made.exists():
+                made = (shadow / doc["path"]).with_suffix(".tex")
+            _known_citations(prep, doc, made)
             if best and doc["role"] == "si":
                 if not theirs.exists():
                     raise SystemExit(f"error: quarto finished, but {theirs.name} was not written")
                 staged["si"] = {"pdf": Path(shutil.copyfile(theirs, Path(tmp) / f"quarto-{theirs.name}")),
                                 "stem": Path(doc["path"]).stem}
                 continue
-            if best and not made.exists():
-                made = next((t for t in [(shadow / doc["path"]).with_suffix(".tex")] if t.exists()), made)
             if not made.exists():
                 raise SystemExit(f"error: quarto finished, but {made.name} was not written"
                                  + (": this format does not seem to be made with LaTeX, and a bundle is LaTeX"
