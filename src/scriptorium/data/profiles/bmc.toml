@@ -1,0 +1,22 @@
+# BioMed Central standard dimensions. The maximum height includes the legend.
+name = "BioMed Central"
+checked = true
+figure.single_column_cm = 8.5
+figure.double_column_cm = 17.0
+figure.max_height_cm = 22.5
+figure.dpi = 300
+figure.submission_format = "pdf"
+# A working lettering size. BMC specifies embedded fonts and legibility.
+figure.font_size_pt = 8
+
+[guidelines]
+read = "2026-12-03"
+source = "https://link.springer.com/journal/13321/submission-guidelines"
+figures_as = ["pdf", "eps", "tiff", "jpeg", "png", "bmp"]
+asks = [
+  "Use double line spacing, line and page numbers, SI units and no manual page breaks.",
+  "Upload all editable TeX sources. The journal encourages the Springer Nature template and compiles the submission using pdfLaTeX on TeX Live 2021.",
+  "Figures are 85 or 170 mm wide, at most 225 mm high including the legend, about 300 dpi at final size, with embedded fonts and lines wider than 0.25 pt. PDF is preferred for vector figures. Each file is at most 10 MB.",
+  "Number figures and editable tables in order. Give titles of up to 15 words and legends of up to 300 words in the manuscript. Combine figure panels in one file and keep tables free of colour and shading.",
+  "Call supplementary files Additional file 1 and so on, cite them in order and list the file name, format, title and description in the manuscript. Each file is at most 20 MB."
+]

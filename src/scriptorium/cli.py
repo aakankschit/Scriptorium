@@ -53,13 +53,13 @@ Journal formats
                        the files a journal is sent, in a folder outside the repository: one
                        .tex, its figures, the .bib and .bbl, the PDF they give, the SI as a
                        PDF and a manifest; compiled on its own first, and zipped
-  template             a publisher's own template, which Scriptorium does not ship: RSC's,
-                       whose logo and journal name can head a Digital Discovery page
-                       (optional; the layout needs none of it)
+  template             list publisher templates and how to get them
+  template sn-article --fetch
+                       download and keep the Springer Nature article template
   template NAME PATH   keep a copy of one you downloaded (a folder or the .zip)
   journal              the journals there are: those that ship, your own, the paper's
   journal acs          every ACS journal your achemso class knows, with its code
-  journal add --acs CODE | --rsc NAME | --file X.toml | --extension FOLDER
+  journal add --acs CODE | --rsc NAME | --file X.toml | --extension FOLDER | --springer NAME
                        add a journal to your own folder (~/.config/scriptorium/journals):
                        an ACS or RSC journal by name, a definition you wrote, or any
                        journal's Quarto format extension (--extension org/name --fetch

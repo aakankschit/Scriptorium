@@ -1,0 +1,31 @@
+title: Scriptorium Springer Nature journals
+author: Scriptorium
+version: 0.1.0
+quarto-required: ">=1.4.0"
+contributes:
+  formats:
+    common:
+      cite-method: natbib
+      biblio-config: false
+      pdf-engine: pdflatex
+      latex-auto-install: false
+      indent: true
+      colorlinks: false
+      default-image-extension: pdf
+      # Quarto resolves this relative to the extension. Both kpathsea and BibTeX
+      # see the staged files, including for a document in a subdirectory.
+      latex-input-paths: ["."]
+      template-partials:
+        - partials/doc-class.tex
+        - partials/title.tex
+        - partials/before-body.tex
+        - partials/biblio.tex
+      include-in-header:
+        - glyphs.tex
+      filters:
+        - path: early.lua
+          at: pre-ast
+        - path: late.lua
+          at: post-render
+    pdf: default
+    latex: default

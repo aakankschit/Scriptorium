@@ -3,7 +3,7 @@
     scriptorium formats [--json] [--journals]
     scriptorium render --format jctc [--layout journal|submission|template] [--tex] [--out DIR]
     scriptorium export --journal jctc --out DIR [--layout submission|journal|template] [--no-zip]
-    scriptorium template [NAME [FOLDER-OR-ZIP]]
+    scriptorium template [NAME [FOLDER-OR-ZIP | --fetch]]
 
 A paper has its own PDF format, the preprint look in its `_quarto.yml`, which the
 review tools depend on and which is never changed here. A journal format is a
@@ -20,14 +20,14 @@ puts them: journals.py), or a file of the paper's, named as
 `journal = "path/to/journal.toml"` in scriptorium.toml. It builds on a
 publisher's profile with `extends` and adds a `[format]` table, whose `kind` says
 how it is typeset (KINDS): with the achemso class, in Scriptorium's RSC-style
-layout, or by a Quarto format extension the author brings. A journal has a
+layout, with Springer Nature’s sn-jnl class, or by a Quarto format extension the author brings. A journal has a
 `journal` layout, which looks like the printed page, a `submission` layout, the
 plain manuscript, and for ACS a `template` layout, the plain `article` ACS's
 current template is; a Quarto extension has the one layout it gives. `journals()`
 lists the journals that can be used, for whoever offers a choice; `definitions()`
 lists every one, with what is wrong with those that cannot.
 
-Everything a format needs ships with Scriptorium or is in any LaTeX: nothing is
+Publisher templates can also be kept in the author’s settings folder. Nothing is
 ever installed into the author's LaTeX, and a format that needs a package it
 lacks says which, and stops. Nothing of a publisher's own is shipped either. The
 RSC layout is Scriptorium's own, written from scratch; RSC's template, which is
@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import html
 import json
 import os
 import re
@@ -71,6 +72,8 @@ import subprocess
 import tempfile
 import threading
 import tomllib
+import urllib.parse
+import urllib.request
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -111,6 +114,19 @@ KINDS: dict[str, dict] = {
         "sends": "submission",
         "si_type": "suppinfo",
         "sets_toc": True,   # the graphic for the table of contents is in the LaTeX
+        "unverified": [],
+    },
+    "springer": {
+        "extension": "scriptorium-springer",
+        "template": "sn-article",
+        "needs": ("natbib.sty", "cuted.sty", "geometry.sty", "rotating.sty", "threeparttable.sty", "appendix.sty",
+                  "hyperref.sty", "wrapfig.sty", "amsthm.sty", "fix-cm.sty"),
+        "layouts": {
+            "journal": {"says": "two columns, single spaced", "with": "Springer Nature's sn-jnl class"},
+            "submission": {"says": "one column, double spaced, with line and page numbers",
+                           "with": "Springer Nature's sn-jnl class", "needs": ("vruler.sty", "setspace.sty")},
+        },
+        "sends": "submission",
         "unverified": [],
     },
     "rsc": {
@@ -162,6 +178,13 @@ RSC_ARTWORK = {"journal_name": "journal-name", "RSC_LOGO_CMYK": "logo", "header_
 # pass on. `marker` is a line only the template's main .tex has, to know it by;
 # `artwork` the pictures in its head_foot folder that are used.
 TEMPLATES: dict[str, dict] = {
+    "sn-article": {
+        "name": "Springer Nature's LaTeX article template",
+        "marker_file": "sn-jnl.cls",
+        "used_for": "the document class and bibliography style for Springer Nature journals",
+        "url": "https://cms-resources.apps.public.k8s.springernature.io/springer-cms/rest/v1/content/18782940/data/v12",
+        "support": "https://www.springernature.com/gp/authors/campaigns/latex-author-support",
+    },
     "rsc-article": {
         "name": "the Royal Society of Chemistry's LaTeX article template",
         "marker": "%%%TITLE, AUTHORS AND ABSTRACT%%%",
@@ -335,7 +358,7 @@ def check_format(spec, source: Path, paper: Path | None, check_tex: bool = True)
     None when it can."""
     if not isinstance(spec, dict):
         return ("it has no [format] table, which says how the journal is typeset: `kind = \"achemso\"` with a "
-                "`code`, `kind = \"rsc\"`, or `kind = \"quarto\"` with an `extension` and the format `to` render")
+                "`code`, `kind = \"rsc\"`, `kind = \"springer\"` with a `reference_style`, or `kind = \"quarto\"` with an `extension` and the format `to` render")
     kind = spec.get("kind")
     if not isinstance(kind, str) or kind not in KINDS:   # (a list is no kind either, and cannot be looked up)
         return ((f"`kind = {json.dumps(kind, default=str)}` is not a way Scriptorium typesets a journal" if kind
@@ -349,6 +372,12 @@ def check_format(spec, source: Path, paper: Path | None, check_tex: bool = True)
         if known["journals"] and code not in known["journals"]:
             return (f"achemso {known['version']} on this computer has no journal `{code}`; "
                     "`scriptorium journal acs` lists the ones it has")
+    if kind == "springer":
+        style = spec.get("reference_style")
+        if not isinstance(style, str) or style not in SPRINGER_STYLES:
+            return "reference_style must be one of " + ", ".join(SPRINGER_STYLES)
+        if not isinstance(spec.get("numbered", False), bool):
+            return "numbered must be true or false"
     if kind == "quarto":
         return check_extension(spec, source, paper)
     return None
@@ -363,10 +392,14 @@ SHAPES = {"name": "a string", "short_name": "a string", "publisher": "a string",
           **{f"{table}.{key}": shape for table in ("guidelines", "journal_guidelines")
              for key, shape in (("read", "a string"), ("source", "a string"), ("asks", "a list of strings"))},
           "guidelines": "a table", "journal_guidelines": "a table", "journal_guidelines.unread": "a string",
+          "journal_guidelines.keyword_range": "a pair of keyword counts",
+          "journal_guidelines.abstract_max_words": "a number", "journal_guidelines.unchecked": "a list of strings",
           "guidelines.zip": "a string", "guidelines.zip_max_files": "a number",
           "guidelines.figures_as": "a list of strings"}
 _SHAPE_TEST = {"a string": lambda v: isinstance(v, str), "a table": lambda v: isinstance(v, dict),
                "a number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+               "a pair of keyword counts": lambda v: (isinstance(v, list) and len(v) == 2
+                                                      and all(type(x) is int for x in v) and 0 <= v[0] <= v[1]),
                "a list of strings": lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)}
 WORDS = ("name", "short_name", "publisher")   # shown in every listing, even of a definition that cannot be used
 
@@ -545,8 +578,17 @@ def formats(cfg: dict | None = None, check_tex: bool = True) -> list[dict]:
                         "layout": "journal", "sends": True, "available": False, "missing": []})
             continue
         kind = KINDS[d["kind"]]
+        template_missing = []
+        if check_tex and d["kind"] == "springer":
+            template_missing = [name for name, path in springer_files(prof["format"]["reference_style"]).items()
+                                if path is None]
+        if template_missing:
+            entry["fetch_template"] = kind["template"]
         for layout in (name for name in LAYOUTS if name in kind["layouts"]):
             missing = kind_missing(d["kind"], layout) if check_tex else []
+            if check_tex and d["kind"] == "springer" and prof["format"]["reference_style"] == "sn-apa":
+                missing.extend(tex_missing(("apacite.sty",)))
+            missing += template_missing
             out.append({**entry, "id": f"{key}-{layout}",
                         "detail": f"{layout} layout: {layout_words(kind, layout, prof['format'])['says']}",
                         "layout": layout, "sends": layout == kind["sends"], "available": not missing,
@@ -588,6 +630,9 @@ def cannot_render(fmt: dict) -> str:
     if fmt.get("problem"):
         return (f"error: the journal {fmt['journal']} cannot be used: {fmt['problem']}"
                 + (f" (it is defined in {fmt['source']})" if fmt.get("source") else ""))
+    if template := fmt.get("fetch_template"):
+        return (f"error: {fmt['id']} needs {', '.join(fmt['missing'])}. "
+                f"Get the Springer Nature template with `scriptorium template {template} --fetch`.")
     packages = " ".join(dict.fromkeys(TEXLIVE.get(f, Path(f).stem) for f in fmt["missing"]))
     return (f"error: {fmt['id']} needs {', '.join(fmt['missing'])}, which this computer's LaTeX does not have. "
             "Scriptorium installs nothing into your LaTeX: add it yourself (with TeX Live or TinyTeX, "
@@ -879,7 +924,8 @@ def _escape_entry(entry: str) -> tuple[str, list[str], dict[str, str]]:
     return entry[:opener] + ",".join(fields) + entry[-1], escaped, values
 
 
-def clean_bib(text: str, cited: set[str] | None = None, private: bool = False) -> tuple[str, dict]:
+def clean_bib(text: str, cited: set[str] | None = None, private: bool = False, *,
+              undated_misc: bool = False) -> tuple[str, dict]:
     """The .bib with only what BibTeX should read: its entries, @string and @preamble.
     Loose text and @comment go (BibTeX trips over an `@` in them). With `cited`, only
     the entries with those keys are kept (`*` for all), and any they cross-reference;
@@ -921,6 +967,11 @@ def clean_bib(text: str, cited: set[str] | None = None, private: bool = False) -
                     report["fields"][name] = report["fields"].get(name, 0) + 1
             if p["closed"]:
                 body, escaped, values = _escape_entry(body)
+                # Basic Springer prints ???? and warns for undated software/web resources.
+                # Mark the absence of a date explicitly, without inventing a publication year.
+                if undated_misc and p["type"] == "misc" and not {"year", "date", "crossref"} & values.keys():
+                    body = body[:-1].rstrip().rstrip(",") + ",\n  year = {n.d.}\n" + body[-1]
+                    report.setdefault("undated", []).append(p["key"])
                 if escaped:
                     report["escaped"][p["key"]] = escaped
                 if any(c in values.get("doi", "") for c in TEXT_ESCAPE) or re.search(r"\\doi\s*\{", body):
@@ -946,20 +997,95 @@ def templates_dir() -> Path:
 
 
 def template_main(name: str, folder: Path | None = None) -> Path | None:
-    """The main .tex of a template in `folder` (the copy kept on this computer unless
-    another is named), known by a line only it has. None when it is not there."""
+    """Find the template by its class filename or the identifying line in its main .tex."""
     folder = templates_dir() / name if folder is None else folder
     if not folder.is_dir():
         return None
+    if marker := TEMPLATES[name].get("marker_file"):
+        return next((p for p in sorted(folder.rglob(marker)) if p.is_file()), None)
     for tex in sorted(folder.rglob("*.tex"), key=lambda p: (len(p.parts), p.name)):
         if TEMPLATES[name]["marker"] in tex.read_text(errors="replace", encoding="utf-8"):
             return tex
     return None
 
 
+# Class option -> filename requested by the class (including its capitalisation).
+SPRINGER_STYLES = {s: s for s in ("sn-basic", "sn-vancouver-num", "sn-vancouver-ay", "sn-mathphys-num",
+                                   "sn-mathphys-ay", "sn-nature", "sn-chicago")}
+SPRINGER_STYLES.update({"sn-apa": "sn-apacite", "sn-aps": "sn-APS"})
+
+
+def springer_files(style: str) -> dict[str, Path | None]:
+    """The two files to stage, first from installed TeX, then the kept template.
+    The final package-data location lets a future distribution add them as data."""
+    env = texdiff.tex_env()
+    kpse = texdiff.which("kpsewhich", env)
+    found = {}
+    for name in ("sn-jnl.cls", SPRINGER_STYLES[style] + ".bst"):
+        path = None
+        if kpse:
+            for filename in dict.fromkeys((name, name.lower())):
+                result = subprocess.run([kpse, filename], capture_output=True, text=True, env=env)
+                if result.returncode == 0 and result.stdout.strip():
+                    path = Path(result.stdout.strip())
+                    break
+        if not path or not path.is_file():
+            path = next((p for root in (templates_dir(), kitconfig.PACKAGE_DATA / "templates")
+                         for sub in ("", "bst") for filename in (name, name.lower())
+                         if (p := root / "sn-article" / sub / filename).is_file()), None)
+        found[name] = path
+    return found
+
+
+def _publisher_download_links(spec: dict):
+    """Template links on the publisher's support page if the recorded link moved."""
+    original = urllib.parse.urlsplit(spec["url"])
+    with urllib.request.urlopen(spec["support"], timeout=30) as response:
+        page = response.read().decode("utf-8", errors="replace")
+    anchors = r"""<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"""
+    for href, label in re.findall(anchors, page, re.I | re.S):
+        url = urllib.parse.urljoin(spec["support"], html.unescape(href))
+        link = urllib.parse.urlsplit(url)
+        same_origin = (link.scheme, link.netloc) == (original.scheme, original.netloc)
+        publisher = link.scheme == "https" and (link.hostname or "").endswith((".springernature.io", ".springernature.com"))
+        if url != spec["url"] and (same_origin or publisher) and ("template" in label.lower() or url.endswith(".zip")):
+            yield url
+
+
+def fetch_template(name: str) -> dict:
+    """Keep a publisher template only on an explicit CLI or RPC fetch request."""
+    spec = TEMPLATES.get(name)
+    if not spec or "url" not in spec:
+        raise SystemExit(f"error: there is no template download configured for {name!r}")
+
+    with tempfile.TemporaryDirectory(prefix="scriptorium-fetch-") as tmp:
+        archive = Path(tmp) / "template.zip"
+
+        def download(url: str) -> dict:
+            with urllib.request.urlopen(url, timeout=60) as response, archive.open("wb") as dest:
+                shutil.copyfileobj(response, dest)
+            return {"name": name, "folder": str(keep_template(name, archive))}
+
+        try:
+            return download(spec["url"])
+        except (OSError, SystemExit, zipfile.BadZipFile):
+            pass
+        try:
+            for url in _publisher_download_links(spec):
+                try:
+                    return download(url)
+                except (OSError, SystemExit, zipfile.BadZipFile):
+                    continue
+        except OSError:
+            pass
+    raise SystemExit(f"error: the template could not be downloaded. {template_help(name)}")
+
+
 def template_help(name: str) -> str:
     """Where a template comes from, and how to hand it to Scriptorium."""
-    return (f"{TEMPLATES[name]['get']}\nThen: scriptorium template {name} FOLDER-OR-ZIP   "
+    spec = TEMPLATES[name]
+    get = spec.get("get") or f"Download the article template from {spec['support']}."
+    return (f"{get}\nThen: scriptorium template {name} FOLDER-OR-ZIP   "
             f"(a copy is kept in {templates_dir() / name})")
 
 
@@ -968,7 +1094,7 @@ def template_artwork(name: str) -> dict[str, Path]:
     picture has there (without its extension); nothing when the template is not here."""
     main = template_main(name)
     folder = main.parent / "head_foot" if main else None
-    if not (folder and folder.is_dir()):
+    if not (folder and folder.is_dir()) or "artwork" not in TEMPLATES[name]:
         return {}
     used = TEMPLATES[name]["artwork"]
     found: dict[str, Path] = {}
@@ -997,11 +1123,28 @@ def keep_template(name: str, source: Path | str) -> Path:
             raise SystemExit(f"error: {source} is neither a folder nor a .zip")
         main = template_main(name, folder)
         if not main:
+            if marker := TEMPLATES[name].get("marker_file"):
+                raise SystemExit(f"error: {source} does not contain {marker}. {template_help(name)}")
             raise SystemExit(f"error: {source} does not hold {TEMPLATES[name]['name']}: no .tex in it has the "
                              f"line {TEMPLATES[name]['marker']}\n{template_help(name)}")
-        unlink_or_rmtree(dest)
+        if main.parent.resolve() == dest.resolve():
+            return dest
+        if dest.resolve().is_relative_to(main.parent.resolve()):
+            raise SystemExit("error: choose the template folder itself, outside the settings folder")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(main.parent, dest)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as staging:
+            copy = Path(staging) / "new"
+            backup = Path(staging) / "previous"
+            shutil.copytree(main.parent, copy)
+            with PREPARING:
+                if dest.exists():
+                    dest.rename(backup)
+                try:
+                    copy.rename(dest)
+                except OSError:
+                    if backup.exists():
+                        backup.rename(dest)
+                    raise
     return dest
 
 
@@ -1058,7 +1201,7 @@ def prepare(folder: Path | str, format: str, cfg: dict | None = None, layout: st
               "folder": str(folder), "documents": documents, "written": [], "notes": [], "missing": []}
     if fmt["id"] == PREPRINT:
         return result
-    if fmt.get("problem"):
+    if fmt.get("problem") or fmt.get("fetch_template"):
         raise SystemExit(cannot_render(fmt))
 
     prof = journals(cfg)[fmt["journal"]]
@@ -1136,7 +1279,14 @@ def _rsc_meta(fmt: dict, prof: dict, role: str, manuscript: str, said: dict) -> 
             **({"fontfamily": "mathptmx"} if said["fonts"].get("times") else {})}
 
 
-KIND_META = {"achemso": _achemso_meta, "rsc": _rsc_meta}
+def _springer_meta(fmt: dict, prof: dict, role: str, manuscript: str, said: dict) -> dict:
+    spec = prof["format"]
+    return {"scriptorium": {"two-column": role != "si" and fmt["layout"] == "journal", "plain-cite": "citep"},
+            "scriptorium-springer": {"style": spec["reference_style"], "numbered": spec.get("numbered", False),
+                                    "review": role != "si" and fmt["layout"] == "submission"}}
+
+
+KIND_META = {"achemso": _achemso_meta, "rsc": _rsc_meta, "springer": _springer_meta}
 
 
 # The entry functions in rsc.bst print note for misc (also its default.type), and
@@ -1192,7 +1342,7 @@ def _prepared_bibs(folder: Path, here: Path, made: Path, copies: dict, style: st
             while dest in used or dest == bib:
                 number += 1
                 dest = made / f"{number}-{bib.name}"
-            safe, report = clean_bib(bib.read_text(errors="replace", encoding="utf-8"))
+            safe, report = clean_bib(bib.read_text(errors="replace", encoding="utf-8"), undated_misc=style == "sn-basic")
             dest.unlink(missing_ok=True)   # a previous preparation can be a link in a shadow
             dest.write_text(safe, encoding="utf-8")
             copies[bib] = dest, report
@@ -1283,6 +1433,13 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
     result["written"].append(ext.relative_to(folder).as_posix())
     said: dict = {"has_si": any(role == "si" for _, (_, role) in documents)}
     doc_dir = (folder / documents[0][0]["path"]).parent
+    resources = {}
+    if spec["kind"] == "springer":
+        for filename, path in springer_files(spec["reference_style"]).items():
+            if path is None:
+                raise SystemExit(f"error: missing {filename}. Run `scriptorium template sn-article --fetch`.")
+            shutil.copyfile(path, ext / filename)
+            resources[filename] = (ext / filename).relative_to(folder).as_posix()
     if spec["kind"] == "rsc":
         # as LaTeX and BibTeX will ask for them: from the document's folder
         said["style"] = Path(os.path.relpath(ext / "rsc" / "rsc", doc_dir)).as_posix()
@@ -1302,7 +1459,11 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
         here = folder / entry["path"]
         meta = KIND_META[spec["kind"]](fmt, prof, role, manuscript, said)
         entry["own"] = False
-        bibs, entry["reference_notes"], literal_doi = _prepared_bibs(folder, here, made, copies, spec["kind"])
+        if resources:
+            entry["template_files"] = resources
+        style = spec["reference_style"] if resources else spec["kind"]
+        bst = ext / (SPRINGER_STYLES[style] + ".bst") if resources else None
+        bibs, entry["reference_notes"], literal_doi = _prepared_bibs(folder, here, made, copies, style, bst)
         if note := _reference_note(entry):
             result["notes"].append(note)
         meta["scriptorium"]["column-cm"] = (prof.get("figure") or {}).get("single_column_cm", 8.46)
@@ -1326,7 +1487,15 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
         entry["tex_args"] = ["--to", f"{kind['extension']}-latex", *common]
         if role == "manuscript":
             result["notes"] += author_notes(folder, here)
-            if not _front_matter(here).get("graphical-abstract"):
+            front = _front_matter(here)
+            rules = prof.get("journal_guidelines") or {}
+            if limit := rules.get("abstract_max_words"):
+                result["notes"].append(f"Abstract: {len(str(front.get('abstract', '')).split())} words "
+                                       f"in the source (limit {limit}).")
+            if bounds := rules.get("keyword_range"):
+                result["notes"].append(f"Keywords: {len(_listed(front.get('keywords')))} "
+                                       f"(requested range {bounds[0]} to {bounds[1]}).")
+            if not front.get("graphical-abstract") and spec["kind"] != "springer":
                 result["notes"].append("no `graphical-abstract:` in the manuscript's front matter, so there is no "
                                        "graphic for the table of contents")
         refs = section_references(here) if not meta["number-sections"] else 0
@@ -1335,6 +1504,10 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
                                    f"(@sec-...) {'are' if refs != 1 else 'is'} written by name (\"the Methods "
                                    f"section\"), because {prof.get('short_name') or fmt['journal']} does not "
                                    "number its sections")
+    for _, report in copies.values():
+        if report.get("undated"):
+            result["notes"].append("The Basic Springer reference list uses n.d. for undated resources: "
+                                   + ", ".join(report["undated"]))
     if result["missing"]:
         result["notes"].append("this computer's LaTeX lacks " + ", ".join(result["missing"])
                                + ": the render will fail until it is installed")
@@ -1556,7 +1729,7 @@ def graphic_labels(tex: str, prefix: str = "") -> dict[int, str]:
 
 
 def collect(tex_path: Path, doc_dir: Path, dest: Path, *, si: bool = False,
-            submission_format: str | None = None) -> dict:
+            submission_format: str | None = None, template_files: dict | None = None) -> dict:
     """Write into `dest` the LaTeX at `tex_path` and everything it reads, side by side:
     its figures, its bibliography, and the style files and artwork of a publisher's
     template, under plain file names, with the LaTeX changed to ask for them by those
@@ -1569,6 +1742,10 @@ def collect(tex_path: Path, doc_dir: Path, dest: Path, *, si: bool = False,
     names: dict[str, Path] = {}
     figures: list[dict] = []
     support: list[str] = []
+
+    for name, source in (template_files or {}).items():
+        shutil.copyfile(source, dest / name)
+        support.append(name)
 
     def plain_name(source: Path) -> str:
         name = source.name
@@ -1816,7 +1993,8 @@ def render(format: str, out: Path | str | None = None, *, layout: str | None = N
             if tex and not doc["own"]:
                 # a folder each: the manuscript and the SI cite different entries of one .bib
                 stem = Path(doc["path"]).stem
-                got = collect(made, (shadow / doc["path"]).parent, out / stem, si=doc["role"] == "si")
+                got = collect(made, (shadow / doc["path"]).parent, out / stem, si=doc["role"] == "si",
+                              template_files={k: shadow / v for k, v in doc.get("template_files", {}).items()})
                 files += [f"{stem}/{name}" for name in (got["tex"], *(f["name"] for f in got["figures"]),
                                                         *(b["name"] for b in got["bibs"]), *got["support"])]
             else:
@@ -2203,8 +2381,13 @@ def export(journal: str | None, out: Path | str, *, layout: str | None = None, c
                                     if best else ""))
             stage = Path(tmp) / f"stage-{doc['role']}"
             got = collect(made, (shadow / doc["path"]).parent, stage, si=doc["role"] == "si",
-                          submission_format=wanted)
+                          submission_format=wanted,
+                          template_files={k: shadow / v for k, v in doc.get("template_files", {}).items()})
             staged[doc["role"]] = {**got, "dir": stage, "stem": Path(got["tex"]).stem}
+            if doc.get("template_files"):
+                staged[doc["role"]]["support_labels"] = {
+                    name: "Springer Nature’s document class" if name.endswith(".cls") else "Springer Nature’s reference style"
+                    for name in doc["template_files"]}
             if best and theirs.exists():
                 kept = Path(shutil.copyfile(theirs, Path(tmp) / f"quarto-{theirs.name}"))
                 staged[doc["role"]].update(quarto_pdf=kept, engine=pdf_engine(kept),
@@ -2258,6 +2441,7 @@ def export(journal: str | None, out: Path | str, *, layout: str | None = None, c
             f"Whether the journal's own system compiles this LaTeX. It compiled here with {layout_says['with']} "
             "and this computer's TeX distribution.",
             *kind["unverified"],
+            *(prof.get("journal_guidelines") or {}).get("unchecked", []),
             *(["The Supporting Information as LaTeX: it is here as the PDF Quarto built."]
               if best and staged.get("si") else []),
             "The prose: TODO notes, placeholder keywords and the like are sent as they are.",
@@ -2294,6 +2478,10 @@ def cmd_formats(a) -> int:
     width = max(18, *(len(f["id"]) + 1 for f in listed))
     for f in listed:
         mark = "*" if f["own"] else " "
+        if f.get("fetch_template"):
+            print(f"{mark} {f['id'].ljust(width)} {f['label']}, {f['detail']} "
+                  f"[needs {', '.join(f['missing'])}; run `scriptorium template {f['fetch_template']} --fetch`]")
+            continue
         print(f"{mark} {f['id'].ljust(width)} {f['label'] + ', ' if f['journal'] else ''}{f['detail']}"
               + ("" if f["available"] or f.get("problem") else f"   [needs {', '.join(f['missing'])}]"))
     mine = cfg.get("journal")
@@ -2304,10 +2492,17 @@ def cmd_formats(a) -> int:
 
 
 def cmd_template(a) -> int:
+    if a.fetch:
+        if a.source or not a.name:
+            raise SystemExit("error: use scriptorium template NAME --fetch")
+        print("kept template in " + fetch_template(a.name)["folder"])
+        return 0
     if a.source:
         kept = keep_template(a.name, a.source)
-        found = template_artwork(a.name)
         print(f"kept {TEMPLATES[a.name]['name']} in {kept}")
+        if "artwork" not in TEMPLATES[a.name]:
+            return 0
+        found = template_artwork(a.name)
         print("  its artwork will be used: " + (", ".join(sorted(found)) if found else "none was found in a "
                                                  "head_foot folder, so nothing changes"))
         return 0
@@ -2315,7 +2510,8 @@ def cmd_template(a) -> int:
         if name not in TEMPLATES:
             raise SystemExit(f"error: no template {name!r}; there are: {', '.join(TEMPLATES)}")
         there = template_main(name)
-        users = [key for key, prof in journals().items() if KINDS[prof["format"]["kind"]].get("artwork") == name]
+        users = [key for key, prof in journals().items()
+                 if any(KINDS[prof["format"]["kind"]].get(field) == name for field in ("artwork", "template"))]
         print(f"{name}: {TEMPLATES[name]['name']} (for: {', '.join(users)})")
         print(f"  used for {TEMPLATES[name]['used_for']}")
         print(f"  {'kept in ' + str(there.parent) if there else 'not on this computer'}")
@@ -2358,6 +2554,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
                                         "comes from, and keeping a copy of one you downloaded")
     p.add_argument("name", nargs="?", help="a template: " + ", ".join(TEMPLATES))
     p.add_argument("source", nargs="?", help="the folder or .zip you downloaded, to keep a copy of")
+    p.add_argument("--fetch", action="store_true", help="download and keep the publisher template")
     p.set_defaults(fn=cmd_template)
     p = sub.add_parser("render", help="render the paper in one format, outside its tracked files")
     p.add_argument("--format", required=True, help="an id from `scriptorium formats`, or a journal (jctc)")

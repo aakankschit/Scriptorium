@@ -62,7 +62,10 @@ journal:
     Generic preprint (no journal yet): generic
     Royal Society of Chemistry: rsc
     American Chemical Society: acs
+    BioMed Central: bmc
+    Springer Nature: springer
     Digital Discovery: dd
+    Journal of Cheminformatics: jcheminf
     Journal of Chemical Information and Modeling: jcim
     Journal of Chemical Theory and Computation: jctc
   default: generic
@@ -135,10 +138,10 @@ csl:
 # (the tests check).
 journal_family:
   type: str
-  default: "[% if journal == 'dd' %]rsc[% elif journal in ['jcim', 'jctc'] %]acs[% else %][[ journal ]][% endif %]"
+  default: "[% if journal == 'jcheminf' %]bmc[% elif journal == 'dd' %]rsc[% elif journal in ['jcim', 'jctc'] %]acs[% else %][[ journal ]][% endif %]"
   when: false
 
 journal_full_name:
   type: str
-  default: "[% if journal == 'dd' %]Digital Discovery[% elif journal == 'jcim' %]Journal of Chemical Information and Modeling[% elif journal == 'jctc' %]Journal of Chemical Theory and Computation[% endif %]"
+  default: "[% if journal == 'jcheminf' %]Journal of Cheminformatics[% elif journal == 'dd' %]Digital Discovery[% elif journal == 'jcim' %]Journal of Chemical Information and Modeling[% elif journal == 'jctc' %]Journal of Chemical Theory and Computation[% endif %]"
   when: false
