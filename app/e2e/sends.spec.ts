@@ -66,6 +66,25 @@ test('preview, save a version, and prepare PDF, Word and private Google copies',
     await menu(running.app, 'who-has-what')
     await expect(page.getByText('Revised manuscript and SI', { exact: false }).first()).toBeVisible()
     await capture(page, 'status')
+
+    appendFileSync(path.join(paper, 'sections/_results.qmd'), '\nWe repeated the analysis on a second panel.\n')
+    const row = page.getByRole('dialog', { name: 'Who Has What' }).locator('section').filter({ hasText: 'Willem Jespers' })
+    await row.getByRole('button', { name: 'Send them the latest…' }).click()
+    await dialog.getByLabel('Ada Smith (AS)').check()
+    await dialog.getByLabel('Diff for AS').uncheck()
+    await dialog.getByRole('button', { name: 'Preview' }).click()
+    await expect(dialog.getByText('Diff since ' + entry.tag)).toBeVisible()
+    await dialog.getByLabel('Send with +dirty stamp').check()
+    await dialog.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(dialog.getByText('Version recorded', { exact: true })).toBeVisible({ timeout: 120_000 })
+    const second = JSON.parse(readFileSync(path.join(paper, 'reviews/sends.json'), 'utf8')).sends[1]
+    expect(second.dirty).toBe(true)
+    expect(second.tag).toBeNull()
+    expect(Object.keys(second.diffs)).toEqual(['WJ'])
+    expect(second.diffs.WJ.since).toBe(entry.id)
+    if (process.env.SCRIPTORIUM_SEND_SHOTS) {
+      copyFileSync(path.join(paper, 'reviews', second.dir, second.diffs.WJ.pdf), path.join(process.env.SCRIPTORIUM_SEND_SHOTS, 'diff.pdf'))
+    }
   } finally {
     await quit(running)
   }
