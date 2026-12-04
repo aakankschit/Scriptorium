@@ -1,6 +1,16 @@
 # Scriptorium installer verification
 
-## Integrated build on macOS
+## Saved-settings upgrade and existing-paper check on macOS
+
+The rebuilt Apple silicon DMG is **598,531,361 bytes**, SHA-256 `4be91f3f4248fc0b99b2bbfbcc41d04567b9b6e33bb4a8d37bbee9f07f44a009`. The signed app occupies about 1.8 GB on disk and the separate writable TeX tree starts at about 0.32 GB. Deep signature verification passed.
+
+- With a copy of the previous settings and a normal login PATH, Setup reported all six tools as bundled. A subsequent explicit selection of the old backend command survived restart.
+- On an existing manuscript the packaged app rendered HTML, a 30-page preprint, its own 20-page RSC extension and the built-in 17-page Digital Discovery layout. Bundled Quarto installed the missing `extsizes` package into the app-owned TeX tree.
+- The paper contained figures placed from files. A temporary figure cell displayed a manuscript figure using the paper’s configured conda Python 3.12.12. The managed Python directory remained absent.
+- History exported a 53-page comparison of the manuscript and supporting information. Page one carried the comparison legend and page 22 showed a deletion in red. The original PDFs retained their sizes, modification times and hashes, and the worktree finished clean.
+- Native Windows execution and first launch of a browser-downloaded Mac copy still await verification.
+
+## Earlier integrated build on macOS
 
 The combined Scriptorium 0.3.0 Apple silicon DMG is **598,532,897 bytes**. SHA-256 is `9f6866ac0b7d7d42248357b1f0d3f1807a39fcaebb05e22ea62135b65ebfeb68`. Its manifest’s toolchain ID is `6cd768a38a878824e866020cecc1f03870f53b7950e670ab31cfd99102e96e7c`.
 
