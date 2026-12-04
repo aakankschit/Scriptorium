@@ -6,7 +6,7 @@ import type { HistoryFile, Layer, TimelineEntry } from '@shared/types'
 import { compareWith } from '../history'
 import { shortcut, terminalName } from '../lib/platform'
 import { revealComment } from '../reviews'
-import { useStore } from '../store'
+import { set, useStore } from '../store'
 import {
   cancelPicker,
   cancelPush,
@@ -58,7 +58,7 @@ function useEscape(open: boolean, close: () => void): void {
   }, [open, close])
 }
 
-function Dialog({ label, title, close, wide, children, foot }: { label: string; title: string; close: () => void; wide?: boolean; children: React.ReactNode; foot: React.ReactNode }) {
+export function Dialog({ label, title, close, wide, children, foot }: { label: string; title: string; close: () => void; wide?: boolean; children: React.ReactNode; foot: React.ReactNode }) {
   const box = useDialogFocus(true)
   useEscape(true, close)
   return (
@@ -545,6 +545,7 @@ export function HistorySection() {
                   Save…
                 </button>
               </div>
+              <button className="chip-button" onClick={() => set({ sendView: 'send', sendTo: null })}>Send a Version…</button>
               {!timeline.length && <div className="side-empty">{scope === 'file' ? 'Nothing in the history has changed this file.' : 'No history yet.'}</div>}
               {shown.map((e) => {
                 const key = e.kind + e.rev + e.time

@@ -1245,6 +1245,8 @@ export type MenuAction =
   | 'toggle-margin'
   | 'toggle-log'
   | 'locate-comments'
+  | 'send-version'
+  | 'who-has-what'
   | 'import-review'
   | 'show-reply'
   | 'update-reply'

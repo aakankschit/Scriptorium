@@ -23,7 +23,11 @@ function Form() {
   const reviewsDir = useStore((s) => s.info?.reviews_dir ?? 'reviews')
   const [sourcePath, setSourcePath] = useState('')
   const [checked, setChecked] = useState<{ input: string; result?: ReviewInspect; error?: string } | null>(null)
-  const [edits, setEdits] = useState<Partial<ReviewFields>>({})
+  const [edits, setEdits] = useState<Partial<ReviewFields>>(() => {
+    const person = get().importReviewer
+    return person ? { coauthor: person.initials, initials: person.initials, reviewer: person.name } : {}
+  })
+  const preset = useStore(s => s.importReviewer)
   const [dragging, setDragging] = useState(false)
   const [force, setForce] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -55,7 +59,7 @@ function Form() {
   }, [paths, sourcePath])
 
   function close(): void {
-    if (!importing) set({ importReviewOpen: false })
+    if (!importing) set({ importReviewOpen: false, importReviewer: null })
   }
 
   function setSource(value: string): void {
@@ -124,7 +128,7 @@ function Form() {
       if (!samePaper()) return
       const result = await api.backendCall<ReviewIntakeResult>('review.intake', reviewIntakePayload(inspection, fields, target.round, force))
       if (!samePaper()) return
-      set({ importReviewOpen: false })
+      set({ importReviewOpen: false, importReviewer: null })
       await loadReviews(result.prefix)
       if (!samePaper()) return
       setLayout({ marginOpen: true })
@@ -155,6 +159,7 @@ function Form() {
         </header>
         <form onSubmit={(e) => { e.preventDefault(); void run() }}>
           <fieldset className="dialog-body import-review-form" disabled={importing}>
+            {preset && !inspection && <strong>Comments from {preset.name} ({preset.initials})</strong>}
             <div className={'review-dropzone' + (dragging ? ' dragging' : '')} onDrop={drop}
               onDragOver={(e) => { e.preventDefault(); if (!importing) setDragging(true) }}
               onDragLeave={(e) => {
