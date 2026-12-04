@@ -310,13 +310,20 @@ export interface ReviewInspect {
   }
 }
 
+export interface SentDocs {
+  send: string
+  initials: string
+  name: string
+  documents: string[]
+}
+
 export interface ReviewIntakeResult {
   prefix: string
   folder: string
   reviewer: string
   initials: string
   round: number
-  source: ReviewInspect['source']
+  source: ReviewInspect['source'] | 'gdoc'
   total: number
   anchored: number
   needs_review: number
@@ -1248,6 +1255,7 @@ export type MenuAction =
   | 'locate-comments'
   | 'send-version'
   | 'who-has-what'
+  | 'update-template'
   | 'import-review'
   | 'show-reply'
   | 'update-reply'

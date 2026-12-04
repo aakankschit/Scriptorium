@@ -1,3 +1,4 @@
+import { TemplateDialog } from './components/TemplateDialog'
 import { Setup } from "./components/Setup"
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { boot, openPaper, pickPaper, setLayout } from './actions'
@@ -232,6 +233,7 @@ export function App() {
           {citing && <CitePalette />}
           <SendWindows />
           <ImportReviewDialog />
+          <TemplateDialog />
         </>
       )}
       <NewPaper />

@@ -284,3 +284,48 @@ def test_record_commit_keeps_numeric_shas_as_strings(tmp_path, monkeypatch, git_
     answers = yaml.safe_load((paper / ".copier-answers.yml").read_text())
     assert answers["_commit"] == "6495072"
     assert isinstance(answers["_commit"], str)
+
+
+@needs_git
+def test_template_update_rpc_previews_dirty_paper_and_saves_version(tmp_path, monkeypatch, git_identity):
+    from scriptorium import server
+
+    tpl = make_template_repo(tmp_path)
+    paper = tmp_path / "paper"
+    assert new(paper, template=tpl, git=True) == 0
+    agents = paper / "AGENTS.md"
+    agents.write_text(agents.read_text().replace("## Layout", "## My layout"))
+    modified = agents.read_bytes()
+    t = tpl / "src/scriptorium/data/template"
+    upstream = t / "AGENTS.md.jinja"
+    upstream.write_text(upstream.read_text().replace("## Layout", "## Template layout"))
+    (t / "NEW.md").write_text("Added by template\n")
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-qm", "v2")
+    monkeypatch.chdir(paper)
+    plan = server.template_preview({})
+    assert "NEW.md" in plan["files"] and "AGENTS.md" in plan["conflicts"]
+    assert agents.read_bytes() == modified and not (paper / "NEW.md").exists()
+    (paper / "my-notes.md").write_text("A new edit\n")
+    with pytest.raises(SystemExit, match="changed since"):
+        server.template_apply(plan)
+    edited = "An unsaved note from the editor.\n"
+    plan = server.template_preview({"buffers": {"my-notes.md": edited}})
+    assert (paper / "my-notes.md").read_text() == "A new edit\n"
+    (paper / "my-notes.md").write_text(edited)
+    result = server.template_apply(plan)
+    with pytest.raises(SystemExit, match="Preview the template update"):
+        server.template_apply(plan)
+    assert "AGENTS.md" in result["conflicts"] and (paper / "NEW.md").is_file()
+    assert git(paper, "show", "HEAD:my-notes.md") == edited.strip()
+    assert git(paper, "show", "HEAD:AGENTS.md") == modified.decode().strip()
+
+
+def test_wheel_template_update_window_reports_missing_history(tmp_path, monkeypatch):
+    from scriptorium import server
+
+    paper = tmp_path / "paper"
+    assert new(paper) == 0
+    monkeypatch.chdir(paper)
+    with pytest.raises(SystemExit, match="no Git history.*_src_path.*_commit"):
+        server.template_preview({})

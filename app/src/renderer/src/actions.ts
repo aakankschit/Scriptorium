@@ -116,7 +116,7 @@ let openSeq = 0
 export async function openPaper(folder: string): Promise<void> {
   const seq = ++openSeq
   const reopening = get().phase === 'ready' && get().info?.repo === folder
-  set({ phase: 'opening', openError: null, initOpen: false, importReviewOpen: false, sendView: null, sendTo: null, importReviewer: null })
+  set({ phase: 'opening', openError: null, initOpen: false, templateOpen: false, importReviewOpen: false, sendView: null, sendTo: null, importReviewer: null })
   try {
     const opened = await api.openPaper(folder)
     if (seq !== openSeq) return
@@ -493,6 +493,9 @@ async function onMenu(action: MenuAction): Promise<void> {
     case 'send-version':
     case 'who-has-what':
       if (phase === 'ready') set({ sendView: action === 'send-version' ? 'send' : 'status', sendTo: null })
+      break
+    case 'update-template':
+      if (phase === 'ready') set({ templateOpen: true })
       break
     case 'import-review':
       if (phase === 'ready') set({ importReviewOpen: true })

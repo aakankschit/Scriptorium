@@ -79,6 +79,7 @@ export interface AppState {
   sendView: 'send' | 'status' | null
   sendTo: string | null
   importReviewer: { initials: string; name: string } | null
+  templateOpen: boolean
   importReviewOpen: boolean
   rounds: ReviewRound[]
   comments: ReviewComment[]
@@ -280,6 +281,7 @@ export const useStore = create<AppState>(() => ({
   savedAt: {},
   cursor: null,
   sendView: null, sendTo: null, importReviewer: null,
+  templateOpen: false,
   importReviewOpen: false,
   rounds: [],
   comments: [],

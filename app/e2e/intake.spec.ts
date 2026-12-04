@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { launch, makePaper, menu, quit, REPO_DIR } from './helpers'
+import { launch, makePaper, menu, quit, REPO_DIR, shot } from './helpers'
 
 const INTRO = 'sections/_introduction.qmd'
 const NOTE = 'Could you define ultralarge here?'
@@ -63,6 +63,25 @@ test('imports an annotated PDF from outside the paper and reveals its live comme
     await expect(page.locator('.margin .card[data-comment="WJ1.01"]')).toContainText(NOTE)
     await expect(page.locator('.cm-comment-selected')).toContainText('Ultralarge libraries')
     await expect(page.locator('.status-notice')).toContainText('Imported 1 comment as WJ1 (1 anchored).')
+
+    await menu(running.app, 'show-reply')
+    const response = 'We now define an ultralarge library as one containing at least a billion products.'
+    await page.locator('.reply').getByLabel('Response to WJ1.01').fill(response)
+    await page.getByRole('button', { name: 'Export reply…' }).click()
+    const exported = page.getByRole('dialog', { name: 'Export reply' })
+    for (const file of ['response.docx', 'response.md', 'replied.pdf']) {
+      await expect(exported.getByText(file, { exact: true })).toBeVisible()
+      expect(existsSync(path.join(round, file))).toBe(true)
+      if (process.env.SCRIPTORIUM_SHOTS) {
+        mkdirSync(process.env.SCRIPTORIUM_SHOTS, { recursive: true })
+        copyFileSync(path.join(round, file), path.join(process.env.SCRIPTORIUM_SHOTS, file))
+      }
+    }
+    expect(readFileSync(path.join(round, 'response.md'), 'utf8')).toContain(response)
+    await exported.getByRole('button', { name: 'Reveal' }).first().click()
+    await exported.getByRole('button', { name: 'Open' }).first().click()
+    await shot(running, 'reply-export')
+    await exported.getByRole('button', { name: 'Done' }).click()
 
     await page.getByRole('button', { name: 'Import…', exact: true }).click()
     await dialog.locator('input[name="sourcePath"]').fill(source)

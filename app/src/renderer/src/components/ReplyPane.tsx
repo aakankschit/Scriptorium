@@ -1,3 +1,4 @@
+import { ReplyExport } from './ReplyExport'
 import { ReplyFlag } from './HistoryParts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { COMMENT_STATUSES, SHARE_ROLES, type ReplyAccess, type ReplyRound, type ReplyRow, type ReplyThread, type ShareRole } from '@shared/types'
@@ -804,6 +805,7 @@ export function ReplyPane() {
           ]}
           onChange={setReplyShow}
         />
+        <ReplyExport round={round.prefix} key={round.prefix} />
         {round.doc && (
           <div className="reply-actions">
             <button className="chip-button" title="Open the Doc in your browser" onClick={() => openDoc(round.prefix)}>
