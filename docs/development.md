@@ -143,4 +143,4 @@ Inside `app/`:
 | `src/renderer/` | The window: React components, the editor, the store |
 | `src/shared/` | Types, the JSON-RPC client, and the text matching behind scroll sync |
 
-Settings are kept in `~/Library/Application Support/Scriptorium/settings.json` on macOS and `%APPDATA%\Scriptorium\settings.json` on Windows. An empty `backendCommand` selects the bundled backend when available and falls back to `scriptorium` on PATH.
+Settings are kept in `~/Library/Application Support/Scriptorium/settings.json` on macOS and `%APPDATA%\Scriptorium\settings.json` on Windows. An empty `backendOverride` selects the bundled backend when available and falls back to `scriptorium` on PATH.

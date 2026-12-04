@@ -84,7 +84,7 @@ const versions = new Map<string, Promise<string | undefined>>()
 function readBundledVersions(tools: ReturnType<typeof resolveToolchain>) {
   for (const row of tools.rows) {
     if (row.source !== 'bundled' || row.version) continue
-    const backend = row.key === 'backendCommand'
+    const backend = row.key === 'backendOverride'
     if (!backend && row.key !== 'lfsPath') continue
     const args = backend
       ? ['-I', '-B', '-c', 'from importlib.metadata import version; print(version("scriptorium"))']
@@ -105,7 +105,7 @@ function selectedTools(selection: Settings) {
     resources: app.isPackaged ? process.resourcesPath : undefined, vendor: path.join(__dirname, '../../vendor'),
     home: os.homedir(), platform: process.platform, arch: process.arch,
   })
-  if (tools.rows.some(row => row.override && row.key !== 'backendCommand')) {
+  if (tools.rows.some(row => row.override && row.key !== 'backendOverride')) {
     tools.env = applyToolAliases(tools.rows, tools.env, app.getPath('userData'))
   }
   return tools
@@ -649,7 +649,7 @@ function registerIpc(): void {
       })
       if (pick.canceled) return false
       file = pick.filePaths[0]
-      if (key === 'backendCommand') file = '"' + file + '"'
+      if (key === 'backendOverride') file = '"' + file + '"'
     }
     const tools = selectedTools({ ...settings.get(), [key]: file })
     settings.update({ [key]: file })

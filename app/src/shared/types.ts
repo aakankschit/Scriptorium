@@ -249,7 +249,7 @@ export interface NewPaperMade {
   commit: boolean
 }
 
-export type ToolKey = 'backendCommand' | 'quartoPath' | 'texBin' | 'uvPath' | 'gitPath' | 'lfsPath'
+export type ToolKey = 'backendOverride' | 'quartoPath' | 'texBin' | 'uvPath' | 'gitPath' | 'lfsPath'
 export interface ToolRow { key: ToolKey; label: string; source: 'bundled' | 'own' | 'missing'; path: string; version?: string; override: boolean }
 export interface SetupState { rows: ToolRow[]; progress: number | null; error: string | null }
 export interface NewPaperResult {
@@ -1212,7 +1212,7 @@ export interface Settings {
   uvPath: string
   gitPath: string
   lfsPath: string
-  backendCommand: string
+  backendOverride: string
   recent: string[]
   layout: Layout
   papers: Record<string, PaperMemory>

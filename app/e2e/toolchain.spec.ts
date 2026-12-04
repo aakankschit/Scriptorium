@@ -149,9 +149,9 @@ test('bundled tools precede the login PATH and an explicit backend takes precede
       const state = await running.page.evaluate(() => window.api.setup())
       for (const row of state.rows) {
         console.log(row.label, row.source, row.path)
-        expect(row.source).toBe(explicit && row.key === 'backendCommand' ? 'own' : 'bundled')
+        expect(row.source).toBe(explicit && row.key === 'backendOverride' ? 'own' : 'bundled')
       }
-      const backend = state.rows.find(row => row.key === 'backendCommand')!
+      const backend = state.rows.find(row => row.key === 'backendOverride')!
       const ps = execFileSync('/bin/ps', ['-Ao', 'command='], { encoding: 'utf8' })
       const serve = ps.split('\n').find(line => line.includes('serve --paper ' + paper) && line.includes(backend.path))
       console.log(serve)
@@ -164,7 +164,7 @@ test('bundled tools precede the login PATH and an explicit backend takes precede
         await shot(running, '08-login-pdf')
         if (process.env.SCRIPTORIUM_SHOTS) copyFileSync(rendered(running, 'manuscript.pdf'), path.join(process.env.SCRIPTORIUM_SHOTS, 'login.pdf'))
         expect(origin).toBe(state.rows.find(row => row.key === 'texBin')!.path)
-        await running.page.evaluate(() => window.api.updateSettings({ backendCommand: 'scriptorium' }))
+        await running.page.evaluate(() => window.api.updateSettings({ backendOverride: 'scriptorium' }))
       }
       await expect.poll(async () => (await running.page.evaluate(() => window.api.setup())).progress).toBe(null)
     } finally { await quit(running) }

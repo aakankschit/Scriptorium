@@ -33,7 +33,7 @@ export function resolveToolchain(settings: Settings, base: NodeJS.ProcessEnv, o:
   const texAvailable = !!(archive && existsSync(archive) && typeof manifest?.toolchainId === 'string' && manifest.toolchainId)
   function tool(key: ToolKey, label: string, name: string, bundled: string | undefined, version?: string): ToolRow {
     const setting = settings[key]?.trim()
-    const choice = key === 'backendCommand' ? splitCommand(setting || '')[0] : setting
+    const choice = key === 'backendOverride' ? splitCommand(setting || '')[0] : setting
     let source: ToolRow['source'] = 'missing'
     let location = choice || ''
     if (choice) {
@@ -57,7 +57,7 @@ export function resolveToolchain(settings: Settings, base: NodeJS.ProcessEnv, o:
     return row
   }
   const inRoot = (relative: string) => root && p.join(root, relative)
-  const backend = tool('backendCommand', 'Backend', 'scriptorium', inRoot(win ? 'python/python.exe' : 'python/bin/python3'))
+  const backend = tool('backendOverride', 'Backend', 'scriptorium', inRoot(win ? 'python/python.exe' : 'python/bin/python3'))
   // Quarto releases have shipped both a native Windows launcher and a .cmd launcher.
   const quartoExe = inRoot(win ? 'quarto/bin/quarto.exe' : 'quarto/bin/quarto')
   const quartoBundled = win && quartoExe && !find(quartoExe) ? inRoot('quarto/bin/quarto.cmd') : quartoExe
@@ -91,7 +91,7 @@ export function resolveToolchain(settings: Settings, base: NodeJS.ProcessEnv, o:
   if (latex.path) env.SCRIPTORIUM_TEX_BIN = latex.path
   if (latex.source === 'bundled') env.SCRIPTORIUM_TEX_OWNED = '1'
   else delete env.SCRIPTORIUM_TEX_OWNED
-  const args = splitCommand(settings.backendCommand.trim() || 'scriptorium')
+  const args = splitCommand(settings.backendOverride.trim() || 'scriptorium')
   const argv = backend.source === 'bundled' ? [backend.path, '-I', '-B', '-m', 'scriptorium'] : [backend.path || args[0], ...args.slice(1)]
   const preparation = latex.source === 'bundled' && archive && manifest ? { archive, tex, id: manifest.toolchainId } : null
   return { rows, argv, env, quarto: quarto.path, uv: uv.path, preparation }

@@ -435,7 +435,7 @@ export async function launch(paper: string | null, userData?: string, options: L
   if (!packagedPython && !options.google && !options.formats && !options.toolchain) {
     const settings = path.join(data, 'settings.json')
     const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
-    if (!saved.backendCommand || saved.backendCommand === 'scriptorium') writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: BACKEND_COMMAND }))
+    if (!(saved.backendOverride ?? saved.backendCommand) || (!('backendOverride' in saved) && saved.backendCommand === 'scriptorium')) writeFileSync(settings, JSON.stringify({ ...saved, backendOverride: BACKEND_COMMAND }))
   }
   const zotero = options.zotero ? await startZotero(path.join(data, 'zotero'), options.zotero) : null
   const google = path.join(data, 'google')
@@ -445,7 +445,7 @@ export async function launch(paper: string | null, userData?: string, options: L
     const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
     const python = packagedPython ? `"${packagedPython}" -I -B` : `uv run --project "${REPO_DIR}" python`
     const command = `${python} "${path.join(REPO_DIR, 'tests', 'serve_fake_google.py')}"`
-    writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: command }))
+    writeFileSync(settings, JSON.stringify({ ...saved, backendOverride: command }))
     if (!existsSync(path.join(google, 'control.json'))) googleControl({ google } as Running, {})
     if (options.google === 'out') writeFileSync(path.join(google, 'control.json'), JSON.stringify({ signed_in: false }))
   }
@@ -454,7 +454,7 @@ export async function launch(paper: string | null, userData?: string, options: L
     const settings = path.join(data, 'settings.json')
     const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
     const command = `uv run --project "${REPO_DIR}" python "${path.join(REPO_DIR, 'tests', 'serve_fake_formats.py')}"`
-    writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: command }))
+    writeFileSync(settings, JSON.stringify({ ...saved, backendOverride: command }))
     mkdirSync(formats, { recursive: true })
   }
   if (options.mode !== null) {

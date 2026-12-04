@@ -8,7 +8,7 @@ Setup prefers an explicit choice, then the shipped copy, then the login PATH. An
 
 | Setup row | Setting | Apple silicon | Windows x64 |
 |---|---|---|---|
-| Backend | `backendCommand` | `python/bin/python3` | `python/python.exe` |
+| Backend | `backendOverride` | `python/bin/python3` | `python/python.exe` |
 | Quarto | `quartoPath` | `quarto/bin/quarto` | `quarto/bin/quarto.exe` |
 | LaTeX | `texBin` | `TinyTeX/bin/universal-darwin` | `TinyTeX/bin/windows` |
 | uv | `uvPath` | `uv/uv` | `uv/uv.exe` |

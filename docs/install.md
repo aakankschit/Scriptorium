@@ -133,6 +133,6 @@ Use Node.js 22. From the checkout, run `cd app` and `npm ci`.
 | `npm run dev` | Start the editor with live reload |
 | `npm run dist:dmg` | Fetch the toolchain, build the Apple silicon app and write the DMG under dist/next/ |
 
-To develop the backend, run `uv sync --extra google` at the repository root. In Setup, choose the backend executable from that checkout’s .venv. Alternatively, with the app closed, set `backendCommand` in settings.json to the full path of that executable. Quote paths containing spaces inside the command string. Clearing the setting restores the bundled backend.
+To develop the backend, run `uv sync --extra google` at the repository root. In Setup, choose the backend executable from that checkout’s .venv. Alternatively, with the app closed, set `backendOverride` in settings.json to the full path of that executable. Quote paths containing spaces inside the command string. Clearing the setting restores the bundled backend.
 
 [Build and test instructions](development.md#build-and-run) · [Toolchain layout](toolchain-contract.md)

@@ -54,7 +54,7 @@ describe.each(['darwin', 'win32'] as const)('%s toolchain', platform => {
   })
   it('preserves explicit backend argv, a custom Quarto and a user-owned TeX', () => {
     fakeTree(bundle)
-    const tools = resolveToolchain({ ...DEFAULT_SETTINGS, backendCommand: 'scriptorium --verbose', quartoPath: p.join(system, exe('quarto')), texBin: system }, base, options)
+    const tools = resolveToolchain({ ...DEFAULT_SETTINGS, backendOverride: 'scriptorium --verbose', quartoPath: p.join(system, exe('quarto')), texBin: system }, base, options)
     expect(tools.argv).toEqual([p.join(system, exe('scriptorium')), '--verbose'])
     expect(tools.quarto).toBe(p.join(system, exe('quarto')))
     expect(tools.preparation).toBeNull()

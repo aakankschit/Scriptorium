@@ -5,8 +5,8 @@ import path from 'node:path'
 import { ASSISTANT_IDS, type Layout, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
-  settingsVersion: 1,
-  backendCommand: '',
+  settingsVersion: 2,
+  backendOverride: '',
   quartoPath: '',
   texBin: '',
   gitPath: '',
@@ -58,21 +58,23 @@ export class SettingsStore {
 
   constructor(private readonly file: string) {
     const saved = this.read()
-    if (saved && (saved.settingsVersion ?? 0) < DEFAULT_SETTINGS.settingsVersion) {
-      saved.settingsVersion = DEFAULT_SETTINGS.settingsVersion
-      if (saved.backendCommand === 'scriptorium') saved.backendCommand = ''
-      // Persist the migration before accepting a new, explicit backend selection.
-      writeFileSync(this.file, JSON.stringify(saved, null, 2))
-    }
+    const { backendCommand: legacy, ...current } = saved ?? {}
+    const oldCommand = typeof legacy === 'string' && legacy.trim() ? legacy : 'scriptorium'
     this.data = {
       ...structuredClone(DEFAULT_SETTINGS),
-      ...saved,
+      ...current,
+      settingsVersion: Math.max(DEFAULT_SETTINGS.settingsVersion, current.settingsVersion ?? 0),
+      backendOverride: typeof current.backendOverride === 'string' ? current.backendOverride
+        : oldCommand === 'scriptorium' ? '' : oldCommand,
       layout: layoutNow(saved?.layout),
       papers: { ...saved?.papers },
       assistant: saved?.assistant && ASSISTANT_IDS.includes(saved.assistant) ? saved.assistant : DEFAULT_SETTINGS.assistant,
       choices: { ...structuredClone(DEFAULT_SETTINGS.choices), ...saved?.choices },
       chats: { ...saved?.chats },
       recent: Array.isArray(saved?.recent) ? saved.recent : [],
+    }
+    if (saved && (saved.settingsVersion !== this.data.settingsVersion || saved.backendOverride !== this.data.backendOverride || legacy !== oldCommand)) {
+      this.write()
     }
   }
 
@@ -92,7 +94,7 @@ export class SettingsStore {
     this.update({ recent: [paper, ...this.data.recent.filter((p) => p !== paper)].slice(0, MAX_RECENT) })
   }
 
-  private read(): Partial<Settings> | null {
+  private read(): (Partial<Settings> & { backendCommand?: string }) | null {
     if (!existsSync(this.file)) return null
     try {
       const saved = JSON.parse(readFileSync(this.file, 'utf8'))
@@ -104,6 +106,10 @@ export class SettingsStore {
 
   private write(): void {
     mkdirSync(path.dirname(this.file), { recursive: true })
-    writeFileSync(this.file, JSON.stringify(this.data, null, 2))
+    // The released app reads this key directly. Preserve its own choice even
+    // when it changed that choice after this instance opened the file.
+    const old = this.read()?.backendCommand
+    const backendCommand = typeof old === 'string' && old.trim() ? old : 'scriptorium'
+    writeFileSync(this.file, JSON.stringify({ ...this.data, backendCommand }, null, 2))
   }
 }
