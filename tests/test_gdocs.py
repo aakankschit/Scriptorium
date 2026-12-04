@@ -378,3 +378,22 @@ def test_the_sign_in_is_saved_whole_when_two_calls_save_it_at_once(google):
     if os.name != "nt":
         assert stat.S_IMODE(p.stat().st_mode) == 0o600
     assert [f.name for f in p.parent.iterdir()] == ["google.json"], "no half-written copy is left behind"
+
+
+def test_desktop_docs_intake_reads_only_selected_send(paper, fake_tex, signed_in):
+    from scriptorium import server
+
+    assert send("--to", "WJ", "--formats", "gdoc") == 0
+    chosen = server.review_gdocs({})[0]
+    assert chosen["initials"] == "WJ" and chosen["documents"] == ["manuscript", "SI"]
+    fid = registry(paper)[0]["gdocs"]["WJ"]["docs"]["manuscript"]["id"]
+    signed_in.files[fid]["comments"] = [
+        {"id": "1", "author": {"displayName": "Reviewer"}, "content": "Define the window.",
+         "quotedFileContent": {"value": "recovery window widens"}}]
+    assert send("--to", "WJ,DM", "--formats", "gdoc") == 0
+    assert {entry["initials"] for entry in server.review_gdocs({})} == {"WJ", "DM"}
+    result = server.review_intake_gdocs(chosen)
+    assert ledger.load(round_dir(paper, "WJ1"))["round"]["send_id"] == chosen["send"]
+    assert result["prefix"] == "WJ1" and result["anchored"] == result["total"] == 1
+    with pytest.raises(SystemExit, match="no Google Docs were sent"):
+        server.review_intake_gdocs({**chosen, "initials": "ZZ"})

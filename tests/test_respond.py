@@ -254,5 +254,20 @@ def test_the_word_copy_is_landscape_with_a_ruled_table(tmp_path):
     widths = [int(w) for w in re.findall(r'<w:gridCol w:w="(\d+)"', doc)]
     assert len(widths) == 7 and widths[3] > 3 * widths[1], "column widths follow the dashes"
     assert abs(sum(widths) - respond.TEXT_WIDTH) < 10, "and fill the landscape page"
+    assert "<w:tblBorders>" in doc, "Quick Look needs direct table rules"
     assert "insideH" in styles and "@ that is not" in doc
     assert (tmp_path / "work" / respond.REFERENCE_DOCX).exists(), "the styled reference is made once and kept"
+
+
+def test_desktop_export_includes_tables_and_annotated_pdf(paper, diffs):
+    from scriptorium import server
+
+    assert send("--to", "WJ,DM") == 0
+    for ini in ["DM", "WJ"]:
+        annotate(first_send_copy(paper), paper / f"{ini}.pdf", "recovery window widens", "Which window?")
+        intake(paper / f"{ini}.pdf", ini)
+    result = server.reply_export({"round": "WJ1"})
+    outputs = [Path(name) for name in result["files"]]
+    assert all(file.is_file() for file in outputs)
+    assert {file.name for file in outputs} == {"replied.pdf", "response.docx", "response.md",
+                                               f"responses-{TODAY}.docx", f"responses-{TODAY}.md"}

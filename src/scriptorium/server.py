@@ -673,6 +673,57 @@ def reply_share(p: dict) -> dict:
                        notify=p.get("notify") is not False, lock=WORK_LOCK)
 
 
+@method("review.gdocs")
+def review_gdocs(_: dict) -> list[dict]:
+    paper = Path.cwd()
+    cfg = settings()
+    people = sends.coauthors(cfg, paper, sends.root_document(cfg, paper, None))
+    return [{"send": send["id"], "initials": ini, "name": (people.get(ini) or {}).get("name") or ini,
+             "documents": list(rec["docs"])}
+            for send in reversed(sends.load_registry(reviews_dir())["sends"])
+            for ini, rec in (send.get("gdocs") or {}).items() if rec.get("docs")]
+
+
+@method("review.intake_gdocs", slow=True, locked=False)
+def review_intake_gdocs(p: dict) -> dict:
+    from . import review
+    return review.intake_gdocs(reviews_dir(), _one(p, "send", str), _one(p, "initials", str), lock=WORK_LOCK)
+
+
+@method("reply.export", slow=True)
+def reply_export(p: dict) -> dict:
+    from . import respond
+    try:
+        target, out = respond.respond(_one(p, "round", str), reviews_dir(), diff=False)
+    except PermissionError as e:
+        raise SystemExit("Close the response files in other apps, check write access to the review folder, "
+                         "then export again.") from e
+    groups = [out]
+    if "combined" in out:
+        groups.append(out["combined"])
+    files = [str(group[k].resolve()) for group in groups for k in ("docx", "md", "replied") if group.get(k)]
+    problems = []
+    if out.get("missing"):
+        problems.append("These comments could not be found in the annotated PDF: " + ", ".join(out["missing"]))
+    if any(not group.get("docx") for group in groups):
+        problems.append("Word export failed. Check Quarto in Setup, then export again.")
+    if target.kind == "round" and target.rounds[0][1]["round"].get("source", "pdf") == "pdf" and not out["replied"]:
+        problems.append("The original annotated PDF is missing. Restore it to the round folder to export the reply PDF.")
+    return {"files": files, "problems": problems}
+
+
+@method("template.preview", slow=True)
+def template_preview(p: dict) -> dict:
+    from . import template_update
+    return template_update.preview(Path.cwd(), _buffers(p))
+
+
+@method("template.apply", slow=True)
+def template_apply(p: dict) -> dict:
+    from . import template_update
+    return template_update.apply(Path.cwd(), _one(p, "token", str))
+
+
 @method("reply.html", slow=True, locked=False)
 def reply_html(p: dict) -> dict:
     """The round's Doc as Google has it, as a web page."""

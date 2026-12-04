@@ -50,12 +50,16 @@ export function editReviewFields(inspection: ReviewInspect, edits: ReviewEdits, 
   return { ...edits, round: value }
 }
 
+export function nextReviewRound(initials: string, rounds: ReviewRound[]): number {
+  return rounds.reduce((n, r) => r.prefix === `${initials}${r.round}` ? Math.max(n, (r.round ?? 0) + 1) : n, 1)
+}
+
 export function reviewTarget(inspection: ReviewInspect, fields: ReviewFields, rounds: ReviewRound[]) {
   const { suggested } = inspection
   const reviewer = fields.reviewer.trim()
   const initials = fields.initials.trim().toUpperCase()
   const sameInitials = initials === suggested.initials
-  const next = rounds.reduce((n, r) => r.prefix === `${initials}${r.round}` ? Math.max(n, (r.round ?? 0) + 1) : n, 1)
+  const next = nextReviewRound(initials, rounds)
   const defaultRound = sameInitials ? (suggested.exists ? suggested.round : Math.max(next, suggested.round)) : next
   const round = fields.round.trim() ? Number(fields.round) : defaultRound
   const valid = !!reviewer && !!initials && !/[\\/\p{Cc}]/u.test(initials) && Number.isSafeInteger(round) && round > 0

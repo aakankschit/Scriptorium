@@ -64,7 +64,7 @@ import subprocess
 import sys
 import unicodedata
 import zipfile
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -944,7 +944,7 @@ def order_text_files(files: list[dict], send: dict | None, root: Path) -> None:
         raise SystemExit("error: two of these files are copies of the same document (" + ", ".join(stems) + ")")
 
 
-def intake_text(a, got: dict) -> int:
+def intake_text(a, got: dict, *, desktop_round_number: bool = False) -> int:
     """A round from Word files or Google Docs: one per document of the paper (the
     manuscript, the SI), each comment and tracked change anchored to the source
     files of its own document, at the commit the copy was made from."""
@@ -981,7 +981,11 @@ def intake_text(a, got: dict) -> int:
         print("no comments or tracked changes found", file=sys.stderr)
         return 1
     dates = [i["created"] for i in items if i.get("created")]
-    r0 = open_round(a, [i["author"] for i in items], dates, date.today().isoformat())
+    authors = [i["author"] for i in items]
+    received = date.today().isoformat()
+    if desktop_round_number:
+        a.round_target = desktop_round(a, authors, dates, received)
+    r0 = open_round(a, authors, dates, received)
     if r0 is None:
         return 1
     rd, prefix, initials = r0["rd"], r0["prefix"], r0["initials"]
@@ -1176,7 +1180,26 @@ def intake_sources(paths: list[Path], reviews_dir: Path, root: Path | None = Non
     if code:
         raise SystemExit(stderr.getvalue().strip() or stdout.getvalue().strip() or "Import failed.")
 
-    rd = target["rd"]
+    return intake_result(target["rd"], (stdout.getvalue() + stderr.getvalue()).strip())
+
+
+def intake_gdocs(reviews_dir: Path, send: str, initials: str, lock=None) -> dict:
+    from . import gdocs
+
+    if not sends.INITIALS.fullmatch(initials) or not send.strip():
+        raise SystemExit("Choose a coauthor and a sent version.")
+    ns = argparse.Namespace(reviews_dir=reviews_dir, from_=initials, gdoc=send, root=None, author=None,
+                            commit=None, reviewer=None, initials=None, round=None, received=None, name=None, force=False)
+    got = gdocs.fetch_for_intake(ns, [])
+    # A slow Google download need not hold up edits to the ledger. Allocate the
+    # new round only after the downloads finish, under the same lock as file intake.
+    with lock if lock is not None else nullcontext():
+        if intake_text(ns, got, desktop_round_number=True):
+            raise SystemExit("No comments or suggested edits found. Check the coauthor and sent version.")
+        return intake_result(ns.round_target["rd"], "")
+
+
+def intake_result(rd: Path, output: str) -> dict:
     data = L.load(rd)
     r, comments = data["round"], data["comments"]
     needs_review = sum("needs_review" in c["flags"] for c in comments)
@@ -1185,7 +1208,7 @@ def intake_sources(paths: list[Path], reviews_dir: Path, root: Path | None = Non
     return {"prefix": r["prefix"], "folder": rd.name, "reviewer": r["reviewer"], "initials": r["initials"],
             "round": r["round"], "source": r["source"], "total": len(comments), "anchored": anchored,
             "needs_review": needs_review, "duplicates": duplicates, "diff_pdf": bool(r.get("diff_pdf")),
-            "sent": r.get("sent"), "output": (stdout.getvalue() + stderr.getvalue()).strip()}
+            "sent": r.get("sent"), "output": output}
 
 
 # ---------------------------------------------------------------------------
@@ -1254,16 +1277,24 @@ def cmd_reply_pdf(a) -> int:
         print(f"{data['round']['prefix']} came from {data['round']['source']}, not a PDF: there is no PDF to reply in "
               "(`scriptorium respond` writes the table)", file=sys.stderr)
         return 1
+    write_reply_pdf(rd, data, a.author)
+    return 0
+
+
+def write_reply_pdf(rd: Path, data: dict, author: str) -> list[str]:
     doc = pymupdf.open(rd / data["round"]["pdf"])
     replied = 0
     missing = []
     for c in data["comments"]:
+        if not c.get("page") or not 1 <= c["page"] <= len(doc):
+            missing.append(c["id"])
+            continue
         page = doc[c["page"] - 1]
         xref = c.get("xref")
         if xref not in {an.xref for an in page.annots()}:
             # older ledgers carry no xref: find the annotation by its rectangle
             xref = next((an.xref for an in page.annots()
-                         if all(abs(u - v) <= 1.0 for u, v in zip(an.rect, c["rect"]))), None)
+                         if c.get("rect") and all(abs(u - v) <= 1.0 for u, v in zip(an.rect, c["rect"]))), None)
         if xref is None:
             missing.append(c["id"])
             continue
@@ -1275,17 +1306,18 @@ def cmd_reply_pdf(a) -> int:
         text = c["status"] + (f": {c['response']}" if c.get("response") else "") + L.diff_ref(c, data)
         r = annot.rect & page.rect if not (annot.rect & page.rect).is_empty else pymupdf.Rect(page.rect.x1 - 30, 20, page.rect.x1 - 10, 40)
         reply = page.add_text_annot(pymupdf.Point(min(r.x1, page.rect.x1 - 24), max(r.y0, 4)), text, icon="Comment")
-        reply.set_info(title=a.author, content=text)
+        reply.set_info(title=author, content=text)
         reply.update()
         doc.xref_set_key(reply.xref, "IRT", f"{xref} 0 R")
         doc.xref_set_key(reply.xref, "RT", "/R")
         replied += 1
     out = rd / "replied.pdf"
     doc.save(out, garbage=3, deflate=True)
+    doc.close()
     print(f"{data['round']['prefix']}: {replied} comments numbered and answered -> {out}")
     if missing:
         print(f"  not found in the PDF: {', '.join(missing)}")
-    return 0
+    return missing
 
 
 # ---------------------------------------------------------------------------

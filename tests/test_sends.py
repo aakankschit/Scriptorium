@@ -271,6 +271,7 @@ def test_round_send_prefers_the_send_to_that_reviewer():
     assert sends.round_send({**rnd, "initials": "DM"}, [a, b, c])["id"] == "2026-01-01"
     assert sends.round_send({**rnd, "sent": "bbbbbbb"}, [a, b, c]) is None
     assert sends.round_send({"initials": "WJ"}, [a]) is None
+    assert sends.round_send({**rnd, "send_id": c["id"]}, [a, b, c]) is c
 
 
 def test_recipients_and_people(paper):

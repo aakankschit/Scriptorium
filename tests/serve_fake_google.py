@@ -59,6 +59,9 @@ def main() -> int:
 
     start = json.loads(control.read_text()) if control.exists() else {}
     client = {"client_id": "cid", "client_secret": "secret", "auth_uri": gdocs.AUTH_URI, "token_uri": gdocs.TOKEN_URI}
+    for name in start.get("returned_docs", []):
+        doc = google.new(gdocs.GDOC, {"name": name})
+        doc["docx"] = (home / (name + ".docx")).read_bytes()
     if start.get("signed_in") is False:
         gdocs.save_store(client)
     else:

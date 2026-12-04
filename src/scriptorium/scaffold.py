@@ -427,19 +427,31 @@ def cmd_new(a) -> int:
     return 0
 
 
+def update_source(repo: Path) -> str:
+    answers = read_answers(repo)
+    src = answers.get("_src_path")
+    if not src:
+        raise ValueError(f"No template source is recorded in {ANSWERS}. Open a paper created from a template.")
+    if not src.startswith(("git+", "gh:", "gl:", "http", "git@")) and not is_git_root(Path(src)):
+        installed = Path(src).resolve() == BUNDLED.resolve() or Path(src).parts[-3:] == ("site-packages", "scriptorium", "data")
+        label = "The installed template" if installed else f"The template at {src}"
+        raise ValueError(f"{label} is not a git repository. Copier has no Git history to merge. "
+                         f"Set _src_path in {ANSWERS} to the template’s Git repository and _commit to the revision "
+                         "used to create this paper.")
+    if not answers.get("_commit"):
+        raise ValueError(f"Set _commit in {ANSWERS} to the original template revision before updating.")
+    return src
+
+
 def cmd_update(a) -> int:
     import copier
     from copier.errors import UserMessageError
 
     repo = find_repo()
-    if not (repo / ANSWERS).exists():
-        print(f"error: no {ANSWERS} in {repo}: this paper was not made by `scriptorium new`")
-        return 1
-    src = read_answers(repo).get("_src_path", "")
-    if src and not src.startswith(("git+", "gh:", "gl:", "http", "git@")) and not is_git_root(Path(src)):
-        print(f"error: this paper was made from {src}, which is not a git repository, so there is no "
-              f"history to merge template changes from. To track the template, set `_src_path` in {ANSWERS} "
-              "to a Scriptorium git checkout or URL and `_commit` to the commit the paper was made from.")
+    try:
+        src = update_source(repo)
+    except ValueError as e:
+        print(f"error: {e}")
         return 1
     ref = pin_local(src, a.vcs_ref)
     try:

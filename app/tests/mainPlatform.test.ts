@@ -48,6 +48,7 @@ describe('the native application menu', () => {
       expect.objectContaining({ role: 'reload', accelerator: 'CmdOrCtrl+Alt+R' }),
     ]))
     expect(items(menu, 'Assistant')).toContainEqual(expect.objectContaining({ label: 'Show or Hide Assistant', accelerator: 'CmdOrCtrl+Alt+K' }))
+    expect(items(menu, 'File')).toContainEqual(expect.objectContaining({ label: 'Update Paper Template…' }))
     expect(items(menu, 'Review')).toContainEqual(expect.objectContaining({ label: 'Show Reply', accelerator: 'CmdOrCtrl+Alt+G' }))
     expect(items(buildMenuTemplate({ ...options, dev: false }, platform), 'View')).not.toContainEqual(expect.objectContaining({ role: 'reload' }))
   })

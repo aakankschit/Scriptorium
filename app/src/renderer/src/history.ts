@@ -35,7 +35,7 @@ function message(e: unknown): string {
 }
 
 /** The text of files with edits that are not saved, for answers that should follow the editor. */
-function buffers(): Record<string, string> {
+export function unsavedBuffers(): Record<string, string> {
   const { drafts, dirty } = get()
   return Object.fromEntries(Object.entries(drafts).filter(([path]) => dirty[path]))
 }
@@ -78,7 +78,7 @@ export async function loadHistory(): Promise<void> {
 /** Ask again where the paper stands: against its last commit, and each comment's change against the text. */
 export async function refreshHistory(): Promise<void> {
   const mine = ++seq
-  const unsaved = buffers()
+  const unsaved = unsavedBuffers()
   const [status, states, overlaps] = await Promise.all([
     api.backendTry<HistoryStatus>('history.status'),
     api.backendTry<Record<string, ChangeState>>('changes.states', { buffers: unsaved }),
@@ -301,7 +301,7 @@ export async function forgetChange(comment: string, record: string): Promise<voi
 
 /** The sentence that says a comment's change was revised again, and for which comment: for its response. */
 export async function noteFor(comment: string): Promise<string> {
-  const got = await api.backendTry<{ note: string }>('changes.note', { comment, buffers: buffers() })
+  const got = await api.backendTry<{ note: string }>('changes.note', { comment, buffers: unsavedBuffers() })
   return got.ok ? got.result.note : ''
 }
 

@@ -378,7 +378,7 @@ export async function fetchAccess(prefix: string): Promise<ReplyAccess[] | null>
 }
 
 /** Sign in to Google in the browser. The first time, the OAuth client file is asked for. */
-export async function signIn(): Promise<void> {
+export async function signIn(onError?: (message: string) => void): Promise<void> {
   if (get().googleBusy) return
   const params: Record<string, unknown> = {}
   if (!get().google?.client) {
@@ -390,7 +390,9 @@ export async function signIn(): Promise<void> {
   const answer = await api.backendTry<GoogleStatus>('google.login', params)
   set({ googleBusy: false })
   if (!answer.ok) {
-    notify('The Google sign-in did not finish: ' + plain(answer.message).split('\n')[0])
+    const message = 'The Google sign-in did not finish: ' + plain(answer.message).split('\n')[0]
+    if (onError) onError(message)
+    else notify(message)
     return
   }
   // what failed for want of a sign-in can go ahead

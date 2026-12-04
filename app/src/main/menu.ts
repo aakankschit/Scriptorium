@@ -38,6 +38,7 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
       submenu: [
         { label: 'New Paper…', accelerator: 'CmdOrCtrl+N', click: send('new-paper') },
         { label: 'New Paper in This Folder…', click: send('new-paper-in-folder') },
+        { label: 'Update Paper Template…', click: send('update-template') },
         { label: 'Set Up This Folder…', click: send('init-paper') },
         { label: 'Open Paper…', accelerator: 'CmdOrCtrl+O', click: send('open-paper') },
         { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: options.newWindow },

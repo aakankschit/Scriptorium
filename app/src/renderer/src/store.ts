@@ -76,6 +76,7 @@ export interface AppState {
   /** When each document's sources were last saved, to tell a PDF is behind. */
   savedAt: Record<string, number>
   cursor: Cursor | null
+  templateOpen: boolean
   importReviewOpen: boolean
   rounds: ReviewRound[]
   comments: ReviewComment[]
@@ -276,6 +277,7 @@ export const useStore = create<AppState>(() => ({
   syncScroll: true,
   savedAt: {},
   cursor: null,
+  templateOpen: false,
   importReviewOpen: false,
   rounds: [],
   comments: [],

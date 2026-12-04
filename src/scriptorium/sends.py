@@ -319,6 +319,10 @@ def next_id(sends: list[dict], repo: Path, day: str) -> str:
 def round_send(rnd: dict, sends: list[dict]) -> dict | None:
     """The send a round of comments came back on: the one whose commit the
     reviewer's PDF was stamped with (sent to them, on or before the comments came)."""
+    if rnd.get("send_id"):
+        recorded = next((s for s in sends if s["id"] == rnd["send_id"]), None)
+        if recorded:
+            return recorded
     commit = L.sent_commit(rnd)
     if not commit:
         return None
