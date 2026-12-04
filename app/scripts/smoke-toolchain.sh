@@ -1,0 +1,113 @@
+#!/bin/bash
+# macOS only. Keeps the paper and page previews in the printed temporary directory.
+set -euo pipefail
+if [[ ${1:-} != --setup && ${1:-} != --render ]]; then
+  source_dir=${1:-"$(dirname "$0")/../vendor/darwin-arm64"}
+  root=$(mktemp -d /private/tmp/scrip.XXXXXX)
+  bundle="$root/Scriptorium Bundle Test"
+  home="$root/home"
+  support="$home/Library/Application Support/Scriptorium"
+  mkdir -p "$home" "$root/tmp" "$bundle"
+  for tool in git python quarto uv; do /bin/cp -Rp "$source_dir/$tool" "$bundle/"; done
+  # Expand the same bytes shipped inside Resources into a new writable location.
+  mkdir -p "$support"
+  /usr/bin/tar xf "$source_dir/TinyTeX.tar.gz" -C "$support"
+  tex="$support/TinyTeX/bin/universal-darwin"
+  # texdiff.tex_env prepends absolute host paths. Hide them even from subprocesses.
+  profile='(version 1)(allow default)
+    (deny file-read* (with errno ENOENT) (subpath "/opt/homebrew") (subpath "/usr/local")
+      (subpath "/Library/Developer/CommandLineTools") (subpath "/Library/TeX") (subpath (param "HOSTHOME")))
+    (deny file-write* (subpath (param "BUNDLE")))
+    (deny process-exec (literal "/usr/bin/git") (literal "/usr/bin/python3"))'
+  echo "Smoke evidence in $root"
+  cp "$0" "$root/smoke.sh"
+  cd "$root"
+  # Each phase gets the same clean environment. Only New Paper needs a download.
+  isolated() {
+    /usr/bin/env -i HOME="$home" TMPDIR="$root/tmp" LANG=en_US.UTF-8 \
+    PATH="$bundle/quarto/bin:$bundle/python/bin:$bundle/uv:$bundle/git/bin:$bundle/git/libexec/git-core:$tex:/usr/bin:/bin" \
+    GIT_EXEC_PATH="$bundle/git/libexec/git-core" UV_PYTHON_PREFERENCE=only-managed \
+    /usr/bin/sandbox-exec -D "HOSTHOME=$HOME" -D "BUNDLE=$bundle" -p "$profile" \
+      /bin/bash "$root/smoke.sh" "$1" "$bundle" "$tex"
+  }
+  isolated --setup
+  profile+=' (deny network-outbound (remote ip "*:*")) (allow network-outbound (remote ip "localhost:*"))'
+  isolated --render
+  exit 0
+fi
+bundle=$2
+tex=$3
+check_tools() {
+  local name path
+  for name in quarto python3 uv git git-lfs lualatex latexdiff perl; do
+    path=$(command -v "$name") || { echo "Missing $name" >&2; return 1; }
+    echo "$name -> $path"
+    case "$path" in "$bundle"/*|"$tex"/*) ;; /usr/bin/perl) [[ $name = perl ]] || return 1 ;; *) return 1 ;; esac
+  done
+}
+finish() { local status=$?; check_tools || exit 1; exit "$status"; }
+trap finish EXIT
+check_tools
+sc() { "$bundle/python/bin/python3" -I -m scriptorium "$@"; }
+python3 - "$tex" <<'PY'
+import sys
+from pathlib import Path
+from scriptorium import texdiff
+for tool in ('lualatex', 'latexdiff', 'kpsewhich', 'bibtex', 'pdflatex'):
+    path = texdiff.which(tool, texdiff.tex_env())
+    assert path and Path(path).parent == Path(sys.argv[1]), (tool, path)
+PY
+db="${tex%/bin/*}/tlpkg/texlive.tlpdb"
+if [[ $1 = --setup ]]; then
+  cp "$db" "$HOME/tex-packages.before"
+  sc doctor --system
+  git config --global user.name 'Bundle Tester'
+  git config --global user.email 'bundle@example.invalid'
+  quarto --version
+  python3 --version
+  uv --version
+  git --version
+  git lfs version
+  python3 -I -c 'import googleapiclient.discovery, google_auth_oauthlib.flow'
+  sc new paper --defaults
+  cd paper
+  git rev-parse --verify HEAD
+  git config --local --get filter.lfs.process
+  test -s uv.lock
+  .venv/bin/python -c 'import matplotlib, pandas, ipykernel'
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"ping"}' | sc serve --paper "$PWD" > "$HOME/rpc.jsonl"
+  python3 -c 'import json,sys,os; assert any(m.get("result",{}).get("cwd")==os.getcwd() for m in map(json.loads,open(sys.argv[1])))' "$HOME/rpc.jsonl"
+  exit 0
+fi
+cd paper
+export QUARTO_PYTHON="$PWD/.venv/bin/python"
+sc fig run sections/_results.qmd fig-example
+test -s .scriptorium/preview/fig-example.png
+quarto render manuscript.qmd --to html
+test -s _output/manuscript.html
+for file in sn-jnl.cls sn-basic.bst; do
+  case "$(kpsewhich "$file")" in "${tex%/bin/*}"/texmf-local/*) ;; *) exit 1 ;; esac
+done
+sc formats --json > "$HOME/formats.json"
+python3 -c 'import json,sys; print(*(x["id"] for x in json.load(open(sys.argv[1]))),sep="\n")' "$HOME/formats.json" > "$HOME/format-ids"
+test -s "$HOME/format-ids"
+while IFS= read -r key; do
+  sc render --format "$key" --out "../pdfs/$key"
+  test -s "../pdfs/$key/manuscript.pdf"
+done < "$HOME/format-ids"
+echo 'The relocated toolchain rendered this sentence.' >> sections/_introduction.qmd
+git add sections/_introduction.qmd figures/fig-example.pdf
+git show :figures/fig-example.pdf | grep -Fx 'version https://git-lfs.github.com/spec/v1'
+git commit -qm 'Revise introduction'
+sc diff --since HEAD~1 -o ../pdfs/diff.pdf
+cmp "$db" "$HOME/tex-packages.before" # Catch Quarto silently installing missing packages.
+python3 - <<'PY'
+from pathlib import Path
+import pymupdf
+root = Path('../pdfs')
+assert (root / 'diff.pdf').stat().st_size
+for pdf in sorted(root.rglob('*.pdf')):
+    with pymupdf.open(pdf) as doc:
+        assert len(doc) and doc[0].get_text().strip(), pdf
+        doc[0].get_pixmap(matrix=pymupdf.Matrix(0.8, 0.8)).save(pdf.with_suffix('.png'))
+PY
