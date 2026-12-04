@@ -1,5 +1,7 @@
 # Installing Scriptorium
 
+Download the installer from the [latest release page](https://github.com/aakankschit/Scriptorium/releases/latest) (`Scriptorium-<version>-arm64.dmg` for macOS on Apple silicon, `Scriptorium-<version>-x64-Setup.exe` for Windows 10/11 x64).
+
 The app needs Quarto, LaTeX, and the `scriptorium` command, so install the prerequisites and the command before opening the app.
 
 ## What you need
@@ -117,7 +119,8 @@ The `[google]` extra adds Google's client libraries for replies kept in a Google
 
 Download the installer for your system. [Latest release](https://github.com/aakankschit/Scriptorium/releases/latest)
 
-- **macOS.** Open `Scriptorium-<version>-arm64.dmg` and drag Scriptorium into Applications. The app ships without an Apple developer certificate. If macOS blocks the first launch, dismiss the warning and choose **Open Anyway** under **System Settings › Privacy & Security**. You can also run `xattr -dr com.apple.quarantine /Applications/Scriptorium.app` in Terminal.
+- **macOS.** Open `Scriptorium-<version>-arm64.dmg` and drag Scriptorium into Applications. The app ships without an Apple developer certificate. If macOS blocks the first launch, dismiss the warning and choose **Open Anyway** under **System Settings › Privacy & Security**.
+  You can also run `xattr -dr com.apple.quarantine /Applications/Scriptorium.app` in Terminal.
 - **Windows.** Run the NSIS installer, `Scriptorium-<version>-x64-Setup.exe`. If SmartScreen warns about the unsigned installer, choose **More info › Run anyway**.
 
 The download includes Anthropic's Claude Code executable, which is covered by Anthropic's terms.
@@ -132,7 +135,7 @@ npm install
 
 On macOS, run `npm run dist:dmg` for the disk image or `npm run dist` for the unpacked app. On Windows, run `npm run dist:nsis` for the installer or `npm run dist:win` for the unpacked app. Build output goes into `app/dist/`.
 
-To use the backend from your checkout, run `uv tool install -e '.[google]' --force` from the repository root. [Build and run the desktop app](../app/README.md#build-and-run)
+To use the backend from your checkout, run `uv tool install -e '.[google]' --force` from the repository root. [Build and run the desktop app](development.md#build-and-run)
 
 ## 4. Assistants in the window (agentic CLIs)
 
@@ -140,7 +143,9 @@ Each assistant in Scriptorium's assistant pane runs through its maker's own comm
 
 ### Claude (Claude Code)
 
-Scriptorium bundles Claude Code for use with a key entered under *Sign-in and keys…*. To use your **Claude plan** or the Claude Code plugin, install the CLI and run `claude` to sign in. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Anthropic API keys](https://console.anthropic.com/settings/keys) · [Scriptorium plugin](../plugin/README.md)
+Scriptorium bundles Claude Code for use with a key entered under *Sign-in and keys…*. To use your **Claude plan** or the Claude Code plugin, install the CLI and run `claude` to sign in.
+
+[Claude Code setup](https://code.claude.com/docs/en/setup) · [Anthropic API keys](https://console.anthropic.com/settings/keys) · [Scriptorium plugin](../plugin/README.md)
 
 **macOS**
 
