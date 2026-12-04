@@ -153,3 +153,18 @@ def test_doctor_bundled_and_user_tools(tmp_path, monkeypatch):
     assert "git found: bundled" in text and "uv found: your own" in text
     assert "lualatex found for PDF rendering: bundled" in text and "git-lfs not found" in text
     assert "brew" not in text and "winget" not in text
+
+
+@pytest.mark.parametrize("command", ["venv", "sync"])
+def test_deferred_paper_setup_respects_python_version(tmp_path, monkeypatch, command):
+    monkeypatch.setenv("SCRIPTORIUM_BUNDLED_PYTHON", "/Bundle Folder/python")
+    if command == "sync":
+        (tmp_path / "pyproject.toml").touch()
+    uv = {"uv": "/Bundle Folder/uv"}
+    version = tmp_path / ".python-version"
+    version.write_text("3.13\n")
+    assert pyenv._make_env(tmp_path, [], uv)["run"] == [
+        [uv["uv"], command, "--python", "/Bundle Folder/python", "--no-python-downloads"]
+    ]
+    version.write_text("3.14\n")
+    assert pyenv._make_env(tmp_path, [], uv)["run"] == [[uv["uv"], command]]
