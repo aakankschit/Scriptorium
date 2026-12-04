@@ -38,7 +38,7 @@ if [[ ${1:-} != --setup && ${1:-} != --render ]]; then
         exit 1
       fi
       # Seatbelt matches the resolved executable (tar is a symlink to bsdtar).
-      path=$(/usr/bin/realpath "$path")
+      path=$( "$bundle/python/bin/python3" -IB -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$path")
       profile+=" (allow process-exec (literal \"$path\"))"
     done
   done
