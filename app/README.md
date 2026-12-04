@@ -2,9 +2,7 @@
 
 One window for a Quarto manuscript: its files, an editor, and a rendered preview that follows what you write. The `scriptorium` Python package is its backend.
 
-Download the installer from the [latest release page](https://github.com/aakankschit/Scriptorium/releases/latest) (`Scriptorium-<version>-arm64.dmg` for macOS on Apple silicon, `Scriptorium-<version>-x64-Setup.exe` for Windows 10/11 x64).
-
-The app runs on macOS 13 or later on Apple silicon and Windows 10/11 (x64). On Windows, it uses the standard window frame and menu bar; choose **File › Exit** to quit. [Keyboard shortcuts](#keyboard-shortcuts)
+The Apple silicon installer includes the backend, Python, Quarto, TinyTeX, uv, Git and Git LFS. The bundled Windows x64 installer awaits native CI verification. [Download and install](../README.md#download-and-install)
 
 ## Starting a paper
 
@@ -103,4 +101,14 @@ Details: [The assistant in the window](../docs/app-assistant.md).
 
 ## Building and testing
 
-For building from source, running unit and end-to-end tests, and the `app/` source layout, see [Developing Scriptorium](../docs/development.md#build-and-run).
+Use Node.js 22 and run these commands from the repository root.
+
+```sh
+cd app
+npm ci
+npm run dist:dmg
+```
+
+The macOS build fetches and verifies the pinned toolchain, builds the backend from this checkout and writes the app and DMG under `dist/next/`. Use `npm run toolchain` to prepare the tools separately. `TOOLCHAIN_CACHE` selects a download cache.
+
+The installed toolchain includes `THIRD-PARTY-NOTICES` with component versions and licence texts. Native Windows packaging uses `npm run dist:nsis` on the Windows runner. [Development and tests](../docs/development.md#build-and-run)

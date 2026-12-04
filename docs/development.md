@@ -37,14 +37,13 @@ Every push and pull request CI run (`.github/workflows/ci.yml`) also uploads the
 
 ## Build and run
 
-To build the desktop app from a checkout, install Node.js and the usual prerequisites, including Quarto. Release builds use Node.js 22. [Installing](install.md)
+Use Node.js 22 for a release build. The packaging commands fetch the pinned native toolchain. [Installing](install.md)
 
-From the repository root, install the backend from the checkout and the app's dependencies:
+Install the app dependencies from the repository root.
 
 ```sh
-uv tool install -e '.[google]' --force
 cd app
-npm install
+npm ci
 ```
 
 If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
@@ -54,21 +53,21 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 | Unpacked app | `npm run dist` | `npm run dist:win` |
 | Installer | `npm run dist:dmg` | `npm run dist:nsis` |
 
-The unpacked apps are `dist/mac-arm64/Scriptorium.app` and `dist\win-unpacked\Scriptorium.exe`. Open the app and choose **File › Open Paper…**, or pass the paper's folder when you launch it. A paper opens in one window at a time.
+The unpacked apps are `dist/next/mac-arm64/Scriptorium.app` and `dist\next\win-unpacked\Scriptorium.exe`. Open the app and choose **File › Open Paper…**, or pass the paper's folder when you launch it. A paper opens in one window at a time.
 
 **macOS**
 
 ```bash
-open -a "$PWD/dist/mac-arm64/Scriptorium.app" --args "$HOME/path/to/paper"
+open -a "$PWD/dist/next/mac-arm64/Scriptorium.app" --args "$HOME/path/to/paper"
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-.\dist\win-unpacked\Scriptorium.exe "$HOME\path\to\paper"
+.\dist\next\win-unpacked\Scriptorium.exe "$HOME\path\to\paper"
 ```
 
-The installers are `dist/Scriptorium-<version>-arm64.dmg` and `dist\Scriptorium-<version>-x64-Setup.exe`. [Installing a released copy](../README.md#install)
+The installers are `dist/next/Scriptorium-<version>-arm64.dmg` and `dist\next\Scriptorium-<version>-x64-Setup.exe`. [Installing a released copy](../README.md#download-and-install)
 
 While working on the app itself, `npm run dev` starts it with live reload.
 
@@ -93,13 +92,13 @@ To point the end-to-end test runner at the unpacked app, set `SCRIPTORIUM_PACKAG
 **macOS**
 
 ```bash
-SCRIPTORIUM_PACKAGED="$PWD/dist/mac-arm64/Scriptorium.app/Contents/MacOS/Scriptorium" npx playwright test
+SCRIPTORIUM_PACKAGED="$PWD/dist/next/mac-arm64/Scriptorium.app/Contents/MacOS/Scriptorium" npx playwright test
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-$env:SCRIPTORIUM_PACKAGED = "$PWD\dist\win-unpacked\Scriptorium.exe"
+$env:SCRIPTORIUM_PACKAGED = "$PWD\dist\next\win-unpacked\Scriptorium.exe"
 npx playwright test
 Remove-Item Env:SCRIPTORIUM_PACKAGED
 ```
@@ -146,4 +145,4 @@ Inside `app/`:
 | `src/renderer/` | The window: React components, the editor, the store |
 | `src/shared/` | Types, the JSON-RPC client, and the text matching behind scroll sync |
 
-Settings are kept in `~/Library/Application Support/Scriptorium/settings.json` on macOS and `%APPDATA%\Scriptorium\settings.json` on Windows. The `backendCommand` setting defaults to `scriptorium`.
+Settings are kept in `~/Library/Application Support/Scriptorium/settings.json` on macOS and `%APPDATA%\Scriptorium\settings.json` on Windows. An empty `backendCommand` selects the bundled backend when available and falls back to `scriptorium` on PATH.

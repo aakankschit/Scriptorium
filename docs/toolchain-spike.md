@@ -1,5 +1,7 @@
 # Desktop toolchain spike
 
+This report records the original CPython 3.12 and dugite experiment. The integrated installer ships CPython 3.13 and uses PortableGit for Windows. [Current runtime contract](toolchain-contract.md)
+
 ## Reproduce the macOS arm64 run
 
 From the checkout, run the two commands below with Node 22 available. The first builds into `app/vendor/darwin-arm64`. Move an earlier build aside before rebuilding. The second prints a temporary directory containing the test paper, the extracted TeX tree, the PDFs and their first-page PNGs.

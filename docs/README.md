@@ -20,7 +20,7 @@ Scriptorium grew out of the `manuscript-kit` Claude Code plugin. See [plan.md](p
 
 | Page | What is in it |
 |---|---|
-| [Installing](install.md) | Prerequisites, the command, installers and source builds for macOS and Windows, assistant CLIs, and the first run |
+| [Installing](install.md) | Bundled tools, first launch, tool overrides, assistant setup and source builds |
 | [The app](../app/README.md) | Overview of the desktop app and keyboard shortcuts |
 | [Starting a paper](app-papers.md) | New Paper window, templates, fields, and working in an existing folder |
 | [How renders work](app-renders.md) | Preview, scroll sync, PDF tab, and the shadow render cache |
