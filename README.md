@@ -26,7 +26,7 @@ xattr -dr com.apple.quarantine /Applications/Scriptorium.app
 
 - Edit Quarto prose, run figure cells and insert Zotero references alongside a live preview. Render a journal PDF or export a submission with figures and supporting information.
 - Choose **Review › Send a Version…** to prepare PDF, Word or Google Docs copies. **Review › Who Has What** shows which version each coauthor read and whose comments have arrived.
-- Use **Review › Import Review…** for annotated PDFs, Word files or Google Docs. Write responses in **Review › Show Reply**, then choose **Export reply…** for the Word table, diff and answered review PDF.
+- Use **Review › Import Review…** for annotated PDFs, Word files or Google Docs. Write responses in **Review › Show Reply**, then choose **Export reply…** for the Word table and answered review PDF. Use **Review › Build the Diff** to compare versions.
 - Choose **File › Update Paper Template…** to preview changes, save a backup version and merge the updated template into an existing paper.
 - Work with Claude, ChatGPT, Gemini or a local Ollama model in the editor.
 

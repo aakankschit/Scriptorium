@@ -43,8 +43,8 @@ Details: [References from Zotero](../docs/references.md).
 - **Review › Send a Version…** prepares a stamped PDF for selected coauthors. Add Word files for tracked changes or separate Google Docs for online comments. Preview the recipients, formats and sharing before recording the send.
 - **Review › Who Has What** shows each coauthor’s version and review status. Open **Import Review…** from their row to select that reviewer automatically.
 - **Review › Import Review…** accepts annotated PDFs, Word comments and tracked changes, and Google Docs comments and suggestions. Comments appear beside the passages they refer to.
-- **Review › Show Reply** opens the response table. Record your decision and response for each comment. Choose **Export reply…** for a Word table and diff PDF, plus the reviewer’s PDF with your responses threaded under their annotations for PDF rounds.
-- From the Reply pane you can also publish a shared Google Doc and build a diff against the version the reviewer read.
+- **Review › Show Reply** opens the response table. Record your decision and response for each comment. Choose **Export reply…** for Word and Markdown tables. For PDF rounds, it also writes the reviewer’s PDF with your responses threaded under their annotations.
+- From the Reply pane you can also publish a shared Google Doc. **Review › Build the Diff** compares the current paper with the version the reviewer read.
 
 [Review guide](../docs/app-reviews.md) · [Optional terminal commands](../docs/command.md#review-and-template-windows)
 

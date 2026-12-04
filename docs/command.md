@@ -9,7 +9,8 @@ Open your paper in the desktop app to use these windows. The last column gives t
 | **Review › Send a Version…** | Prepare a stamped PDF and optional Word or Google Docs copies for selected coauthors. | `scriptorium send` |
 | **Review › Who Has What** | See who received each version and whose review came back. | `scriptorium status` |
 | **Review › Import Review…** | Import annotations from a PDF, comments and tracked changes from Word, or comments and suggestions from Google Docs. | `scriptorium intake` |
-| **Review › Show Reply → Export reply…** | Write the response table in Word, build a diff and add replies to the reviewer’s original PDF for PDF rounds. | `scriptorium respond ROUND`, or `scriptorium reply-pdf ROUND` for the answered PDF alone |
+| **Review › Show Reply → Export reply…** | Write Word and Markdown response tables and add replies to the reviewer’s original PDF for PDF rounds. | `scriptorium respond ROUND --no-diff`, or `scriptorium reply-pdf ROUND` for the answered PDF alone |
+| **Review › Build the Diff** | Compare the revised paper with the version the reviewer read. | `scriptorium respond ROUND` includes the diff with the reply package. |
 | **File › Update Paper Template…** | Preview changes, save a backup version and see which files need a conflict resolved. | `scriptorium update` |
 
 ## Install the optional command
