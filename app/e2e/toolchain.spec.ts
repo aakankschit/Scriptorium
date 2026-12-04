@@ -167,7 +167,7 @@ test('bundled tools precede the login PATH and an explicit backend takes precede
         console.log('PDF engine directory:', origin)
         await shot(running, '08-login-pdf')
         if (process.env.SCRIPTORIUM_SHOTS) copyFileSync(rendered(running, 'manuscript.pdf'), path.join(process.env.SCRIPTORIUM_SHOTS, 'login.pdf'))
-        expect(origin).toBe(state.rows.find(row => row.key === 'texBin')!.path)
+        expect(realpathSync(origin)).toBe(realpathSync(state.rows.find(row => row.key === 'texBin')!.path))
         await running.page.evaluate(() => window.api.updateSettings({ backendOverride: 'scriptorium' }))
       }
       await expect.poll(async () => (await running.page.evaluate(() => window.api.setup())).progress).toBe(null)
