@@ -202,6 +202,7 @@ export interface AppState {
   restoring: { rev: string; label: string; plan: RestoreResult; busy: boolean } | null
   /** A passage's states, oldest first, while they are shown. */
   layers: { comment: string; layers: Layer[]; loading: boolean; error: string | null } | null
+  setupOpen: boolean
   quickOpen: boolean
   layout: Layout
   notice: string | null
@@ -344,6 +345,7 @@ export const useStore = create<AppState>(() => ({
   picking: null,
   restoring: null,
   layers: null,
+  setupOpen: false,
   quickOpen: false,
   layout: DEFAULT_LAYOUT,
   notice: null,

@@ -1,0 +1,135 @@
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { expect, test } from '@playwright/test'
+import { inPreview, launch, makePaper, menu, quit, rendered, shot, type Running } from './helpers'
+
+/** Quarto finishes before Chromium paints the guest page. Inspect the guest's
+ * actual compositor surface before capturing the entire window for acceptance. */
+async function waitForPreview(running: Running, format: 'html' | 'pdf') {
+  const view = await running.page.locator('webview:visible').first().boundingBox()
+  expect(view).toBeTruthy()
+  const rect = { x: Math.ceil(view!.x), y: Math.ceil(view!.y), width: Math.floor(view!.width), height: Math.floor(view!.height) }
+  await expect.poll(() => running.app.evaluate(async ({ BrowserWindow }, { rect, format }) => {
+    const pixels = (await BrowserWindow.getAllWindows()[0].capturePage(rect)).toBitmap()
+    let ink = 0
+    let white = 0
+    for (let i = 0; i < pixels.length; i += 4) {
+      const b = pixels[i], g = pixels[i + 1], r = pixels[i + 2]
+      if (r > 245 && g > 245 && b > 245) white++
+      if (format === 'pdf' ? b > r + 40 && r < 100 && g > r + 10 : r < 100 && g < 100 && b < 100) ink++
+    }
+    return white > 1000 && ink > 200
+  }, { rect, format })).toBe(true)
+}
+
+test('a bundled first launch prepares LaTeX and creates and renders a paper', async () => {
+  test.skip(process.env.SCRIPTORIUM_BUNDLE_E2E !== '1', 'requires the native vendor payload and paper Python dependencies')
+  test.setTimeout(300_000)
+  const home = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-first-launch-'))
+  const env: Record<string, string> = process.platform === 'win32'
+    ? { USERPROFILE: home, LOCALAPPDATA: path.join(home, 'AppData', 'Local'), APPDATA: path.join(home, 'AppData', 'Roaming'), PATH: path.join(process.env.SystemRoot!, 'System32') }
+    : { HOME: home, PATH: '/usr/bin:/bin' }
+  const running = await launch(null, undefined, { toolchain: { emptyGitIdentity: true, env: { ...env, SCRIPTORIUM_NO_SYSTEM_TOOLS: '1', UV_PYTHON_PREFERENCE: 'only-managed' } } })
+  const { page } = running
+  try {
+    const setup = page.getByRole('dialog', { name: 'Setup', exact: true })
+    await page.getByRole('button', { name: /Preparing LaTeX/ }).click()
+    await expect(setup).toBeVisible()
+    const state = await page.evaluate(() => window.api.setup())
+    for (const row of state.rows) {
+      console.log(row.label, row.source, row.path)
+      expect(row.source).toBe('bundled')
+    }
+    await expect(setup.getByRole('progressbar')).toBeVisible()
+    if (process.env.SCRIPTORIUM_SHOTS) {
+      mkdirSync(process.env.SCRIPTORIUM_SHOTS, { recursive: true })
+      await page.screenshot({ path: path.join(process.env.SCRIPTORIUM_SHOTS, '01-preparing-latex.png') })
+    }
+    await expect(setup.getByRole('progressbar')).toHaveCount(0, { timeout: 90_000 })
+    await expect(setup.getByRole('alert')).toHaveCount(0)
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme })
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      if (process.env.SCRIPTORIUM_SHOTS) await page.screenshot({ path: path.join(process.env.SCRIPTORIUM_SHOTS, '02-setup-' + theme + '.png') })
+    }
+    await setup.getByRole('button', { name: 'Done' }).click()
+    await page.getByRole('button', { name: 'New Paper…' }).click()
+    const form = page.getByRole('dialog', { name: 'New paper' })
+    await form.locator('[name=title]').fill('Bundled paper')
+    await form.locator('[name=author_name]').fill('Test Author')
+    await form.locator('[name=author_email]').fill('test@example.org')
+    await form.locator('[name=parent]').fill(home)
+    await expect(form.locator('.np-tree-name').filter({ hasText: /^manuscript\.qmd$/ })).toBeVisible()
+    await shot(running, '03-new-paper')
+    await form.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(page.locator('.titlebar-title')).toHaveText('bundled-paper', { timeout: 150_000 })
+    await expect(page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', 'scriptorium 0.3.0')
+    const git = state.rows.find(row => row.key === 'gitPath')!.path
+    const folder = path.join(home, 'bundled-paper')
+    expect(execFileSync(git, ['config', '--local', 'user.email'], { cwd: folder, encoding: 'utf8' }).trim()).toBe('test@example.org')
+    expect(execFileSync(git, ['log', '-1', '--format=%an'], { cwd: folder, encoding: 'utf8' }).trim()).toBe('Test Author')
+    if (process.platform !== 'win32') {
+      const processes = execFileSync('/bin/ps', ['-Ao', 'command='], { encoding: 'utf8' })
+      const serve = processes.split('\n').find(line => line.includes('scriptorium serve --paper ' + home))
+      console.log(serve)
+      expect(serve).toContain(state.rows[0].path + ' -I -B -m scriptorium serve')
+    }
+    await expect(page.locator('.status-render')).toContainText('Preview rendered', { timeout: 90_000 })
+    await expect.poll(() => inPreview<string>(page, 'document.querySelector("h1.title")?.textContent')).toBe('Bundled paper')
+    if (process.env.SCRIPTORIUM_SHOTS) await waitForPreview(running, 'html')
+    await shot(running, '04-html')
+    await menu(running.app, 'render-pdf')
+    await expect(page.locator('.status-render')).toContainText('PDF rendered', { timeout: 90_000 })
+    const pdf = rendered(running, 'manuscript.pdf')
+    expect(readFileSync(pdf).subarray(0, 5).toString()).toBe('%PDF-')
+    if (process.env.SCRIPTORIUM_SHOTS) {
+      await waitForPreview(running, 'pdf')
+      await shot(running, '05-pdf')
+    }
+    if (process.env.SCRIPTORIUM_SHOTS) {
+      mkdirSync(process.env.SCRIPTORIUM_SHOTS, { recursive: true })
+      copyFileSync(pdf, path.join(process.env.SCRIPTORIUM_SHOTS, 'paper.pdf'))
+    }
+  } finally {
+    console.log('Paper and first-run home:', home)
+    await quit(running)
+  }
+})
+
+test('bundled tools precede the login PATH and an explicit backend takes precedence', async () => {
+  test.skip(process.env.SCRIPTORIUM_LOGIN_E2E !== '1', 'requires a vendor payload and an editable scriptorium on the login PATH')
+  const options = { toolchain: { env: { PYTHONDONTWRITEBYTECODE: '1' } } }
+  const data = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-login-'))
+  const paper = makePaper()
+  // Ask the engine that actually typesets the PDF for its binary directory.
+  // The test document is copied into the renderer's shadow before it is compiled.
+  appendFileSync(path.join(paper, 'manuscript.qmd'), '\n```{=latex}\n' + String.raw`\directlua{local f=assert(io.open("engine-origin.txt","w")); f:write(kpse.var_value("SELFAUTOLOC")); f:close()}` + '\n```\n')
+  appendFileSync(path.join(paper, '_quarto.yml'), '\npdf-engine: lualatex\n')
+  for (const explicit of [false, true]) {
+    if (explicit) writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ backendCommand: 'scriptorium' }))
+    const running = await launch(paper, data, options)
+    try {
+      await expect(running.page.locator('.file-row').first()).toBeVisible()
+      const state = await running.page.evaluate(() => window.api.setup())
+      for (const row of state.rows) {
+        console.log(row.label, row.source, row.path)
+        expect(row.source).toBe(explicit && row.key === 'backendCommand' ? 'own' : 'bundled')
+      }
+      const backend = state.rows.find(row => row.key === 'backendCommand')!
+      const ps = execFileSync('/bin/ps', ['-Ao', 'command='], { encoding: 'utf8' })
+      const serve = ps.split('\n').find(line => line.includes('serve --paper ' + paper) && line.includes(backend.path))
+      console.log(serve)
+      expect(serve).toBeTruthy()
+      if (!explicit) {
+        await menu(running.app, 'render-pdf')
+        await expect(running.page.locator('.status-render')).toContainText('PDF rendered', { timeout: 120_000 })
+        const origin = readFileSync(path.resolve(path.dirname(rendered(running, 'manuscript.pdf')), '../engine-origin.txt'), 'utf8')
+        console.log('PDF engine directory:', origin)
+        expect(origin).toBe(state.rows.find(row => row.key === 'texBin')!.path)
+      }
+      await expect.poll(async () => (await running.page.evaluate(() => window.api.setup())).progress).toBe(null)
+    } finally { await quit(running) }
+  }
+})

@@ -5,7 +5,12 @@ import path from 'node:path'
 import { ASSISTANT_IDS, type AssistantId, type Layout, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
-  backendCommand: 'scriptorium',
+  backendCommand: '',
+  quartoPath: '',
+  texBin: '',
+  gitPath: '',
+  uvPath: '',
+  lfsPath: '',
   recent: [],
   layout: {
     sidebarWidth: 220,

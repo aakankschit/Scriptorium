@@ -65,6 +65,7 @@ export interface PaperEvents {
   taskLog: (text: string, fresh: boolean) => void
   /** What the backend prints while it works (an export says what it is doing as it goes). */
   backendLog: (text: string) => void
+  progress: (message: string | null) => void
   backend: (status: BackendStatus) => void
 }
 
@@ -126,10 +127,13 @@ export class PaperSession {
     /** The folder Quarto renders in; see shadow.ts. */
     readonly shadow: string,
     private readonly events: PaperEvents,
+    quarto?: string,
+    private readonly waitTex?: () => Promise<void>,
   ) {
     this.repo = info.repo
     this.queue = new RenderQueue(
       quartoRunner({
+        quarto,
         shadow: this.shadow,
         env,
         python: () => this.info.env ?? { python: this.info.python, activate: null },
@@ -153,25 +157,33 @@ export class PaperSession {
     })
     this.watcher.start()
     backend.on('status', (status) => this.events.backend(status))
+    backend.on('progress', message => { if (!this.disposed) this.events.progress(message) })
     backend.on('stderr', (text) => this.events.backendLog(text))
   }
 
   static async open(
     folder: string,
-    backendCommand: string,
+    backendCommand: string | string[],
     env: NodeJS.ProcessEnv,
     shadowFor: (repo: string) => string,
     events: PaperEvents,
+    quarto?: string,
+    waitTex?: () => Promise<void>,
   ): Promise<PaperSession> {
     const backend = new Backend(backendCommand, folder, env)
     backend.start()
     try {
       const info = await backend.call<PaperInfo>('paper.open')
-      return new PaperSession(info, backend, env, shadowFor(info.repo), events)
+      return new PaperSession(info, backend, env, shadowFor(info.repo), events, quarto, waitTex)
     } catch (e) {
       backend.stop()
       throw e
     }
+  }
+
+  async call(method: string, params: Record<string, unknown>) {
+    if (['export.run', 'versions.diff_pdf', 'reply.diff'].includes(method)) await this.waitTex?.()
+    return this.backend.call(method, params)
   }
 
   async read(rel: string): Promise<FileContent> {
@@ -262,6 +274,7 @@ export class PaperSession {
    * made here (a second one, so a preview and a diff never render in one folder),
    * which keeps the paper's own .tex and PDF as they are. It takes minutes. */
   async replyDiff(round: string, rebuild: boolean): Promise<ReplyRound> {
+    await this.waitTex?.()
     const copy = this.shadow + '-diff'
     await syncShadow(
       this.repo,
@@ -274,6 +287,7 @@ export class PaperSession {
   /** Build the marked-up PDF of what changed since a version (a commit, tag, send or checkpoint), in
    * the same copy of the paper a round's diff is built in. It takes minutes the first time. */
   async versionDiff(rev: string, rebuild: boolean): Promise<{ pdf: string | null; label: string; same?: boolean }> {
+    await this.waitTex?.()
     const copy = this.shadow + '-diff'
     await syncShadow(
       this.repo,
@@ -283,10 +297,11 @@ export class PaperSession {
     return this.backend.call('versions.diff_pdf', { rev, render_in: copy, rebuild })
   }
 
-  render(job: RenderJob): void {
+  async render(job: RenderJob): Promise<void> {
     if (!this.info.documents.some((d) => d.path === job.doc)) {
       throw new Error(`${job.doc} is not one of the paper's documents`)
     }
+    if (job.format === 'pdf') await this.waitTex?.()
     this.queue.request(job)
   }
 

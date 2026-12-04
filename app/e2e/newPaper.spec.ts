@@ -350,3 +350,45 @@ test('sets up a folder with a draft and refreshes its setup in the app', async (
     await quit(running)
   }
 })
+
+test('unfinished setup steps stay in New Paper and Retry syncs the new folder', async () => {
+  const data = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-retry-'))
+  const parent = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-new-'))
+  const backend = path.join(data, 'report.cjs')
+  writeFileSync(backend, `
+    const fs = require('node:fs')
+    const [cmd, folder, option] = process.argv.slice(2)
+    if (cmd === 'new' && folder !== '--describe' && option !== '--tree') {
+      if (!process.argv.includes('--report-json')) process.exit(2)
+      fs.mkdirSync(folder)
+      fs.writeFileSync(require('node:path').join(folder, 'manuscript.qmd'), '# Title')
+      console.log(JSON.stringify({path: folder, problems: [
+        {step: 'uv-sync', message: 'Package download interrupted.'},
+        {step: 'git-lfs', message: 'LFS hooks need attention.'},
+      ]}))
+    } else {
+      const offer = {templates: [{id: 'generic', name: 'Generic'}], defaults: {}, help: {}, identity: {}, layout_keys: [], tools: {git: true, git_lfs: true, uv: true}}
+      console.log(JSON.stringify(cmd === 'env' ? { groups: [] } : folder === '--describe' ? offer : ['manuscript.qmd']))
+
+    }
+  `)
+  const bin = path.join(data, 'chosen')
+  mkdirSync(bin)
+  const uv = path.join(bin, process.platform === 'win32' ? 'sync-test.cmd' : 'sync-test')
+  writeFileSync(uv, process.platform === 'win32' ? '@echo %1>sync-ran.txt\r\n' : '#!/bin/sh\nprintf "%s" "$1" >sync-ran.txt\n', { mode: 0o755 })
+  writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ backendCommand: `"${process.execPath}" "${backend}"`, uvPath: uv }))
+  const running = await launch(null, data)
+  try {
+    const page = running.page
+    await page.getByRole('button', { name: 'New Paper…' }).click()
+    await field(page, 'title').fill('Sync retry')
+    await field(page, 'parent').fill(parent)
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click()
+    const failure = dialog(page).getByRole('alert')
+    await expect(failure).toContainText('Package download interrupted.')
+    await failure.getByRole('button', { name: 'Retry' }).click()
+    await expect(failure).not.toContainText('Package download interrupted.')
+    await expect(failure).toContainText('LFS hooks need attention.')
+    expect(readFileSync(path.join(parent, 'sync-retry', 'sync-ran.txt'), 'utf8').trim()).toBe('sync')
+  } finally { await quit(running) }
+})

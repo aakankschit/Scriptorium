@@ -67,6 +67,7 @@ async function readMeta(file: string): Promise<Meta> {
 }
 
 export interface QuartoOptions {
+  quarto?: string
   shadow: string
   env: NodeJS.ProcessEnv
   /** The paper's Python as it is now: asked at each render, since the author can change it in the window. */
@@ -115,7 +116,13 @@ export function renderEnv(base: NodeJS.ProcessEnv, python: Pick<PythonEnv, 'pyth
   env.PYTHONDONTWRITEBYTECODE = '1'
   if (python.activate) {
     Object.assign(env, python.activate.vars)
-    return envWithPath(env, mergePath(python.activate.path, env[findPathKey(env)]))
+    const searchPath = env[findPathKey(env)]
+    // Activation can include another TeX installation (notably a conda environment).
+    // Preserve the launcher's tool directories ahead of the paper environment.
+    const dirs = (searchPath || '').split(path.delimiter)
+    const texAt = env.SCRIPTORIUM_TEX_BIN ? dirs.indexOf(env.SCRIPTORIUM_TEX_BIN) : -1
+    const tools = dirs.slice(0, texAt + 1).join(path.delimiter)
+    return envWithPath(env, mergePath(tools, python.activate.path, searchPath))
   }
   return env
 }
@@ -123,9 +130,9 @@ export function renderEnv(base: NodeJS.ProcessEnv, python: Pick<PythonEnv, 'pyth
 /** A runner for the render queue: `quarto render` in the shadow, its output streamed to the log. */
 export function quartoRunner(options: QuartoOptions): Runner {
   return async (job, onLog, signal): Promise<RunResult> => {
-    const quarto = which('quarto', options.env)
+    const quarto = options.quarto ?? which('quarto', options.env)
     if (!quarto) {
-      onLog('Cannot find quarto on the PATH. Install it from https://quarto.org.\n')
+      onLog('Choose a Quarto installation in Setup.\n')
       return { code: null }
     }
     await options.prepare()
@@ -138,6 +145,11 @@ export function quartoRunner(options: QuartoOptions): Runner {
     if (styled) {
       args = ['render', job.doc, ...styled.args]
       output = styled.output
+    }
+    if (job.format === 'pdf' && options.env.SCRIPTORIUM_TEX_BIN) {
+      // Quarto otherwise prefers ~/Library/TinyTeX even when a different TeX heads PATH.
+      args.push('-M', 'latex-tinytex:false')
+      if (!options.env.SCRIPTORIUM_TEX_OWNED) args.push('-M', 'latex-auto-install:false')
     }
     const python = options.python()
     const env = renderEnv(options.env, python)

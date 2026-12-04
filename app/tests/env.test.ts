@@ -1,6 +1,6 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { envWithPath, findPathKey, which } from '../src/main/env'
+import { envWithPath, findPathKey, resolveEnv, which } from '../src/main/env'
 
 vi.mock('node:fs', { spy: true })
 
@@ -58,4 +58,15 @@ describe('the Windows PATH', () => {
     expect(source).toEqual({ PATH: 'C:\\first', Path: 'C:\\second', PaTh: 'C:\\third', OTHER: 'value' })
     expect(envWithPath(source, '/bin', 'darwin')).toEqual({ ...source, PATH: '/bin' })
   })
+})
+
+it('isolates the child PATH from the login shell and conventional tool locations', async () => {
+  vi.stubEnv('SCRIPTORIUM_NO_SYSTEM_TOOLS', '1')
+  vi.stubEnv('PATH', '/host/tool/bin')
+  try {
+    const env = await resolveEnv()
+    expect(env[findPathKey(env)]).toBe(process.platform === 'win32' ? (process.env.SystemRoot || 'C:\\Windows') + '\\System32' : '/usr/bin:/bin')
+  } finally {
+    vi.unstubAllEnvs()
+  }
 })
