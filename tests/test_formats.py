@@ -766,7 +766,7 @@ def test_export_knows_the_paper_however_its_folder_is_spelt(paper, stand_ins):
 def test_a_missing_class_is_reported_not_installed(paper, stand_ins, tmp_path, monkeypatch):
     monkeypatch.setattr(formats, "tex_missing", lambda files: ("achemso.cls",))
     for act in (lambda: formats.export("jctc", tmp_path / "b"), lambda: formats.render("jctc")):
-        with pytest.raises(SystemExit, match="needs achemso.cls.*installs nothing"):
+        with pytest.raises(SystemExit, match="needs achemso.cls.*Setup…"):
             act()
     assert any("achemso.cls" in n for n in formats.prepare(paper, "jctc")["notes"])
     assert stand_ins["quarto"] == []
@@ -906,7 +906,7 @@ def test_prepare_for_acss_template_layout(paper, monkeypatch):
     monkeypatch.setattr(formats, "tex_missing", lambda files: tuple(f for f in files if f == "authblk.sty"))
     listed = {f["id"]: f for f in formats.formats()}
     assert listed["jctc-template"]["missing"] == ["authblk.sty"] and listed["jctc-journal"]["available"]
-    with pytest.raises(SystemExit, match="jctc-template needs authblk.sty.*installs nothing.*tlmgr install preprint"):
+    with pytest.raises(SystemExit, match="jctc-template needs authblk.sty.*Setup….*tlmgr install preprint"):
         formats.render("jctc", layout="template")
     monkeypatch.setattr(formats, "tex_missing", lambda files: tuple(f for f in files if f == "achemso.cls"))
     listed = {f["id"]: f for f in formats.formats()}

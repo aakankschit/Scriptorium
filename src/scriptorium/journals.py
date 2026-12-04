@@ -53,6 +53,7 @@ from datetime import date
 from pathlib import Path
 
 from . import config as kitconfig
+from . import texpackages
 from . import formats
 from . import texdiff
 from ._fs import is_link_or_junction, unlink_or_rmtree
@@ -139,13 +140,21 @@ def listing(start: Path | None = None) -> dict:
             "paper": {"journal": p["journal"], "file": str(p["path"]), "problem": p["problem"]}}
 
 
+def _acs_catalog() -> dict:
+    cat = formats.acs_catalog()
+    if not cat["journals"] and texpackages.owned():
+        texpackages.install_file("achemso.cls", texdiff.tex_env())
+        cat = formats.acs_catalog()
+    return cat
+
+
 def acs() -> dict:
     """Every ACS journal the installed achemso class knows: {achemso (its version),
     journals: [{code, name, numbered, sections, types, default_type, si, key,
     origin}], problem}. `key` is the journal's key when it is one already (it ships,
     or was added), with where from in `origin`; `name` is the abbreviated title, as
     achemso has it. Without achemso the list is empty and `problem` says so."""
-    cat = formats.acs_catalog()
+    cat = _acs_catalog()
     have: dict[str, dict] = {}
     for key, d in formats.definitions(None, check_tex=False).items():
         spec = d["profile"].get("format")
@@ -157,8 +166,8 @@ def acs() -> dict:
             "problem": None if rows else NO_ACHEMSO}
 
 
-NO_ACHEMSO = ("this computer's LaTeX has no achemso class, which is what knows the ACS journals. Scriptorium installs "
-              "nothing into your LaTeX: with TeX Live or TinyTeX, `tlmgr install achemso` adds it")
+NO_ACHEMSO = ("this computer's LaTeX has no achemso class, which is what knows the ACS journals. "
+              f"{texpackages.SETUP} To add it to your own TeX Live, run `tlmgr install achemso`.")
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +285,7 @@ def add(*, acs: str | None = None, rsc: str | None = None, file: str | Path | No
                 dest.write_bytes(earlier)
             raise
     elif acs:
-        cat = formats.acs_catalog()
+        cat = _acs_catalog()
         if not cat["journals"]:
             raise SystemExit(f"error: {NO_ACHEMSO}")
         asked = acs.strip()

@@ -13,12 +13,14 @@ Exits 1 if anything needs fixing; notes are advice and do not fail.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+from . import __version__
 from . import cells as qmdcells
 from . import config as kitconfig
 from . import pyenv
@@ -310,6 +312,22 @@ def journal_problem(cfg: dict) -> str | None:
     return own["problem"] if own else cfg["journal_problem"]
 
 
+def tool_source(path: str, *, tex: bool = False) -> str:
+    root = os.environ.get("SCRIPTORIUM_TOOLCHAIN")
+    bundled = root and Path(path).resolve().is_relative_to(Path(root).resolve())
+    if tex and os.environ.get("SCRIPTORIUM_TEX_OWNED") == "1" and os.environ.get("SCRIPTORIUM_TEX_BIN"):
+        bundled = True
+    return f"{'bundled' if bundled else 'your own'} ({path})"
+
+
+def check_tool(rep: Report, tool: str, path: str | None, purpose: str, hint: str, *, tex: bool = False) -> None:
+    if path:
+        rep.ok(f"{tool} found{purpose}: {tool_source(path, tex=tex)}")
+    else:
+        fix = "open Scriptorium › Setup…" if os.environ.get("SCRIPTORIUM_TOOLCHAIN") else hint
+        rep.fix(f"{tool} not found{purpose}: {fix}")
+
+
 def check_render_tools(rep: Report) -> None:
     tex = texdiff.tex_env()
     windows = sys.platform == "win32"
@@ -317,13 +335,12 @@ def check_render_tools(rep: Report) -> None:
     tex_install = "MiKTeX or TeX Live" if windows else "TeX Live"
     tlmgr = (r"%APPDATA%\TinyTeX\bin\windows\tlmgr.bat" if windows
              else "~/Library/TinyTeX/bin/universal-darwin/tlmgr")
-    rep.check(bool(shutil.which("quarto")), "quarto found",
-              f"quarto not found: install it from https://quarto.org/docs/get-started/ or run `{quarto_install}`")
-    rep.check(bool(texdiff.which("lualatex", tex)), "lualatex found (PDF rendering)",
-              f"lualatex not found for PDF rendering: run `quarto install tinytex --update-path` or install {tex_install}")
-    rep.check(bool(texdiff.which("latexdiff", tex)), "latexdiff found (scriptorium diff)",
-              "latexdiff not found, so `scriptorium diff` cannot mark changes: run `tlmgr install latexdiff` "
-              f"or `{tlmgr} install latexdiff` if tlmgr is not on PATH")
+    check_tool(rep, "quarto", shutil.which("quarto"), "",
+               f"install it from https://quarto.org/docs/get-started/ or run `{quarto_install}`")
+    check_tool(rep, "lualatex", texdiff.which("lualatex", tex), " for PDF rendering",
+               f"run `quarto install tinytex --update-path` or install {tex_install}", tex=True)
+    check_tool(rep, "latexdiff", texdiff.which("latexdiff", tex), " for scriptorium diff",
+               f"run `tlmgr install latexdiff` or `{tlmgr} install latexdiff` if tlmgr is not on PATH", tex=True)
 
 
 def check_antigravity(rep: Report) -> None:
@@ -334,17 +351,19 @@ def check_antigravity(rep: Report) -> None:
     try:
         result = subprocess.run([agy, "--help"], capture_output=True, text=True, errors="replace", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
-        rep.note("agy found, but `agy --help` could not be read to check for ACP support")
+        rep.note(f"agy found, {tool_source(agy)}, but `agy --help` could not be read to check for ACP support")
         return
     if re.search(r"(^|\s)acp(\s|$)", result.stdout + "\n" + result.stderr):
-        rep.ok("agy found with ACP support (Gemini)")
+        rep.ok(f"agy found with ACP support (Gemini): {tool_source(agy)}")
     else:
-        rep.note("agy found, but `agy --help` does not list acp (needed for Gemini): run `agy update`")
+        rep.note(f"agy found, {tool_source(agy)}, but `agy --help` does not list acp (needed for Gemini): run `agy update`")
 
 
 def run_system_checks(rep: Report) -> Report:
     """The required tools and optional integrations, independent of any paper."""
     rep.group = "system"
+    if os.environ.get("SCRIPTORIUM_TOOLCHAIN"):
+        rep.ok(f"Scriptorium {__version__} backend Python: {tool_source(sys.executable)}")
     check_render_tools(rep)
     windows = sys.platform == "win32"
     fixes = (
@@ -357,16 +376,18 @@ def run_system_checks(rep: Report) -> Report:
         ("git-lfs", "install it from https://git-lfs.com or run `brew install git-lfs`, then run `git lfs install`"),
     )
     for tool, fix in fixes:
-        rep.check(bool(shutil.which(tool)), f"{tool} found", f"{tool} not found: {fix}")
+        check_tool(rep, tool, shutil.which(tool), "", fix)
 
-    if all(shutil.which(tool) for tool in ("pdftotext", "pdfimages")):
-        rep.ok("poppler found (pdftotext and pdfimages)")
+    poppler = [shutil.which(tool) for tool in ("pdftotext", "pdfimages")]
+    if all(poppler):
+        rep.ok("poppler found: " + ", ".join(tool_source(path) for path in poppler))
     else:
         poppler_install = "winget install oschwartz10612.Poppler" if windows else "brew install poppler"
-        rep.note(f"poppler tools not found (optional, for `scriptorium fig check`): `{poppler_install}`")
+        hint = "" if os.environ.get("SCRIPTORIUM_TOOLCHAIN") else f": `{poppler_install}`"
+        rep.note(f"poppler tools not found (optional, for `scriptorium fig check`){hint}")
     for tool, who in (("claude", "Claude"), ("codex", "ChatGPT and local models"), ("ollama", "local models")):
-        if shutil.which(tool):
-            rep.ok(f"{tool} found ({who})")
+        if path := shutil.which(tool):
+            rep.ok(f"{tool} found ({who}): {tool_source(path)}")
         else:
             rep.note(f"{tool} not found (optional, for {who})")
     check_antigravity(rep)

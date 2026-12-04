@@ -29,6 +29,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import texpackages
 from .project import output_dir
 
 TEX_GLOBS = ["~/Library/TinyTeX/bin/*", "~/.TinyTeX/bin/*", "/Library/TeX/texbin",
@@ -88,6 +89,12 @@ STAMP = r"""\AddToHook{shipout/foreground}{\put(18pt,-\dimexpr\paperheight-10pt\
 def tex_env() -> dict:
     """PATH with the usual TeX install folders added: TinyTeX is often missing from a
     non-login shell's PATH even though Quarto finds it."""
+    env = dict(os.environ)
+    if folder := env.get("SCRIPTORIUM_TEX_BIN"):
+        env["PATH"] = os.pathsep.join([folder, env.get("PATH", "")])
+        return env
+    if env.get("SCRIPTORIUM_NO_SYSTEM_TOOLS") == "1":
+        return env
     found: list[str] = []
     windows = sys.platform == "win32"
     patterns = [*TEX_GLOBS, *WINDOWS_TEX_GLOBS] if windows else TEX_GLOBS
@@ -102,18 +109,33 @@ def tex_env() -> dict:
                 found += [str(d) for d in sorted(root.glob(suffix)) if d.is_dir()]
         elif p.is_dir():
             found.append(str(p))
-    env = dict(os.environ)
     env["PATH"] = os.pathsep.join(found + [env.get("PATH", "")])
     return env
 
 
 def which(tool: str, env: dict) -> str | None:
+    if env.get("SCRIPTORIUM_TEX_BIN"):
+        return texpackages.selected_tool(tool, env)
     return shutil.which(tool, path=env["PATH"])
 
 
+def latexdiff(env: dict) -> str | None:
+    path = which("latexdiff", env)
+    if not path and texpackages.owned():
+        texpackages.install_file("latexdiff.pl", env, present=lambda: bool(which("latexdiff", env)))
+        path = which("latexdiff", env)
+    return path
+
+
+MISSING_LATEXDIFF = f"latexdiff was not found. {texpackages.SETUP} With TeX Live, run `tlmgr install latexdiff`."
+
+
 def quarto_command() -> str:
-    # On Windows Quarto can be a .cmd file. CreateProcess does not search PATHEXT.
-    return (shutil.which("quarto") or "quarto") if sys.platform == "win32" else "quarto"
+    # Resolve before activating the paper environment, which may have its own Quarto.
+    path = shutil.which("quarto")
+    if not path and os.environ.get("SCRIPTORIUM_TOOLCHAIN"):
+        raise SystemExit("Quarto was not found. Open Scriptorium › Setup….")
+    return path or "quarto"
 
 
 def quarto_env(python: str | None = None) -> dict:
@@ -129,14 +151,25 @@ def quarto_env(python: str | None = None) -> dict:
     if python:
         env["QUARTO_PYTHON"] = str(Path(python).expanduser())
         env = pyenv.activate(env, env["QUARTO_PYTHON"])
+    if folder := env.get("SCRIPTORIUM_TEX_BIN"):
+        env["PATH"] = os.pathsep.join([folder, env.get("PATH", "")])
     return env
+
+
+def quarto_tex_args() -> list[str]:
+    # Quarto otherwise prefers ~/Library/TinyTeX even over the first PATH entry.
+    if not os.environ.get("SCRIPTORIUM_TEX_BIN"):
+        return []
+    install = "true" if texpackages.owned() else "false"
+    return ["-M", "latex-tinytex:false", "-M", f"latex-auto-install:{install}"]
 
 
 def render(repo: Path, root: Path, extra: list[str] = (), python: str | None = None) -> tuple[Path, str]:
     """`quarto render <root> --to pdf`, keeping the .tex. Returns the .tex and the
     LaTeX engine Quarto ran (from its log), so a diff compiles the same way."""
     env = quarto_env(python)
-    cmd = [quarto_command(), "render", root.relative_to(repo).as_posix(), "--to", "pdf", "-M", "keep-tex:true", *extra]
+    cmd = [quarto_command(), "render", root.relative_to(repo).as_posix(), "--to", "pdf",
+           "-M", "keep-tex:true", *extra, *quarto_tex_args()]
     start = time.time()
     r = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, env=env)
     log = r.stdout + r.stderr
@@ -172,11 +205,10 @@ def build(old: Path, new: Path, compile_dir: Path, out_dir: Path, engine: str = 
     env = tex_env()
     tools = {}
     for tool in ("latexdiff", engine):
-        found = which(tool, env)
+        found = latexdiff(env) if tool == "latexdiff" else which(tool, env)
         if not found:
-            raise SystemExit(f"{tool} not found. latexdiff ships with TeX Live and TinyTeX: "
-                             f"`tlmgr install latexdiff`" if tool == "latexdiff" else f"{tool} not found")
-        tools[tool] = found if sys.platform == "win32" else tool
+            raise SystemExit(MISSING_LATEXDIFF if tool == "latexdiff" else f"{tool} not found. {texpackages.SETUP}")
+        tools[tool] = found
     out_dir.mkdir(parents=True, exist_ok=True)
     pre = out_dir / ".diff-preamble.tex"
     pre.write_text(PREAMBLE, encoding="utf-8")
@@ -205,11 +237,25 @@ def build(old: Path, new: Path, compile_dir: Path, out_dir: Path, engine: str = 
     try:
         bib = "biber" if r"\addbibresource" in text else "bibtex" if re.search(r"\\bibliography\{", text) else None
         for n in range(3):
-            subprocess.run([tools[engine], "-interaction=nonstopmode", "-file-line-error", staged.name],
-                           cwd=compile_dir, capture_output=True, text=True, env=env)
-            if n == 0 and bib and (found := which(bib, env)):
-                subprocess.run([found if sys.platform == "win32" else bib, stem], cwd=compile_dir,
-                               capture_output=True, text=True, env=env)
+            cmd = [tools[engine], "-interaction=nonstopmode", "-halt-on-error", "-file-line-error", staged.name]
+            for attempt in range(2):
+                result = subprocess.run(cmd, cwd=compile_dir, capture_output=True, text=True, errors="replace", env=env)
+                if not result.returncode:
+                    break
+                output = result.stdout + result.stderr
+                missing = re.search(r"File [`']([A-Za-z0-9_.+-]+)' not found", output)
+                if missing and not texpackages.owned():
+                    raise SystemExit(f"The diff needs {missing[1]}. {texpackages.SETUP}")
+                if attempt or not missing:
+                    raise SystemExit(f"The diff did not compile:\n{output[-2000:]}")
+                texpackages.install_file(missing[1], env)
+            if n == 0 and bib:
+                found = which(bib, env)
+                if not found:
+                    raise SystemExit(f"The diff needs {bib}. {texpackages.SETUP}")
+                result = subprocess.run([found, stem], cwd=compile_dir, capture_output=True, text=True, env=env)
+                if result.returncode:
+                    raise SystemExit(f"{bib} failed:\n{(result.stdout + result.stderr)[-2000:]}")
         log = compile_dir / f"{stem}.log"
         errs = re.findall(r"^(?:\S+:\d+: |! ).*", log.read_text(errors="replace", encoding="utf-8"), re.M) if log.exists() else []
         pdf = compile_dir / f"{stem}.pdf"

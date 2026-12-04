@@ -141,3 +141,39 @@ def test_a_paper_can_be_made_for_a_journal_of_the_authors_own(somewhere, tmp_pat
     # a name that is no journal at all is still refused by the template
     with pytest.raises(Exception):
         new("nothing", "--defaults", "--no-git", "--no-sync", "-q", "-d", "journal=no-such-journal")
+
+
+def test_report_collects_all_setup_failures(somewhere, monkeypatch, capsys):
+    import subprocess
+
+    import sys
+    popen = subprocess.Popen
+
+    def failing(cmd, **kwargs):
+        if cmd[:2] in (("uv", "sync"), ("git", "commit"), ("git", "lfs")):
+            cmd = [sys.executable, "-c", "raise SystemExit('injected error')"]
+        return popen(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", failing)
+    assert new("created", "--defaults", "-q", "--report-json") == 0
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert report["path"] == str((somewhere / "created").resolve())
+    assert (somewhere / "created/manuscript.qmd").exists()
+    assert [p["step"] for p in report["problems"]] == ["uv-sync", "git-lfs", "git-commit"]
+    assert all("injected error" in p["message"] for p in report["problems"])
+
+
+def test_new_sets_repo_local_identity_from_answers(somewhere, monkeypatch, capsys):
+    import subprocess
+
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(somewhere / "absent"))
+    for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.delenv(key, raising=False)
+    assert new("created", "--defaults", "--no-sync", "-q", "--report-json", "-d", "use_lfs=false",
+               "-d", "author_name=Ada Author", "-d", "author_email=ada@example.org") == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["problems"] == []
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=somewhere / "created", text=True).strip()
+    assert git("config", "--local", "user.name") == "Ada Author"
+    assert git("config", "--local", "user.email") == "ada@example.org"
+    assert git("log", "-1", "--format=%an <%ae>") == "Ada Author <ada@example.org>"

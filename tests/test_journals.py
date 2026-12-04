@@ -144,7 +144,7 @@ def test_achemso_says_which_journals_it_knows():
 def test_without_achemso_there_is_nothing_to_list_and_the_reason_is_said(monkeypatch, personal):
     monkeypatch.setattr(formats, "achemso_dir", lambda: None)
     assert journals.acs() == {"achemso": None, "folder": None, "journals": [], "problem": journals.NO_ACHEMSO}
-    assert "installs nothing" in journals.NO_ACHEMSO and "tlmgr install achemso" in journals.NO_ACHEMSO
+    assert "Setup…" in journals.NO_ACHEMSO and "tlmgr install achemso" in journals.NO_ACHEMSO
     with pytest.raises(SystemExit, match="no achemso class"):
         journals.add(acs="ancac3")
     (personal / "odd.toml").write_text(NANO.replace("ancac3", "zzzzz"))
