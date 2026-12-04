@@ -6,7 +6,16 @@
 
 A desktop app for the lead author of a scientific paper written in Quarto. It keeps the writing, the figures, the coauthors' comments and the journal's format in one window.
 
-**[Documentation](docs/README.md)** · **[Install](#install)** · **[Assistant CLIs](#assistant-clis-optional)** · **[Desktop App](app/README.md)** · **[CLI Reference](docs/command.md)** · **[Latest Release](https://github.com/aakankschit/Scriptorium/releases/latest)**
+**[Download](https://github.com/aakankschit/Scriptorium/releases/latest)** · **[Documentation](docs/README.md)** · **[Install](#install)** · **[Assistant CLIs](#assistant-clis-optional)** · **[Desktop App](app/README.md)** · **[CLI Reference](docs/command.md)**
+
+## Download
+
+| System | Installer |
+|---|---|
+| **macOS** (Apple silicon, macOS 13 or later) | [`Scriptorium-<version>-arm64.dmg`](https://github.com/aakankschit/Scriptorium/releases/latest) |
+| **Windows 10/11** (x64) | [`Scriptorium-<version>-x64-Setup.exe`](https://github.com/aakankschit/Scriptorium/releases/latest) |
+
+The installers are listed under **Assets** on the latest release page. See [Install](#install) below for the prerequisites (the app needs Quarto, LaTeX, and the `scriptorium` command).
 
 ## Features
 
@@ -69,11 +78,13 @@ Browse the [full documentation overview](docs/README.md), or go straight to a gu
 |---|---|
 | [Documentation overview](docs/README.md) | Workflow overview, architecture, and full page index |
 | [Installing](docs/install.md) | Quarto, LaTeX, uv, Git LFS, CLI, app download/build, assistant CLIs, first run |
-| [Desktop app](app/README.md) | Everything in the window, renders, building and testing the app |
+| [Desktop app](app/README.md) | Overview of the window and keyboard shortcuts |
 | [`scriptorium` CLI](docs/command.md) | Starting a paper, sending versions, importing comments, responding, Google Docs, `doctor` |
 | [References from Zotero](docs/references.md) | Inline `@` citations, citation palette, linking a Zotero library and Refresh |
+| [Review comments and replies](docs/app-reviews.md) | Importing reviews, comment cards, Google Docs replies, and margin-annotated diffs |
 | [History and versions](docs/history.md) | Versions, checkpoints, undoable assistant turns, change bars, and per-comment layers |
 | [Journal formats](docs/journal-formats.md) | Built-in journals, submission bundles, adding your own journal |
+| [The assistant](docs/app-assistant.md) | Claude, ChatGPT, Gemini, and local Ollama models in the window |
 | [Claude Code plugin](plugin/README.md) | Skills, agents, and the `/comments` pane |
-| [Developing](docs/development.md) | Running tests and the paper template |
+| [Developing](docs/development.md) | Building and testing the backend and desktop app, paper template, cutting a release |
 | [Design and roadmap](docs/plan.md) | Why Scriptorium is built this way and what is next |
