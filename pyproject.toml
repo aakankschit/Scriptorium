@@ -1,6 +1,6 @@
 [project]
 name = "scriptorium"
-version = "0.3.0"
+version = "0.4.0"
 description = "Write Quarto manuscripts with figure code inline, send versions to coauthors, and work through their comments."
 readme = "README.md"
 license = "MIT"

@@ -14,7 +14,7 @@ The desktop app's build steps, tests, and layout are below ([Build and run](#bui
 
 ## Cutting a release
 
-1. Bump `version` in `app/package.json` and `app/package-lock.json` (for example `npm --prefix app version <x.y.z> --no-git-tag-version`), then commit the change.
+1. Bump the release version in `pyproject.toml` and `src/scriptorium/__init__.py`, refresh `uv.lock` with `uv lock`, and update `version` in `app/package.json` and `app/package-lock.json` (for example `npm --prefix app version <x.y.z> --no-git-tag-version`), then commit the change.
 2. Push a matching `v*` tag:
 
    ```bash

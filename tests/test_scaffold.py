@@ -347,5 +347,5 @@ def test_shipped_template_update(tmp_path, monkeypatch, git_identity, legacy):
     result = server.template_apply(plan)
     assert "code/figlib.py" in result["conflicts"]
     assert 'python = "uv"' in settings.read_text() and "# My paper setting" in settings.read_text()
-    assert scaffold.read_answers(paper)["_commit"] == "v0.3.0"
+    assert scaffold.read_answers(paper)["_commit"] == "v" + scaffold.__version__
     assert scaffold.read_answers(paper)["_src_path"] == scaffold.SHIPPED_SOURCE

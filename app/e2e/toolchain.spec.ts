@@ -71,7 +71,7 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
     }
     await form.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.locator('.titlebar-title')).toHaveText('bundled-paper', { timeout: 150_000 })
-    await expect(page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', 'scriptorium 0.3.0')
+    await expect(page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', 'scriptorium 0.4.0')
     const git = state.rows.find(row => row.key === 'gitPath')!.path
     const folder = path.join(home, 'bundled-paper')
     const python = path.join(folder, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')

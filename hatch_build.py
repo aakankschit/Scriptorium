@@ -24,19 +24,27 @@ class CustomBuildHook(BuildHookInterface):
                 if git(root, "rev-parse", "--is-shallow-repository") == "true":
                     raise RuntimeError("Fetch the full release history before building Scriptorium.")
                 current = "v" + self.metadata.version
-                if current in tags and git(root, "rev-parse", current + ":src/scriptorium/data") != git(root, "rev-parse", "HEAD:src/scriptorium/data"):
-                    raise RuntimeError("Give changed template data a new Scriptorium release version.")
-                refs = [(tag, tag) for tag in tags]
-                if current not in tags:
-                    refs.append((current, "HEAD"))
                 git(tmp, "init", "-q", "--bare", "-b", "template")
                 objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
                 env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects,
                            GIT_AUTHOR_NAME="Scriptorium", GIT_COMMITTER_NAME="Scriptorium",
                            GIT_AUTHOR_EMAIL="template@localhost", GIT_COMMITTER_EMAIL="template@localhost")
+                # Use a private index and object store so building from a working
+                # tree includes the files actually going into the wheel, without
+                # staging anything in the developer's checkout.
+                data_path = "src/scriptorium/data"
+                index_env = dict(env, GIT_INDEX_FILE=str(tmp / "source.index"),
+                                 GIT_OBJECT_DIRECTORY=str(tmp / "objects"))
+                git(root, "read-tree", "HEAD", env=index_env)
+                git(root, "add", "-A", "--", data_path, env=index_env)
+                current_tree = git(root, "write-tree", "--prefix=" + data_path + "/", env=index_env)
+                releases = [(tag, tag, git(root, "rev-parse", tag + ":" + data_path)) for tag in tags]
+                if current not in tags:
+                    releases.append((current, "HEAD", current_tree))
+                elif git(root, "rev-parse", current + ":" + data_path) != current_tree:
+                    raise RuntimeError("Give changed template data a new Scriptorium release version.")
                 parent = []
-                for tag, ref in refs:
-                    tree = git(root, "rev-parse", ref + ":src/scriptorium/data")
+                for tag, ref, tree in releases:
                     date = git(root, "log", "-1", "--format=%aI", ref)
                     env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
                     commit = git(tmp, "commit-tree", tree, *parent, "-m", tag, env=env)
