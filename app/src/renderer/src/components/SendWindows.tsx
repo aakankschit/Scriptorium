@@ -44,10 +44,13 @@ function Status({ sending, openSend }: { sending: boolean; openSend: (initials: 
   const [people, setPeople] = useState<Person[]>()
   const [error, setError] = useState('')
   useEffect(() => {
+    let active = true
+    setError('')
     void peopleInPaper()
-      .then(setPeople)
-      .catch((e) => setError(problem(e)))
-  }, [])
+      .then((rows) => { if (active) setPeople(rows) })
+      .catch((e) => { if (active) setError(problem(e)) })
+    return () => { active = false }
+  }, [sending])
   return (
     <Dialog
       wide
@@ -270,7 +273,7 @@ function Send({
   background: (phase: 'working' | 'finished' | null) => void
 }) {
   const repo = useStore((s) => s.info?.repo)
-  const [people, setPeople] = useState<Person[]>([])
+  const [people, setPeople] = useState<Person[]>()
   const googleStatus = useStore((s) => s.google)
   const signingIn = useStore((s) => s.googleBusy)
   const signedIn = !!googleStatus?.signed_in
@@ -400,7 +403,8 @@ function Send({
         ) : (
           <fieldset disabled={!!job} className="send-fields">
             <strong>Coauthors</strong>
-            {people.map((p) => (
+            {!people && !error && <span role="status">Reading coauthors…</span>}
+            {people?.map((p) => (
               <div key={p.initials} className="send-row">
                 <label>
                   <input type="checkbox" checked={recipients.includes(p.initials)} onChange={() => select(toggle(recipients, p.initials))} /> {p.name}{' '}
@@ -419,9 +423,9 @@ function Send({
               </div>
             ))}
             <NewCoauthor
-              key={people.length}
+              key={people?.length}
               added={(p) => {
-                setPeople([...people.filter((i) => i.initials !== p.initials), p])
+                setPeople([...(people ?? []).filter((i) => i.initials !== p.initials), p])
                 select([...new Set([...recipients, p.initials])])
               }}
             />
