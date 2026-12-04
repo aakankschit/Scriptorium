@@ -103,17 +103,20 @@ test('offers shipped template versions to an older paper', async () => {
 
 test('update a shared paper made with an older shipped template', async () => {
   const paper = path.join(mkdtempSync(path.join(os.tmpdir(), 'scriptorium-old-paper-')), 'paper')
-  const args = ['-I', '-B', '-m', 'scriptorium', 'new', paper, '--defaults', '--no-sync', '--vcs-ref', 'v0.2.0']
+  const args = ['-I', '-B', '-m', 'scriptorium', 'new', paper, '--defaults', '--vcs-ref', 'v0.2.0']
   if (process.env.SCRIPTORIUM_PACKAGED_PYTHON) {
     execFileSync(process.env.SCRIPTORIUM_PACKAGED_PYTHON, args, { cwd: REPO_DIR })
   } else {
-    execFileSync('uv', ['run', 'python', ...args], { cwd: REPO_DIR })
+    execFileSync('uv', ['run', 'python', ...args, '--no-sync'], { cwd: REPO_DIR })
   }
   const settings = path.join(paper, 'scriptorium.toml')
   writeFileSync(settings, readFileSync(settings, 'utf8') + '\n# Keep my notes\n')
   const running = await launch(paper)
   try {
     await expect(running.page.locator('.file-row').first()).toBeVisible()
+    if (process.env.SCRIPTORIUM_PACKAGED_PYTHON) {
+      await expect(running.page.locator('.status-render')).toContainText('Preview rendered', { timeout: 90_000 })
+    }
     await menu(running.app, 'update-template')
     const dialog = running.page.getByRole('dialog', { name: 'Update Paper Template' })
     await expect(dialog.getByText('scriptorium.toml', { exact: true })).toBeVisible({ timeout: 60_000 })
