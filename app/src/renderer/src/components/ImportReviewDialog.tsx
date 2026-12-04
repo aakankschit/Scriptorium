@@ -40,6 +40,7 @@ function Form({ open, importing, setImporting }: { open: boolean; importing: boo
   const google = useStore((s) => s.google)
   const googleBusy = useStore((s) => s.googleBusy)
   const people = new Map(sent?.map((entry) => [entry.initials, entry.name]))
+  if (preset && !people.has(preset.initials)) people.set(preset.initials, preset.name)
   const options = sent?.filter((entry) => entry.initials === person)
   const selected = options?.find((entry) => entry.send === version) ?? options?.[0]
   const docs = sourceKind === 'docs'
@@ -50,7 +51,7 @@ function Form({ open, importing, setImporting }: { open: boolean; importing: boo
       .then(([entries, status]) => {
         if (!active) return
         setSent(entries)
-        setPerson(entries.find(entry => entry.initials === preset?.initials)?.initials ?? entries[0]?.initials ?? '')
+        setPerson(preset?.initials ?? entries[0]?.initials ?? '')
         set({ google: status })
       }).catch((e) => { if (active) setError(message(e)) })
     return () => { active = false }
@@ -204,12 +205,15 @@ function Form({ open, importing, setImporting }: { open: boolean; importing: boo
             {docs ? <>
               {sent === null && !error && <p role="status">Reading send records…</p>}
               {sent?.length === 0 && <p className="np-hint">No Google Docs have been sent from this paper.</p>}
-              {selected && <>
+              {!!sent?.length && <>
                 <label className="np-field"><span className="np-label">Coauthor</span>
                   <select aria-label="Coauthor" className="np-input" value={person} onChange={(e) => { setPerson(e.target.value); setVersion('') }}>
                     {Array.from(people, ([initials, name]) => <option key={initials} value={initials}>{name} ({initials})</option>)}
                   </select>
                 </label>
+              </>}
+              {!!sent?.length && !selected && <p className="np-hint">No Google Docs have been sent to this coauthor.</p>}
+              {selected && <>
                 <label className="np-field"><span className="np-label">Sent version</span>
                   <select aria-label="Sent version" className="np-input" value={selected.send} onChange={(e) => setVersion(e.target.value)}>
                     {options?.map((r) => <option key={r.send}>{r.send}</option>)}

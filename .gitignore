@@ -11,3 +11,4 @@ build/
 .scriptorium/
 
 /app/vendor/
+/src/scriptorium/template.bundle

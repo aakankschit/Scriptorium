@@ -42,3 +42,6 @@ testpaths = ["tests"]
 markers = [
     "e2e: end-to-end runs that need git, Quarto, a Jupyter kernel, LaTeX and latexdiff",
 ]
+
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"

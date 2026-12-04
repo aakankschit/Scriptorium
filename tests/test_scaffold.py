@@ -303,14 +303,14 @@ def test_template_update_rpc_previews_dirty_paper_and_saves_version(tmp_path, mo
     git(tpl, "add", "-A")
     git(tpl, "commit", "-qm", "v2")
     monkeypatch.chdir(paper)
-    plan = server.template_preview({})
+    plan = server.template_preview({"original": True})
     assert "NEW.md" in plan["files"] and "AGENTS.md" in plan["conflicts"]
     assert agents.read_bytes() == modified and not (paper / "NEW.md").exists()
     (paper / "my-notes.md").write_text("A new edit\n")
     with pytest.raises(SystemExit, match="changed since"):
         server.template_apply(plan)
     edited = "An unsaved note from the editor.\n"
-    plan = server.template_preview({"buffers": {"my-notes.md": edited}})
+    plan = server.template_preview({"original": True, "buffers": {"my-notes.md": edited}})
     assert (paper / "my-notes.md").read_text() == "A new edit\n"
     (paper / "my-notes.md").write_text(edited)
     result = server.template_apply(plan)
@@ -321,11 +321,31 @@ def test_template_update_rpc_previews_dirty_paper_and_saves_version(tmp_path, mo
     assert git(paper, "show", "HEAD:AGENTS.md") == modified.decode().strip()
 
 
-def test_wheel_template_update_window_reports_missing_history(tmp_path, monkeypatch):
+@pytest.mark.parametrize("legacy", [None, "wheel", "missing"])
+def test_shipped_template_update(tmp_path, monkeypatch, git_identity, legacy):
     from scriptorium import server
 
     paper = tmp_path / "paper"
-    assert new(paper) == 0
+    assert scaffold.main(["new", str(paper), "--defaults", "--no-sync", "--vcs-ref", "v0.2.0"]) == 0
+    record = paper / scaffold.ANSWERS
+    assert scaffold.read_answers(paper)["_src_path"] == scaffold.SHIPPED_SOURCE
+    if legacy == "missing":
+        record.unlink()
+    elif legacy:
+        record.write_text(record.read_text().replace(scaffold.SHIPPED_SOURCE, "/old/site-packages/scriptorium/data"))
+    settings = paper / "scriptorium.toml"
+    settings.write_text(settings.read_text() + "\n# My paper setting\n")
+    lib = paper / "code/figlib.py"
+    lib.write_text(lib.read_text().replace("_CFG_PATH.read_text()", "_CFG_PATH.read_text(errors='replace')"))
     monkeypatch.chdir(paper)
-    with pytest.raises(SystemExit, match="no Git history.*_src_path.*_commit"):
-        server.template_preview({})
+    if legacy:
+        choice = server.template_preview({})
+        assert choice["suggested"] == (None if legacy == "missing" else "v0.2.0")
+    plan = server.template_preview({"starting_version": "v0.2.0"} if legacy else {})
+    assert "code/figlib.py" in plan["conflicts"]
+    assert 'python = "uv"' not in settings.read_text()
+    result = server.template_apply(plan)
+    assert "code/figlib.py" in result["conflicts"]
+    assert 'python = "uv"' in settings.read_text() and "# My paper setting" in settings.read_text()
+    assert scaffold.read_answers(paper)["_commit"] == "v0.3.0"
+    assert scaffold.read_answers(paper)["_src_path"] == scaffold.SHIPPED_SOURCE

@@ -18,15 +18,13 @@ nothing yet (`""`); `uv sync` is then left for later.
 your own edits: conflicts are marked inline, like a git merge. It needs a clean
 working tree, and a paper made from the template in a git repository.
 
-The template is taken from, in order: --template, $SCRIPTORIUM_TEMPLATE, the git
-checkout or URL Scriptorium was installed from, and the copy bundled with the
-package (which `update` cannot merge from, having no history).
+New papers use this release's bundled template history. An explicit --template
+or SCRIPTORIUM_TEMPLATE selects a different source.
 """
 
 from __future__ import annotations
 
 import argparse
-import importlib.metadata
 import json
 import os
 import re
@@ -34,8 +32,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import unquote, urlparse
-from urllib.request import url2pathname
 
 from . import __version__, pyenv
 from .config import PACKAGE_DATA, find_repo
@@ -54,57 +50,20 @@ def is_git_root(path: Path) -> bool:
     return (path / ".git").exists()
 
 
-def installed_from() -> tuple[str, str | None] | None:
-    """The git source this package was installed from, per its PEP 610 record:
-    (copier source, commit) for `uv tool install git+URL` or a local checkout."""
-    try:
-        raw = importlib.metadata.distribution("scriptorium").read_text("direct_url.json")
-    except importlib.metadata.PackageNotFoundError:
-        return None
-    if not raw:
-        return None
-    info = json.loads(raw)
-    url = info.get("url", "")
-    vcs = info.get("vcs_info") or {}
-    if vcs.get("vcs") == "git":
-        src = url if url.startswith("git+") or url.endswith(".git") else f"git+{url}"
-        return src, vcs.get("commit_id")
-    if url.startswith("file://"):
-        parsed = urlparse(url)
-        if sys.platform == "win32":
-            location = f"//{parsed.netloc}{parsed.path}" if parsed.netloc else parsed.path
-            path = Path(url2pathname(location))
-        else:
-            path = Path(unquote(parsed.path))
-        if (path / "copier.yml").exists() and is_git_root(path):
-            return str(path), None
-    return None
+TEMPLATE_BUNDLE = BUNDLED.parent / "template.bundle"
+SHIPPED_SOURCE = "scriptorium:paper-template"
 
 
-def source_checkout() -> Path | None:
-    """The Scriptorium git checkout this module is running from, if any (a
-    development install)."""
-    module = Path(__file__).resolve()
-    p = module.parents[2]
-    if module.parent == p / "src" / "scriptorium" and (p / "copier.yml").is_file() and is_git_root(p):
-        return p
-    return None
+def template_source(explicit: str | None) -> tuple[str, str | None]:
+    if src := explicit or os.environ.get("SCRIPTORIUM_TEMPLATE"):
+        return src, None
+    return str(TEMPLATE_BUNDLE), "v" + __version__
 
 
-def template_source(explicit: str | None) -> tuple[str, str | None, bool]:
-    """(copier source, vcs ref, can be updated from) for a new paper."""
-    if explicit:
-        return explicit, None, True
-    if env := os.environ.get("SCRIPTORIUM_TEMPLATE"):
-        return env, None, True
-    root = os.environ.get("SCRIPTORIUM_TOOLCHAIN")
-    if root and Path(sys.executable).resolve().is_relative_to(Path(root).resolve()):
-        return str(BUNDLED), None, False
-    if checkout := source_checkout():
-        return str(checkout), None, True
-    if found := installed_from():
-        return found[0], found[1], True
-    return str(BUNDLED), None, False
+def record_shipped_source(repo: Path) -> None:
+    path = repo / ANSWERS
+    text = path.read_text(encoding="utf-8")
+    path.write_text(re.sub(r"^_src_path:.*$", f"_src_path: {SHIPPED_SOURCE}", text, flags=re.M), encoding="utf-8")
 
 
 TEMPLATE_PATHS = ("copier.yml", "src/scriptorium/data")
@@ -253,7 +212,7 @@ def describe(template: str | None = None, vcs_ref: str | None = None) -> dict:
     """What a new paper can be asked for, for a window that offers it: the templates
     (one per journal `new` knows), each field's default, git's identity for the author's
     fields, the answers the layout depends on, and the tools the later steps need."""
-    src, ref, _ = template_source(template)
+    src, ref = template_source(template)
     path = Path(src).expanduser()
     ref, base = new_ref(src, vcs_ref or ref)
     # with uncommitted template changes the working files are what `new` uses: read those
@@ -299,7 +258,7 @@ def tree(a) -> list[str]:
 
     import copier
     with contextlib.redirect_stdout(sys.stderr):   # the JSON alone goes to stdout
-        src, ref, _ = template_source(a.template)
+        src, ref = template_source(a.template)
         ref, base = new_ref(src, a.vcs_ref or ref)
         name = Path(a.path).name if a.path else "paper"
         data, _ = own_journal(parse_data(a.data), template_questions(src, None if base else ref))
@@ -328,13 +287,15 @@ def cmd_new(a) -> int:
     if dst.exists() and any(p.name != ".DS_Store" for p in dst.iterdir()):
         print(f"error: {dst} exists and is not empty")
         return 1
-    src, ref, updatable = template_source(a.template)
+    src, ref = template_source(a.template)
     ref, base = new_ref(src, a.vcs_ref or ref)
     say(f"scaffolding {shown(dst)} from {src}" + (" as it is now" if base else f" at {ref[:10]}" if ref else ""))
     user_defaults = {"slug": slugify(dst.name), **git_identity()}
     data, personal = own_journal(parse_data(a.data), template_questions(src, None if base else ref))
     copier.run_copy(src, dst, data=data, user_defaults=user_defaults,
                     defaults=a.defaults, vcs_ref=ref, quiet=a.quiet, unsafe=False)
+    if src == str(TEMPLATE_BUNDLE):
+        record_shipped_source(dst)
     if base:
         # Copier recorded its throwaway commit, which no repository has: record the commit the
         # changes sit on, the nearest thing `scriptorium update` can later merge from
@@ -363,11 +324,6 @@ def cmd_new(a) -> int:
         say(f"python = {json.dumps(wrote)} in scriptorium.toml" if wrote else
             "no Python named in scriptorium.toml: it is chosen automatically until you name one")
         a.no_sync = True
-    if not updatable:
-        print("note: made from the template bundled with the package, which has no git history, so "
-              "`scriptorium update` cannot merge template changes into this paper. Install Scriptorium "
-              "from its git repository, or set SCRIPTORIUM_TEMPLATE, to scaffold updatable papers.")
-
     problems = []
     env = os.environ.copy()
     env.pop("VIRTUAL_ENV", None)
@@ -430,6 +386,8 @@ def cmd_new(a) -> int:
 def update_source(repo: Path) -> str:
     answers = read_answers(repo)
     src = answers.get("_src_path")
+    if src == SHIPPED_SOURCE:
+        return str(TEMPLATE_BUNDLE)
     if not src:
         raise ValueError(f"No template source is recorded in {ANSWERS}. Open a paper created from a template.")
     if not src.startswith(("git+", "gh:", "gl:", "http", "git@")) and not is_git_root(Path(src)):
@@ -449,15 +407,31 @@ def cmd_update(a) -> int:
 
     repo = find_repo()
     try:
-        src = update_source(repo)
+        src = str(TEMPLATE_BUNDLE) if a.starting_version else update_source(repo)
     except ValueError as e:
         print(f"error: {e}")
         return 1
     ref = pin_local(src, a.vcs_ref)
     try:
-        copier.run_update(repo, data=parse_data(a.data), defaults=a.defaults, vcs_ref=ref,
-                          overwrite=True, skip_answered=True, conflict="inline", pretend=a.pretend,
-                          quiet=a.quiet, unsafe=False)
+        options = dict(data=parse_data(a.data), defaults=a.defaults, vcs_ref=ref,
+                       overwrite=True, skip_answered=True, conflict="inline", pretend=a.pretend,
+                       quiet=a.quiet, unsafe=False)
+        if src == str(TEMPLATE_BUNDLE):
+            with copier.Worker(src_path=src, dst_path=repo, **options) as worker:
+                # Resolve the portable record only in memory so the working tree stays clean.
+                worker.subproject.last_answers.update(_src_path=src)
+                if a.starting_version:
+                    worker.subproject.last_answers["_commit"] = a.starting_version
+                worker.run_update()
+                if not a.pretend and not (repo / ANSWERS).exists():
+                    # Copier preserves previously deleted files, including its record.
+                    import yaml
+                    (repo / ANSWERS).write_text(yaml.safe_dump(dict(worker._answers_to_remember()),
+                                                               allow_unicode=True), encoding="utf-8")
+            if not a.pretend:
+                record_shipped_source(repo)
+        else:
+            copier.run_update(repo, **options)
     except UserMessageError as e:
         print(f"error: {e}")
         return 1
@@ -499,6 +473,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     p.set_defaults(fn=cmd_new)
     p = sub.add_parser("update", help="merge template changes into this paper")
     common(p)
+    p.add_argument("--starting-version", help="adopt the shipped template starting at this version")
     p.add_argument("--pretend", action="store_true", help="show what would change, write nothing")
     p.set_defaults(fn=cmd_update)
     a = ap.parse_args(argv)

@@ -46,6 +46,7 @@ test('imports an annotated PDF from outside the paper and reveals its live comme
     await expect(dialog.getByText('No send stamp found', { exact: false })).toBeVisible()
     await expect(dialog.locator('select[name="coauthor"]')).toHaveValue('WJ')
     await expect(dialog.getByText('WJ1 · reviews/2026-11-28_jespers')).toBeVisible()
+    await shot(running, 'import-pdf')
     await dialog.getByRole('button', { name: 'Import', exact: true }).click()
 
     await expect(dialog).toHaveCount(0)

@@ -70,6 +70,7 @@ test('preview and apply a versioned template, with a backup of local edits', asy
     await expect(page.locator('.file-row').first()).toBeVisible()
     await menu(running.app, 'update-template')
     const dialog = page.getByRole('dialog', { name: 'Update Paper Template' })
+    await dialog.getByRole('button', { name: 'Preview original template' }).click()
     await expect(dialog.getByText('guide.md')).toBeVisible()
     expect(existsSync(path.join(paper, 'guide.md'))).toBe(false)
     await shot(running, 'template-preview')
@@ -84,7 +85,7 @@ test('preview and apply a versioned template, with a backup of local edits', asy
   } finally { await quit(running) }
 })
 
-test('explains why the installed template cannot be merged', async () => {
+test('offers shipped template versions to an older paper', async () => {
   const paper = makePaper()
   const src = path.join(REPO_DIR, 'src/scriptorium/data')
   writeFileSync(path.join(paper, '.copier-answers.yml'), JSON.stringify({ _src_path: src }))
@@ -93,10 +94,35 @@ test('explains why the installed template cannot be merged', async () => {
     await expect(running.page.locator('.file-row').first()).toBeVisible()
     await menu(running.app, 'update-template')
     const dialog = running.page.getByRole('dialog', { name: 'Update Paper Template' })
-    await expect(dialog.getByRole('alert')).toContainText('no Git history')
-    await expect(dialog.getByRole('button', { name: 'Apply update' })).toHaveCount(0)
-    await shot(running, 'template-unavailable')
-    await dialog.getByRole('button', { name: 'Open template record' }).click()
-    await expect(running.page.locator('.tab.active')).toContainText('.copier-answers.yml')
+    await expect(dialog.getByText('Update from the template this app ships')).toBeVisible()
+    await dialog.getByLabel('Starting version').selectOption('v0.2.0')
+    await expect(dialog.getByRole('button', { name: 'Preview update' })).toBeEnabled()
+    await shot(running, 'template-choice')
+  } finally { await quit(running) }
+})
+
+test('update a shared paper made with an older shipped template', async () => {
+  const paper = path.join(mkdtempSync(path.join(os.tmpdir(), 'scriptorium-old-paper-')), 'paper')
+  const args = ['-I', '-B', '-m', 'scriptorium', 'new', paper, '--defaults', '--no-sync', '--vcs-ref', 'v0.2.0']
+  if (process.env.SCRIPTORIUM_PACKAGED_PYTHON) {
+    execFileSync(process.env.SCRIPTORIUM_PACKAGED_PYTHON, args, { cwd: REPO_DIR })
+  } else {
+    execFileSync('uv', ['run', 'python', ...args], { cwd: REPO_DIR })
+  }
+  const settings = path.join(paper, 'scriptorium.toml')
+  writeFileSync(settings, readFileSync(settings, 'utf8') + '\n# Keep my notes\n')
+  const running = await launch(paper)
+  try {
+    await expect(running.page.locator('.file-row').first()).toBeVisible()
+    await menu(running.app, 'update-template')
+    const dialog = running.page.getByRole('dialog', { name: 'Update Paper Template' })
+    await expect(dialog.getByText('scriptorium.toml', { exact: true })).toBeVisible()
+    await shot(running, 'shipped-template-preview')
+    await dialog.getByRole('button', { name: 'Apply update' }).click()
+    await expect(dialog.getByText('Template updated', { exact: true })).toBeVisible()
+    await shot(running, 'shipped-template-updated')
+    expect(readFileSync(settings, 'utf8')).toContain('python = "uv"')
+    expect(readFileSync(settings, 'utf8')).toContain('# Keep my notes')
+    expect(readFileSync(path.join(paper, '.copier-answers.yml'), 'utf8')).toContain('scriptorium:paper-template')
   } finally { await quit(running) }
 })

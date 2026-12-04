@@ -134,8 +134,7 @@ def test_bundled_template_ignores_enclosing_checkout(tmp_path, monkeypatch):
     (tmp_path / "copier.yml").touch()
     monkeypatch.delenv("SCRIPTORIUM_TEMPLATE", raising=False)
     monkeypatch.setenv("SCRIPTORIUM_TOOLCHAIN", str(Path(sys.executable).resolve().parent.parent))
-    assert scaffold.source_checkout() is None
-    assert scaffold.template_source(None) == (str(scaffold.BUNDLED), None, False)
+    assert scaffold.template_source(None) == (str(scaffold.TEMPLATE_BUNDLE), "v" + scaffold.__version__)
 
 
 def test_doctor_bundled_and_user_tools(tmp_path, monkeypatch):

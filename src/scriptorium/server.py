@@ -810,7 +810,7 @@ def reply_export(p: dict) -> dict:
 @method("template.preview", slow=True)
 def template_preview(p: dict) -> dict:
     from . import template_update
-    return template_update.preview(Path.cwd(), _buffers(p))
+    return template_update.preview(Path.cwd(), _buffers(p), p.get("starting_version"), p.get("original") is True)
 
 
 @method("template.apply", slow=True)

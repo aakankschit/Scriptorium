@@ -7,6 +7,7 @@ import { useDialogFocus } from './dialogFocus'
 
 interface Changes { files: string[]; conflicts: string[] }
 interface Preview extends Changes { token: string }
+interface Choice { versions: string[]; suggested: string | null; original: boolean }
 interface Applied extends Changes { version: string }
 
 export function TemplateDialog() {
@@ -15,14 +16,21 @@ export function TemplateDialog() {
   const box = useDialogFocus(open)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [applied, setApplied] = useState<Applied | null>(null)
+  const [choice, setChoice] = useState<Choice | null>(null)
+  const [base, setBase] = useState('')
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const active = useRef(false)
   function close() {
+    if (active.current) return
+    setChoice(null)
+    setBase('')
     set({ templateOpen: false })
-    if (!active.current) { setApplied(null); setPreview(null); setError('') }
+    setApplied(null)
+    setPreview(null)
+    setError('')
   }
-  async function run(apply: boolean) {
+  async function run(apply: boolean, original = false) {
     if (active.current) return
     active.current = true
     setStatus(apply ? 'Saving a version and merging changes…' : 'Checking template changes…')
@@ -38,7 +46,16 @@ export function TemplateDialog() {
         setApplied(result)
         if (get().info?.repo === repo) notify(result.conflicts.length ? 'Template updated. Review the conflicting files.' : 'Paper template updated.', 'info')
       } else {
-        setPreview(await window.api.backendCall<Preview>('template.preview', { buffers: unsavedBuffers() }))
+        const result = await window.api.backendCall<Preview | Choice>('template.preview', {
+          buffers: unsavedBuffers(), starting_version: original ? null : base || null, original,
+        })
+        if ('versions' in result) {
+          setChoice(result)
+          setBase(result.suggested ?? '')
+        } else {
+          if (original) setChoice(null)
+          setPreview(result)
+        }
       }
     } catch (e) {
       setError(unwrapped(e instanceof Error ? e.message : String(e)))
@@ -60,6 +77,16 @@ export function TemplateDialog() {
       <div className="dialog-body export-form">
         {status && <p role="status">{status}</p>}
         {error && <p className="np-error" role="alert">{error}</p>}
+        {choice && !applied && !status && <div className="np-field">
+          <strong>Update from the template this app ships</strong>
+          <label>Starting version
+            <select className="np-input" value={base} onChange={e => { setBase(e.target.value); setPreview(null) }}>
+              <option disabled value="">Choose the version this paper started with</option>
+              {choice.versions.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </label>
+          {choice.suggested && <span className="np-hint">This paper appears to have started with {choice.suggested}.</span>}
+        </div>}
         {result && !status && <>
           <strong>{applied ? 'Template updated' : result.files.length ? 'Files that would change' : 'Template is up to date'}</strong>
           {applied ? <span className="np-hint">Version before update · {applied.version}</span>
@@ -74,9 +101,10 @@ export function TemplateDialog() {
         </>}
       </div>
       <footer className="dialog-foot">
-        <button className="button" onClick={close}>{status ? 'Hide' : 'Close'}</button>
-        {error.includes('_src_path') && <button className="button" onClick={() => { close(); void openFile('.copier-answers.yml') }}>Open template record</button>}
-        {error && <button className="button" onClick={() => void run(false)}>Check again</button>}
+        <button className="button" disabled={!!status} onClick={close}>Close</button>
+        {choice?.original && !result && <button className="button" disabled={!!status} onClick={() => void run(false, true)}>Preview original template</button>}
+        {choice && !result && <button className="button primary" disabled={!base || !!status} onClick={() => void run(false)}>Preview update</button>}
+        {error && !choice && <button className="button" onClick={() => void run(false)}>Check again</button>}
         {!applied && !!preview?.files.length && <button className="button primary" disabled={!!status} onClick={() => void run(true)}>Apply update</button>}
       </footer>
     </div>

@@ -431,7 +431,8 @@ export async function launch(paper: string | null, userData?: string, options: L
   const { SCRIPTORIUM_PAPER: _paper, ELECTRON_RENDERER_URL: _url, ...env } = process.env as Record<string, string>
   // the backend is this checkout's, unless a stand-in names its own (or a test has set a command of its own).
   // The live check with the real Google ('real') keeps the installed backend, signed in as it is.
-  if (!options.google && !options.formats && !options.toolchain) {
+  const packagedPython = process.env.SCRIPTORIUM_PACKAGED_PYTHON
+  if (!packagedPython && !options.google && !options.formats && !options.toolchain) {
     const settings = path.join(data, 'settings.json')
     const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
     if (!saved.backendCommand || saved.backendCommand === 'scriptorium') writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: BACKEND_COMMAND }))
@@ -442,7 +443,8 @@ export async function launch(paper: string | null, userData?: string, options: L
   if (options.google && options.google !== 'real') {
     const settings = path.join(data, 'settings.json')
     const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
-    const command = `uv run --project "${REPO_DIR}" python "${path.join(REPO_DIR, 'tests', 'serve_fake_google.py')}"`
+    const python = packagedPython ? `"${packagedPython}" -I -B` : `uv run --project "${REPO_DIR}" python`
+    const command = `${python} "${path.join(REPO_DIR, 'tests', 'serve_fake_google.py')}"`
     writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: command }))
     if (!existsSync(path.join(google, 'control.json'))) googleControl({ google } as Running, {})
     if (options.google === 'out') writeFileSync(path.join(google, 'control.json'), JSON.stringify({ signed_in: false }))

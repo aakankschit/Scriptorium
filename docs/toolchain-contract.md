@@ -31,3 +31,9 @@ The app expands TinyTeX.tar.gz under `~/Library/Application Support/Scriptorium`
 `SCRIPTORIUM_TEX_BIN` selects the TeX binaries for the backend and Quarto. Only app-managed TeX receives `SCRIPTORIUM_TEX_OWNED=1`, which allows automatic package repair. An explicit TeX selection leaves package management to its owner.
 
 Native Windows installer and subprocess verification is pending CI.
+
+## Paper template history
+
+The wheel build reads the full release history and packages the data tree at each Scriptorium version in a Git bundle. It includes the questions, journal data and other files used to render the template. Source distributions carry the bundle for offline wheel builds. The installer builds the wheel with its own Git.
+
+New papers record the portable source `scriptorium:paper-template` and their starting release. The backend resolves the source against the active installation when previewing or applying an update. For an older paper, Update Paper Template offers the shipped template, suggests a recognized release from the paper’s record, and asks for the starting release when it is unknown. The author can also preview an available original template. Applying uses the revision from the preview and preserves a version of the paper before the change.

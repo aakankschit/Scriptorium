@@ -28,11 +28,11 @@ async function fingerprint(path) {
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const child = join(path, entry.name)
     if (entry.isDirectory() && entry.name !== '__pycache__') await fingerprint(child)
-    if (entry.isFile() && !entry.name.endsWith('.pyc')) inputs.update(relative(app, child)).update(await readFile(child))
+    if (entry.isFile() && !entry.name.endsWith('.pyc') && entry.name !== 'template.bundle') inputs.update(relative(app, child)).update(await readFile(child))
   }
 }
 await fingerprint(resolve(app, '../src/scriptorium'))
-for (const file of ['../pyproject.toml', '../uv.lock', 'resources/THIRD-PARTY-NOTICES',
+for (const file of ['../hatch_build.py', '../pyproject.toml', '../uv.lock', 'resources/THIRD-PARTY-NOTICES',
   'scripts/fetch-toolchain.mjs', 'scripts/trim-python.py', 'scripts/toolchain-notices.py', 'scripts/uv-notices.py']) inputs.update(await readFile(join(app, file)))
 const buildId = inputs.digest('hex')
 const required = ['TinyTeX.tar.gz', 'THIRD-PARTY-NOTICES', ...(windows
@@ -86,6 +86,9 @@ try {
   const uv = join(stage, 'uv', windows ? 'uv.exe' : 'uv')
   const env = { ...process.env, UV_PYTHON: python, UV_PYTHON_DOWNLOADS: 'never', UV_CACHE_DIR: join(cache, 'uv-build-cache') }
   const cwd = resolve(app, '..')
+  const gitBin = join(stage, 'git', windows ? 'cmd' : 'bin')
+  env.PATH = gitBin + (windows ? ';' : ':') + process.env.PATH
+  env.GIT_EXEC_PATH = join(stage, 'git', ...(windows ? ['ucrt64'] : []), 'libexec/git-core')
   run(uv, ['build', '--python', python, '--wheel', '--out-dir', work], { cwd, env })
   const wheel = (await readdir(work)).find(f => f.endsWith('.whl'))
   const constraints = join(work, 'constraints.txt')

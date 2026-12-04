@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ class Plan:
     revision: str
     files: list[str]
     token: str
+    starting_version: str | None
 
     def check_paths(self, current: str) -> None:
         for path in self.files:
@@ -31,18 +33,16 @@ class Plan:
 _pending: Plan | None = None
 
 
-def merge(repo: Path, revision: str | None) -> None:
+def merge(repo: Path, revision: str | None, starting_version: str | None) -> None:
     cmd = [sys.executable, "-I", "-B", "-m", "scriptorium", "update", "--defaults", "--quiet"]
+    if starting_version:
+        cmd.extend(["--starting-version", starting_version])
     if revision:
         cmd.extend(["--vcs-ref", revision])
     run = subprocess.run(cmd, cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, errors="replace")
     if run.returncode:
-        details = run.stdout.strip()
-        if "Traceback (most recent call last):" in details:
-            reason = next((line for line in reversed(details.splitlines()) if line.strip()), "")
-            details = f"Copier could not merge the template. Check the source and revision in {scaffold.ANSWERS}. {reason}"
-        raise SystemExit(details or "Copier could not merge the template. Check the recorded template source.")
+        raise SystemExit("The template could not be merged with this paper, so check the starting version and preview again.")
 
 
 def changes(repo: Path) -> dict:
@@ -52,14 +52,34 @@ def changes(repo: Path) -> dict:
     return {"files": files, "conflicts": conflicts}
 
 
-def preview(repo: Path, buffers: dict[str, str]) -> dict:
+def preview(repo: Path, buffers: dict[str, str], starting_version: str | None = None, original: bool = False) -> dict:
     global _pending
     _pending = None
-    try:
-        scaffold.update_source(repo)
-    except ValueError as e:
-        raise SystemExit(str(e)) from None
-    history._require(repo)
+    answers = scaffold.read_answers(repo)
+    if not original:
+        bundle = scaffold.TEMPLATE_BUNDLE
+        tags = scaffold.git_quiet(repo, "bundle", "list-heads", str(bundle))
+        versions = sorted(re.findall(r"refs/tags/(v[0-9.]+)$", tags.stdout, re.M),
+                          key=lambda v: tuple(map(int, v[1:].split("."))), reverse=True)
+        if not versions:
+            raise SystemExit("This copy of Scriptorium is missing its paper templates, so reinstall the app and try again.")
+        if starting_version and starting_version not in versions:
+            raise SystemExit("Choose an available starting version and preview again.")
+        if not starting_version and (answers.get("_src_path") != scaffold.SHIPPED_SOURCE or answers.get("_commit") not in versions):
+            old = str(answers.get("_commit", "")).split("-")[0]
+            guess = next((v for v in versions if v.lstrip("v") == old.lstrip("v")), None)
+            if not guess and re.fullmatch(r"[0-9a-f]{7,40}", old):
+                matches = [tag for tag, sha in re.findall(r"refs/scriptorium/(v[0-9.]+)/([0-9a-f]+)$", tags.stdout, re.M)
+                           if sha.startswith(old)]
+                if len(matches) == 1:
+                    guess = matches[0]
+            try:
+                original_source = scaffold.update_source(repo)
+            except ValueError:
+                original_source = None
+            return {"versions": versions, "suggested": guess, "original": bool(original_source and original_source != str(bundle))}
+    if not history.available(repo)["head"]:
+        raise SystemExit("Save a first version of this paper in History, then try the template update again.")
     tree, skipped = history._snapshot(repo)
     if skipped:
         raise SystemExit("These files are too large for the backup version. Track or ignore them first: " + ", ".join(skipped))
@@ -76,12 +96,12 @@ def preview(repo: Path, buffers: dict[str, str]) -> dict:
         history.git(copy, "-c", "user.name=Scriptorium", "-c", "user.email=preview@localhost",
                     "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}", "commit", "--allow-empty", "-qam", "Template preview")
         approved = history.git(copy, "rev-parse", "HEAD^{tree}")
-        merge(copy, None)
+        merge(copy, None, starting_version)
         result = changes(copy)
         # The copy began with a Git tree. Any ignored file here was created by Copier.
         ignored = history.git(copy, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
         result["files"].extend(p for p in ignored.split("\0") if p)
-        plan = Plan(repo, approved, str(scaffold.read_answers(copy)["_commit"]), result["files"], uuid4().hex)
+        plan = Plan(repo, approved, str(scaffold.read_answers(copy)["_commit"]), result["files"], uuid4().hex, starting_version)
         plan.check_paths(tree)
         _pending = plan
         return {**result, "token": plan.token}
@@ -105,7 +125,7 @@ def apply(repo: Path, token: str) -> dict:
     if history.git(repo, "rev-parse", "HEAD^{tree}") != tree:
         raise SystemExit("The saved version differs from the preview. Preview the update again.")
     try:
-        merge(repo, plan.revision)
+        merge(repo, plan.revision, plan.starting_version)
     except SystemExit as e:
         raise SystemExit(f"Update stopped. Your version before the update is {version}. {e}") from None
     return {"files": plan.files, "conflicts": changes(repo)["conflicts"], "version": version}
