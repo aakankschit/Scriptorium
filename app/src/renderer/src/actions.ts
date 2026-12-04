@@ -536,7 +536,7 @@ async function onMenu(action: MenuAction): Promise<void> {
       if (phase === 'ready') await runCellAtCursor()
       break
     case 'export-submission':
-      if (phase === 'ready') openExport()
+      if (phase === 'ready') await openExport()
       break
     case 'show-python':
       if (phase === 'ready') openPython()

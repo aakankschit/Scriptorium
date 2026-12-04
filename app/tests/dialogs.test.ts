@@ -21,7 +21,7 @@ const api = vi.hoisted(() => {
 })
 vi.mock('../src/renderer/src/actions', () => ({ notify: vi.fn(), renderPdf: vi.fn(), openPaper: vi.fn() }))
 
-import { openExport, pickExportFolder, runExport, setExportField } from '../src/renderer/src/formats'
+import { loadFormats, openExport, pickExportFolder, runExport, setExportField } from '../src/renderer/src/formats'
 import { addJournal, askToFetchTemplate, cancelFetch, fetchTemplate, closeJournals, openJournals, removeJournal } from '../src/renderer/src/journals'
 import { closeNewPaper, createPaper, openNewPaper, setAnswer, stopCreating } from '../src/renderer/src/newPaper'
 import { get, set } from '../src/renderer/src/store'
@@ -45,6 +45,19 @@ beforeEach(() => {
 })
 
 describe('the Export Submission window', () => {
+  it('opens when first-launch format detection finishes after the menu request', async () => {
+    set({ formats: [] })
+    const probe = deferred<BackendAnswer<PaperFormat[]>>()
+    api.backendTry.mockReturnValueOnce(probe.promise)
+    const loading = loadFormats()
+    const opening = openExport()
+    expect(get().exporting).toBeNull()
+    probe.resolve(ok(FORMATS))
+    await Promise.all([loading, opening])
+    expect(get().exporting).toMatchObject({ journal: 'jtest', phase: 'form' })
+    expect(api.backendTry).toHaveBeenCalledTimes(1)
+  })
+
   it('is left as it is when asked for again while an export runs, and the export goes on', async () => {
     openExport()
     const run = deferred<BackendAnswer<unknown>>()
