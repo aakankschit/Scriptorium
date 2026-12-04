@@ -6,13 +6,6 @@
 
 A desktop app for the lead author of a scientific paper written in Quarto. It keeps the writing, the figures, the coauthors' comments and the journal's format in one window.
 
-## Features
-
-- Edit Quarto manuscripts with live HTML and PDF previews. Run Python figure cells beside the prose and insert references from Zotero.
-- Save paper versions, import coauthor comments and generate a diff PDF against the version each reviewer read.
-- Render journal layouts and export a submission with its figures, bibliography and supporting information.
-- Work with Claude, ChatGPT, Gemini or a local Ollama model from the editor.
-
 ## Download and install
 
 1. Download the installer for your computer from **Assets** on the [releases page](https://github.com/aakankschit/Scriptorium/releases/latest).
@@ -28,5 +21,19 @@ xattr -dr com.apple.quarantine /Applications/Scriptorium.app
 ```
 
 **Windows 10/11 x64** is awaiting CI verification for the bundled installer. For a released Windows build, open the Setup.exe. If SmartScreen flags the unsigned installer, choose **More info › Run anyway**.
+
+## Features
+
+- Edit Quarto prose, run figure cells and insert Zotero references alongside a live preview. Render a journal PDF or export a submission with figures and supporting information.
+- Choose **Review › Send a Version…** to prepare PDF, Word or Google Docs copies. **Review › Who Has What** shows which version each coauthor read and whose comments have arrived.
+- Use **Review › Import Review…** for annotated PDFs, Word files or Google Docs. Write responses in **Review › Show Reply**, then choose **Export reply…** for the Word table, diff and answered review PDF.
+- Choose **File › Update Paper Template…** to preview changes, save a backup version and merge the updated template into an existing paper.
+- Work with Claude, ChatGPT, Gemini or a local Ollama model in the editor.
+
+## Components
+
+- The **desktop app** includes the editor, review windows and rendering tools. [Desktop guide](app/README.md)
+- The optional **command-line tool** runs the same paper workflows from a terminal. [CLI reference](docs/command.md)
+- The optional **Claude Code plugin** adds paper and review commands inside Claude Code. [Plugin guide](plugin/README.md)
 
 [Installation and assistant setup](docs/install.md) · [Desktop app](app/README.md) · [CLI reference](docs/command.md) · [Claude Code plugin](plugin/README.md) · [All guides](docs/README.md)

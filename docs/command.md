@@ -1,5 +1,19 @@
 # The `scriptorium` command
 
+## Review and template windows
+
+Open your paper in the desktop app to use these windows. The last column gives the equivalent commands if you prefer a terminal.
+
+| In the desktop app | What you can do | Optional terminal route |
+| --- | --- | --- |
+| **Review › Send a Version…** | Prepare a stamped PDF and optional Word or Google Docs copies for selected coauthors. | `scriptorium send` |
+| **Review › Who Has What** | See who received each version and whose review came back. | `scriptorium status` |
+| **Review › Import Review…** | Import annotations from a PDF, comments and tracked changes from Word, or comments and suggestions from Google Docs. | `scriptorium intake` |
+| **Review › Show Reply → Export reply…** | Write the response table in Word, build a diff and add replies to the reviewer’s original PDF for PDF rounds. | `scriptorium respond ROUND`, or `scriptorium reply-pdf ROUND` for the answered PDF alone |
+| **File › Update Paper Template…** | Preview changes, save a backup version and see which files need a conflict resolved. | `scriptorium update` |
+
+## Install the optional command
+
 The desktop installer keeps its backend inside the app. For a separate `scriptorium` command in Terminal or PowerShell, install uv and run the commands below. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
@@ -29,7 +43,9 @@ uv run quarto render manuscript.qmd --to pdf        # -> _output/manuscript.pdf
 
 It then makes the first commit. New papers default to `python = "uv"` in `scriptorium.toml`. This selects `.venv/bin/python` on macOS and `.venv\Scripts\python.exe` on Windows. Use `uv run quarto render` so Quarto runs the cells with the paper's environment.
 
-When the template improves, `scriptorium update` merges the changes into a paper and keeps your edits (conflicts are marked inline, like a git merge). It merges from the template's git history, so it works for papers made by a Scriptorium installed from its git repository (a local checkout or a git URL). Your prose, data and figures are never touched by an update.
+**File › Update Paper Template…** uses the template history shipped with the app. For older papers, confirm the suggested starting version or choose one from the list, then preview the update. Applying saves a version of the paper before merging and lists files with overlapping edits.
+
+In a terminal, run `scriptorium update`. For older papers, use `scriptorium update --starting-version v0.2.0`, replacing the example version with the one your paper started from.
 
 To bring an existing paper over instead, run `scriptorium init` in it.
 
@@ -59,6 +75,7 @@ scriptorium intake --gdoc --from WJ                 # the comments on the Google
 scriptorium ledger list --open
 scriptorium ledger set WJ1.03 --status applied --response "Now gives the unit."
 scriptorium respond WJ1                             # response.md/.docx, diff.pdf with IDs, replied.pdf
+scriptorium reply-pdf WJ1                           # just the answered PDF for a PDF round
 scriptorium publish WJ1 --share                     # the table as a Google Doc, shared with WJ
 scriptorium ledger letter WJ1                       # the same replies as a letter (letter.md)
 ```
@@ -66,6 +83,8 @@ scriptorium ledger letter WJ1                       # the same replies as a lett
 Setting the paper as a journal sets it (`formats`, `render --format`, `export`, `journal`) has a page of its own: [Journal formats](journal-formats.md). History and versions (`scriptorium history status|versions|diff|save|push|undo|restore|comment`) are covered in [History and versions](history.md).
 
 ### Sending versions
+
+Use **Review › Send a Version…** to preview and prepare copies, then **Review › Who Has What** to check delivery records.
 
 `scriptorium send --to WJ,DM` renders the manuscript and the SI from the current commit (it refuses uncommitted edits) and joins them into one PDF, stamped on every page with the commit it was built from. Everything it makes goes in `reviews/sent/<date>_<commit>/`:
 
@@ -78,7 +97,7 @@ Setting the paper as a journal sets it (`formats`, `render --format`, `export`, 
 - `docx`: `<paper>-<date>-manuscript.docx` (and `-SI.docx`), rendered by Quarto and stamped with the commit in the document's properties, which Word keeps through edits. Coauthors comment and track changes, and send the files back.
 - `gdoc`: a Google Doc of each document for each coauthor, their own copy, in the paper's Drive folder, with their diff PDF beside it. `--share` shares each coauthor's Docs with them as a commenter (they can comment and suggest edits), with one email from Google listing the links. Every email is checked before anything is rendered. Needs `scriptorium google login` (see [Publishing to Google Docs](#publishing-to-google-docs)).
 
-The send is recorded in `reviews/sends.json`, the commit is tagged `sent/<date>` with the recipients' names, and the record is committed. Nothing is emailed or uploaded. Add `--dry-run` to see what would be sent and diffed first.
+The send is recorded in `reviews/sends.json`, the commit is tagged `sent/<date>` with the recipients' names, and the record is committed. PDF and Word copies stay local. Choosing Google Docs uploads copies to Drive, and sharing can email the selected coauthors. Add `--dry-run` to see what would be sent and diffed first.
 
 Coauthors are known by the initials their comment IDs use. Their names come from `_authors.yml`; anyone else, such as a committee member, goes in `scriptorium.toml`:
 
@@ -91,6 +110,8 @@ name = "Xavier Young"
 
 ### Taking comments in
 
+Choose **Review › Import Review…** and select PDF, Word or Google Docs. Opening it from a coauthor’s row in **Who Has What** selects that reviewer for you.
+
 `scriptorium intake` makes a round of numbered comments (`WJ1.01`, ...) from whatever came back, each anchored to the source line it is about, at the commit the coauthor read:
 
 - **An annotated PDF**: highlights with their notes, sticky notes, strike-outs, carets, reply threads; a crop of each.
@@ -100,6 +121,8 @@ name = "Xavier Young"
 Word and Google copies have no pages, so the table's *p.* column is blank for them. Each comment is anchored within its own document (manuscript or SI). Rounds from before Phase 5 load as they are; `scriptorium ledger migrate` rewrites them in the current ledger format.
 
 ### Responding to comments
+
+Choose **Review › Show Reply**, enter your responses and select **Export reply…** to open or reveal the resulting local files.
 
 `scriptorium respond WJ1` writes the reply package into the round's folder:
 

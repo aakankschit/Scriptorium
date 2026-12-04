@@ -9,6 +9,7 @@ The Apple silicon installer includes the backend, Python, Quarto, TinyTeX, uv, G
 - **New Paper…** (or **File › New Paper…**) creates a paper folder with sections, figure helpers, an example figure, review folder, and Python project from a preprint or journal template.
 - Choose a uv environment, an existing conda environment, or decide later; fields and folder paths are validated before `scriptorium new` runs.
 - Use **New Paper in This Folder…** to scaffold directly into an existing empty folder, or **Set Up This Folder…** to initialize an existing non-empty folder without touching drafts.
+- **File › Update Paper Template…** previews the files that would change. For an older paper, confirm or choose its starting version. **Apply update** saves the current paper as a version first and lists any conflicts to resolve.
 
 Details: [Starting a paper in the desktop app](../docs/app-papers.md).
 
@@ -39,11 +40,13 @@ Details: [References from Zotero](../docs/references.md).
 
 ## Review rounds and replies
 
-- Import annotated PDFs or returned Word `.docx` files via **Review › Import Review…** to anchor numbered comments beside their source lines, with status buttons (**Applied**, **Defer**, **Decline**) and responses saved to `comments.json`.
-- The **Reply** tab (**Write | Doc | Diff**) lets you write responses in a table, publish and auto-update a shared Google Doc, and reply to or resolve comments left in the Doc.
-- **Build the diff** renders a margin-annotated diff PDF against the commit the reviewer read, uploads it to Drive with the Doc, and fills in page/line references.
+- **Review › Send a Version…** prepares a stamped PDF for selected coauthors. Add Word files for tracked changes or separate Google Docs for online comments. Preview the recipients, formats and sharing before recording the send.
+- **Review › Who Has What** shows each coauthor’s version and review status. Open **Import Review…** from their row to select that reviewer automatically.
+- **Review › Import Review…** accepts annotated PDFs, Word comments and tracked changes, and Google Docs comments and suggestions. Comments appear beside the passages they refer to.
+- **Review › Show Reply** opens the response table. Record your decision and response for each comment. Choose **Export reply…** for a Word table and diff PDF, plus the reviewer’s PDF with your responses threaded under their annotations for PDF rounds.
+- From the Reply pane you can also publish a shared Google Doc and build a diff against the version the reviewer read.
 
-Details: [Review comments, replies, and diffs](../docs/app-reviews.md).
+[Review guide](../docs/app-reviews.md) · [Optional terminal commands](../docs/command.md#review-and-template-windows)
 
 ## History and versions
 
