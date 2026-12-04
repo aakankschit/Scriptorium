@@ -170,3 +170,26 @@ test('bundled tools precede the login PATH and an explicit backend takes precede
     } finally { await quit(running) }
   }
 })
+
+test('the installed app keeps the released app’s backend choice when migrating settings', async () => {
+  test.skip(!process.env.SCRIPTORIUM_PACKAGED_PYTHON, 'requires the installed app')
+  const data = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-settings-compat-'))
+  const settings = path.join(data, 'settings.json')
+  const fixture = process.env.SCRIPTORIUM_COMPAT_SETTINGS
+  if (fixture) copyFileSync(fixture, settings)
+  else writeFileSync(settings, JSON.stringify({ backendCommand: 'scriptorium' }))
+  const running = await launch(makePaper(), data, { mode: null, toolchain: { env: {} } })
+  try {
+    await expect(running.page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', 'scriptorium 0.4.0')
+    const state = await running.page.evaluate(() => window.api.setup())
+    const backend = state.rows.find(row => row.key === 'backendOverride')
+    expect(backend?.source).toBe('bundled')
+    expect(realpathSync(backend!.path)).toBe(realpathSync(process.env.SCRIPTORIUM_PACKAGED_PYTHON!))
+    await running.page.evaluate(() => window.api.updateSettings({ backendOverride: '' }))
+  } finally {
+    await quit(running)
+  }
+  const saved = JSON.parse(readFileSync(settings, 'utf8'))
+  expect(saved).toMatchObject({ backendOverride: '', backendCommand: 'scriptorium' })
+  console.log('Migrated test settings:', settings)
+})
