@@ -1,7 +1,7 @@
 {
   "name": "scriptorium-app",
   "productName": "Scriptorium",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Write, run and review a Quarto manuscript in one window.",
   "license": "MIT",
   "private": true,
