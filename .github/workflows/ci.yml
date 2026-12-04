@@ -1,6 +1,6 @@
 name: CI
 
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 
 permissions:
   contents: read
@@ -44,4 +44,7 @@ jobs:
       - run: npm run build
 
   installers:
+    if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/installers.yml
+    with:
+      retention-days: 7

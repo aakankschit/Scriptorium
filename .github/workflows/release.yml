@@ -11,6 +11,8 @@ permissions:
 jobs:
   installers:
     uses: ./.github/workflows/installers.yml
+    with:
+      retention-days: 30
 
   release:
     permissions:

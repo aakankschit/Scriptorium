@@ -25,15 +25,13 @@ The desktop app's build steps, tests, and layout are below ([Build and run](#bui
 3. Wait for the **Release** workflow (`.github/workflows/release.yml`) to finish. It builds both the macOS `.dmg` and the Windows NSIS installer, verifies the Windows installer on `windows-latest`, and creates a draft GitHub release containing both installers and `SHA256SUMS.txt`.
 4. Review the draft release on GitHub and publish it. The draft is not visible at `/releases/latest` until it is published.
 
-To build and verify both installers without creating a release, run the **Release** workflow manually from the Actions tab or with:
+To build and verify both installers without creating a release, run the **CI** workflow manually from the Actions tab or with:
 
 ```bash
-gh workflow run release.yml --ref <branch>
+gh workflow run ci.yml --ref <branch>
 ```
 
-Download the resulting artifacts from the run (for example `gh run download <run-id> -n windows-installer` or `-n macos-dmg`); each build job also writes its installer filename and SHA-256 to the workflow run summary.
-
-Every push and pull request CI run (`.github/workflows/ci.yml`) also uploads the Windows installer as the `scriptorium-windows-x64-installer` artifact.
+Download the artifacts with `gh run download <run-id> -n installer-windows` or `-n installer-macos`. The run summary records installer hashes. Manual CI keeps installers and smoke evidence for seven days. Release workflow runs keep them for 30 days. Push and pull request CI runs execute the Python and app checks.
 
 ## Build and run
 

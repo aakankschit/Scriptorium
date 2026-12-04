@@ -1,5 +1,11 @@
 name: Build and exercise installed toolchain
-on: workflow_call
+on:
+  workflow_call:
+    inputs:
+      retention-days:
+        description: Days to keep installers and smoke evidence
+        type: number
+        required: true
 permissions:
   contents: read
 
@@ -48,6 +54,7 @@ jobs:
           "$($file.Name) — $($file.Length) bytes — SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: ${{ inputs.retention-days }}
           name: installer-${{ matrix.artifact }}
           path: app/dist/next/${{ matrix.glob }}
           if-no-files-found: error
@@ -104,6 +111,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always() && env.SMOKE_PAGES != ''
         with:
+          retention-days: ${{ inputs.retention-days }}
           name: first-pages-${{ matrix.artifact }}
           path: ${{ env.SMOKE_PAGES }}/**/*.png
           if-no-files-found: error
@@ -123,6 +131,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always() && env.SCRIPTORIUM_SHOTS != ''
         with:
+          retention-days: ${{ inputs.retention-days }}
           name: windows-smoke-screenshots
           path: ${{ env.SCRIPTORIUM_SHOTS }}/*.png
       - name: Uninstall the custom-location Windows app
