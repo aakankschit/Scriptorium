@@ -141,8 +141,8 @@ test('bundled tools precede the login PATH and an explicit backend takes precede
   // The test document is copied into the renderer's shadow before it is compiled.
   appendFileSync(path.join(paper, 'manuscript.qmd'), '\n```{=latex}\n' + String.raw`\directlua{local f=assert(io.open("engine-origin.txt","w")); f:write(kpse.var_value("SELFAUTOLOC")); f:close()}` + '\n```\n')
   appendFileSync(path.join(paper, '_quarto.yml'), '\npdf-engine: lualatex\n')
+  writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ backendCommand: 'scriptorium' }))
   for (const explicit of [false, true]) {
-    if (explicit) writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ backendCommand: 'scriptorium' }))
     const running = await launch(paper, data, options)
     try {
       await expect(running.page.locator('.file-row').first()).toBeVisible()
@@ -164,6 +164,7 @@ test('bundled tools precede the login PATH and an explicit backend takes precede
         await shot(running, '08-login-pdf')
         if (process.env.SCRIPTORIUM_SHOTS) copyFileSync(rendered(running, 'manuscript.pdf'), path.join(process.env.SCRIPTORIUM_SHOTS, 'login.pdf'))
         expect(origin).toBe(state.rows.find(row => row.key === 'texBin')!.path)
+        await running.page.evaluate(() => window.api.updateSettings({ backendCommand: 'scriptorium' }))
       }
       await expect.poll(async () => (await running.page.evaluate(() => window.api.setup())).progress).toBe(null)
     } finally { await quit(running) }

@@ -2,9 +2,10 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { ASSISTANT_IDS, type AssistantId, type Layout, type Settings } from '@shared/types'
+import { ASSISTANT_IDS, type Layout, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
+  settingsVersion: 1,
   backendCommand: '',
   quartoPath: '',
   texBin: '',
@@ -56,7 +57,23 @@ export class SettingsStore {
   private data: Settings
 
   constructor(private readonly file: string) {
-    this.data = this.read()
+    const saved = this.read()
+    if (saved && (saved.settingsVersion ?? 0) < DEFAULT_SETTINGS.settingsVersion) {
+      saved.settingsVersion = DEFAULT_SETTINGS.settingsVersion
+      if (saved.backendCommand === 'scriptorium') saved.backendCommand = ''
+      // Persist the migration before accepting a new, explicit backend selection.
+      writeFileSync(this.file, JSON.stringify(saved, null, 2))
+    }
+    this.data = {
+      ...structuredClone(DEFAULT_SETTINGS),
+      ...saved,
+      layout: layoutNow(saved?.layout),
+      papers: { ...saved?.papers },
+      assistant: saved?.assistant && ASSISTANT_IDS.includes(saved.assistant) ? saved.assistant : DEFAULT_SETTINGS.assistant,
+      choices: { ...structuredClone(DEFAULT_SETTINGS.choices), ...saved?.choices },
+      chats: { ...saved?.chats },
+      recent: Array.isArray(saved?.recent) ? saved.recent : [],
+    }
   }
 
   get(): Settings {
@@ -75,22 +92,13 @@ export class SettingsStore {
     this.update({ recent: [paper, ...this.data.recent.filter((p) => p !== paper)].slice(0, MAX_RECENT) })
   }
 
-  private read(): Settings {
-    if (!existsSync(this.file)) return structuredClone(DEFAULT_SETTINGS)
+  private read(): Partial<Settings> | null {
+    if (!existsSync(this.file)) return null
     try {
-      const saved = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Settings>
-      return {
-        ...DEFAULT_SETTINGS,
-        ...saved,
-        layout: layoutNow(saved.layout),
-        papers: { ...saved.papers },
-        assistant: ASSISTANT_IDS.includes(saved.assistant as AssistantId) ? (saved.assistant as AssistantId) : DEFAULT_SETTINGS.assistant,
-        choices: { ...structuredClone(DEFAULT_SETTINGS.choices), ...saved.choices },
-        chats: { ...saved.chats },
-        recent: Array.isArray(saved.recent) ? saved.recent : [],
-      }
+      const saved = JSON.parse(readFileSync(this.file, 'utf8'))
+      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null
     } catch {
-      return structuredClone(DEFAULT_SETTINGS) // a damaged file: start over rather than refuse to open
+      return null
     }
   }
 

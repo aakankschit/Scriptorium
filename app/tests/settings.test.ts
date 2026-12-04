@@ -1,6 +1,6 @@
 /** The app's settings, as more than one window changes them. */
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -30,5 +30,23 @@ describe('what is remembered of each paper', () => {
     store.update({ papers: { '/papers/a': { open: [], active: null, previewDoc: null } } })
     store.update({ replyAuto: false })
     expect(Object.keys(store.get().papers)).toEqual(['/papers/a'])
+  })
+})
+
+describe('the saved backend default', () => {
+  it('migrates once on load and preserves a later explicit choice', () => {
+    const file = path.join(dir, 'settings.json')
+    writeFileSync(file, JSON.stringify({ backendCommand: 'scriptorium', recent: ['/paper'] }))
+    const store = new SettingsStore(file)
+    expect(store.get().backendCommand).toBe('')
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ backendCommand: '', settingsVersion: 1, recent: ['/paper'] })
+    store.update({ backendCommand: 'scriptorium' })
+    expect(new SettingsStore(file).get().backendCommand).toBe('scriptorium')
+  })
+
+  it.each([' scriptorium', 'scriptorium --verbose', '/my/bin/scriptorium'])('preserves the older explicit command %s', command => {
+    const file = path.join(dir, 'settings.json')
+    writeFileSync(file, JSON.stringify({ backendCommand: command }))
+    expect(new SettingsStore(file).get().backendCommand).toBe(command)
   })
 })

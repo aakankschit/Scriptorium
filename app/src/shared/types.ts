@@ -1198,6 +1198,7 @@ export interface PaperMemory {
 }
 
 export interface Settings {
+  settingsVersion: number
   /** The command that starts the backend; `serve --paper <folder>` is added to it. */
   quartoPath: string
   texBin: string
