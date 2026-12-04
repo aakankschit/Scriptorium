@@ -16,7 +16,10 @@ $env:SCRIPTORIUM_NO_SYSTEM_TOOLS = '1'
 $env:SCRIPTORIUM_NO_FOCUS = '1'
 $env:GIT_EXEC_PATH = Join-Path $root 'git\ucrt64\libexec\git-core'
 $env:CLAUDE_CODE_GIT_BASH_PATH = Join-Path $root 'git\bin\bash.exe'
-$env:UV_PYTHON_PREFERENCE = 'only-managed'
+$env:UV_PYTHON = Join-Path $root 'python\python.exe'
+$env:UV_PYTHON_DOWNLOADS = 'never'
+$env:UV_NO_MANAGED_PYTHON = '1'
+$env:UV_NO_BUILD = '1'
 $env:GIT_CONFIG_NOSYSTEM = '1'
 $env:PATH = @("$root\quarto\bin","$root\python","$root\uv","$root\git\cmd",
     $env:GIT_EXEC_PATH,"$root\git\ucrt64\bin",$env:SCRIPTORIUM_TEX_BIN,
@@ -71,11 +74,13 @@ for name in ("lualatex", "latexdiff", "bibtex", "kpsewhich"):
     git config --global user.name 'Bundle Tester'
     git config --global user.email 'bundle@example.invalid'
     scBackend doctor --system
-    scBackend new paper --defaults
+    $paperVersion = & $env:UV_PYTHON -IB -c 'import sys; print(str(sys.version_info.major) + "." + str(sys.version_info.minor))'
+    scBackend new paper --defaults -d "python_version=$paperVersion"
     Set-Location paper
     requireFile uv.lock
     git rev-parse --verify HEAD
     $env:QUARTO_PYTHON = (Resolve-Path '.venv\Scripts\python.exe').Path
+    & $env:QUARTO_PYTHON -IB -c 'import os, sys; from pathlib import Path; assert Path(sys.base_prefix).resolve() == Path(os.environ["SCRIPTORIUM_TOOLCHAIN"], "python").resolve()'
     $ping = '{"jsonrpc":"2.0","id":1,"method":"ping"}' | & "$root\python\python.exe" -I -B -m scriptorium serve --paper "$PWD"
     $reply = @($ping | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.id -eq 1 })
     if ($reply.Count -ne 1 -or $reply[0].result.cwd -ne "$PWD") { throw "Bad ping: $ping" }
