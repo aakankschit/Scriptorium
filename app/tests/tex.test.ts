@@ -41,3 +41,10 @@ it('publishes no marker after a damaged archive and preserves the old tree until
   await prepareTex({ tex, archive, id: 'build-B' }, () => {})
   expect(await fs.readdir(path.dirname(tex))).toEqual(['TinyTeX'])
 })
+
+it('publishes one complete tree when multiple instances prepare TeX', async () => {
+  await Promise.all(Array.from({ length: 4 }, () => prepareTex({ tex, archive, id: 'build-A' }, () => {})))
+  expect(await fs.readdir(path.dirname(tex))).toEqual(['TinyTeX'])
+  expect(await fs.readFile(path.join(tex, 'release'), 'utf8')).toBe('new')
+  expect(await fs.readFile(path.join(tex, '.scriptorium-toolchain'), 'utf8')).toBe('build-A')
+})

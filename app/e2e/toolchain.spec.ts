@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -26,12 +26,12 @@ async function waitForPreview(running: Running, format: 'html' | 'pdf') {
 
 test('a bundled first launch prepares LaTeX and creates and renders a paper', async () => {
   test.skip(process.env.SCRIPTORIUM_BUNDLE_E2E !== '1', 'requires the native vendor payload and paper Python dependencies')
-  test.setTimeout(300_000)
+  test.setTimeout(600_000)
   const home = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-first-launch-'))
   const env: Record<string, string> = process.platform === 'win32'
     ? { USERPROFILE: home, LOCALAPPDATA: path.join(home, 'AppData', 'Local'), APPDATA: path.join(home, 'AppData', 'Roaming'), PATH: path.join(process.env.SystemRoot!, 'System32') }
     : { HOME: home, PATH: '/usr/bin:/bin' }
-  const running = await launch(null, undefined, { toolchain: { emptyGitIdentity: true, env: { ...env, SCRIPTORIUM_NO_SYSTEM_TOOLS: '1', UV_PYTHON_PREFERENCE: 'only-managed' } } })
+  const running = await launch(null, undefined, { toolchain: { emptyGitIdentity: true, env: { ...env, SCRIPTORIUM_NO_SYSTEM_TOOLS: '1', UV_PYTHON_DOWNLOADS: 'never', UV_PYTHON_INSTALL_DIR: path.join(home, 'managed-python') } } })
   const { page } = running
   try {
     const setup = page.getByRole('dialog', { name: 'Setup', exact: true })
@@ -57,6 +57,7 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
     await setup.getByRole('button', { name: 'Done' }).click()
     await page.getByRole('button', { name: 'New Paper…' }).click()
     const form = page.getByRole('dialog', { name: 'New paper' })
+    await form.getByRole('radio', { name: /JCTC|Journal of Chemical Theory/i }).click()
     await form.locator('[name=title]').fill('Bundled paper')
     await form.locator('[name=author_name]').fill('Test Author')
     await form.locator('[name=author_email]').fill('test@example.org')
@@ -68,6 +69,11 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
     await expect(page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', 'scriptorium 0.3.0')
     const git = state.rows.find(row => row.key === 'gitPath')!.path
     const folder = path.join(home, 'bundled-paper')
+    const python = path.join(folder, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+    const base = execFileSync(python, ['-IB', '-c', 'import sys; assert sys.version_info[:2] == (3, 13); print(sys._base_executable)'], { encoding: 'utf8' }).trim()
+    expect(realpathSync(base)).toBe(realpathSync(state.rows[0].path))
+    expect(existsSync(path.join(home, 'managed-python'))).toBe(false)
+    console.log('Paper base interpreter:', base)
     expect(execFileSync(git, ['config', '--local', 'user.email'], { cwd: folder, encoding: 'utf8' }).trim()).toBe('test@example.org')
     expect(execFileSync(git, ['log', '-1', '--format=%an'], { cwd: folder, encoding: 'utf8' }).trim()).toBe('Test Author')
     if (process.platform !== 'win32') {
@@ -80,18 +86,34 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
     await expect.poll(() => inPreview<string>(page, 'document.querySelector("h1.title")?.textContent')).toBe('Bundled paper')
     if (process.env.SCRIPTORIUM_SHOTS) await waitForPreview(running, 'html')
     await shot(running, '04-html')
+    await page.locator('.file-row', { hasText: '_results.qmd' }).click()
+    await page.locator('.cm-run-button[data-label="fig-example"]').click()
+    await expect(page.locator('.cm-fig-out[data-label="fig-example"] img')).toBeVisible({ timeout: 60_000 })
+    await shot(running, '05-figure-cell')
     await menu(running.app, 'render-pdf')
     await expect(page.locator('.status-render')).toContainText('PDF rendered', { timeout: 90_000 })
-    const pdf = rendered(running, 'manuscript.pdf')
-    expect(readFileSync(pdf).subarray(0, 5).toString()).toBe('%PDF-')
-    if (process.env.SCRIPTORIUM_SHOTS) {
-      await waitForPreview(running, 'pdf')
-      await shot(running, '05-pdf')
-    }
-    if (process.env.SCRIPTORIUM_SHOTS) {
-      mkdirSync(process.env.SCRIPTORIUM_SHOTS, { recursive: true })
-      copyFileSync(pdf, path.join(process.env.SCRIPTORIUM_SHOTS, 'paper.pdf'))
-    }
+    await page.locator('.format-button').click()
+    await page.locator('.format-group', { hasText: 'this paper’s journal' }).locator('.format-item').first().click()
+    await expect(page.locator('.format-button')).toHaveText(/J\. Chem\. Theory Comput\. · journal layout/)
+    const formats = path.join(running.userData, 'cache', 'formats')
+    await expect.poll(() => existsSync(formats) && readdirSync(formats).some(key =>
+      existsSync(path.join(formats, key, 'jctc-journal', 'manuscript.pdf'))), { timeout: 150_000 }).toBe(true)
+    await expect(page.locator('.status-render')).toContainText('PDF rendered', { timeout: 150_000 })
+    const pdf = path.join(formats, readdirSync(formats)[0], 'jctc-journal', 'manuscript.pdf')
+    await shot(running, '06-jctc')
+    if (process.env.SCRIPTORIUM_SHOTS) copyFileSync(pdf, path.join(process.env.SCRIPTORIUM_SHOTS, 'jctc.pdf'))
+
+    appendFileSync(path.join(folder, 'sections/_introduction.qmd'), '\nThe revised paper compares both groups.\n')
+    execFileSync(git, ['commit', '-qm', 'Revise introduction', '--', 'sections/_introduction.qmd'], { cwd: folder })
+    await menu(running.app, 'show-history')
+    const entry = page.locator('.history-section .hist-entry', { hasText: 'Scaffold from' })
+    await entry.locator('.hist-entry-row').click()
+    await entry.getByRole('button', { name: 'Changes as PDF' }).click()
+    const opened = () => running.app.evaluate(() => (globalThis as { scriptoriumOpened?: string }).scriptoriumOpened ?? '')
+    await expect.poll(opened, { timeout: 240_000 }).toMatch(/diff-since-.*\.pdf$/)
+    expect(readFileSync(await opened()).subarray(0, 5).toString()).toBe('%PDF-')
+    if (process.env.SCRIPTORIUM_SHOTS) copyFileSync(await opened(), path.join(process.env.SCRIPTORIUM_SHOTS, 'diff.pdf'))
+    await shot(running, '07-history-diff')
   } finally {
     console.log('Paper and first-run home:', home)
     await quit(running)
@@ -127,6 +149,8 @@ test('bundled tools precede the login PATH and an explicit backend takes precede
         await expect(running.page.locator('.status-render')).toContainText('PDF rendered', { timeout: 120_000 })
         const origin = readFileSync(path.resolve(path.dirname(rendered(running, 'manuscript.pdf')), '../engine-origin.txt'), 'utf8')
         console.log('PDF engine directory:', origin)
+        await shot(running, '08-login-pdf')
+        if (process.env.SCRIPTORIUM_SHOTS) copyFileSync(rendered(running, 'manuscript.pdf'), path.join(process.env.SCRIPTORIUM_SHOTS, 'login.pdf'))
         expect(origin).toBe(state.rows.find(row => row.key === 'texBin')!.path)
       }
       await expect.poll(async () => (await running.page.evaluate(() => window.api.setup())).progress).toBe(null)

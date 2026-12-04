@@ -10,18 +10,26 @@ export async function prepareTex({ archive, tex, id }: TexArchive, progress: (pe
   const marker = '.scriptorium-toolchain'
   const parent = path.dirname(tex)
   await fs.mkdir(parent, { recursive: true })
+  const installed = async () => (await fs.readFile(path.join(tex, marker), 'utf8').catch(() => null)) === id
   async function clean(prefix: string) {
     for (const name of await fs.readdir(parent)) {
-      if (name.startsWith(prefix)) await fs.rm(path.join(parent, name), { recursive: true, force: true })
+      if (!name.startsWith(prefix)) continue
+      const owner = /^TinyTeX\.partial-(\d+)-/.exec(name)
+      if (owner) {
+        try { process.kill(Number(owner[1]), 0); continue } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ESRCH') continue
+        }
+      }
+      await fs.rm(path.join(parent, name), { recursive: true, force: true })
     }
   }
   await clean('TinyTeX.partial-')
-  if ((await fs.readFile(path.join(tex, marker), 'utf8').catch(() => null)) === id) {
+  if (await installed()) {
     await clean('TinyTeX.old-')
     return
   }
   await fs.rename(tex, tex + '.old-' + Date.now()).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e })
-  const partial = await fs.mkdtemp(tex + '.partial-')
+  const partial = await fs.mkdtemp(tex + '.partial-' + process.pid + '-')
   try {
     const size = (await fs.stat(archive)).size
     const input = createReadStream(archive)
@@ -37,7 +45,12 @@ export async function prepareTex({ archive, tex, id }: TexArchive, progress: (pe
     const results = await Promise.allSettled([closed, pipeline(input, child.stdin)])
     for (const result of results) if (result.status === 'rejected') throw result.reason
     await fs.writeFile(path.join(partial, marker), id)
-    await fs.rename(partial, tex)
+    try {
+      await fs.rename(partial, tex)
+    } catch (error) {
+      // Another instance may already have published this complete toolchain.
+      if (!(await installed())) throw error
+    }
     progress(100)
     await clean('TinyTeX.old-')
   } finally {

@@ -174,9 +174,10 @@ function Form({ state, offer, answers }: { state: NewPaperState; offer: NewPaper
             <Field label="Python version" error={errors.python_version}>
               <Text name="python_version" value={answers.python_version} />
             </Field>
+            <p className="np-hint">The desktop bundle includes Python 3.13. That version needs no interpreter download.</p>
             <label className="np-check">
               <input type="checkbox" checked={answers.build && offer.tools.uv} disabled={!offer.tools.uv} onChange={(e) => setAnswer('build', e.target.checked)} />
-              <span>The desktop bundle includes Python 3.13. That version needs no interpreter download. Build it now to download Jupyter, matplotlib and the rest, which can take a minute. Untick to do it later with uv sync.</span>
+              <span>Build it now. uv downloads Jupyter, matplotlib and the rest, which can take a minute. Untick to do it later with uv sync.</span>
             </label>
           </div>
         )}
