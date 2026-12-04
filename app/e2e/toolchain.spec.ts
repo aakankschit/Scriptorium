@@ -3,7 +3,26 @@ import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, wri
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { launch, makePaper, menu, quit, rendered, shot } from './helpers'
+import { inPreview, launch, makePaper, menu, quit, rendered, shot, type Running } from './helpers'
+
+/** Quarto finishes before Chromium paints the guest page. Inspect the guest's
+ * actual compositor surface before capturing the entire window for acceptance. */
+async function waitForPreview(running: Running, format: 'html' | 'pdf') {
+  const view = await running.page.locator('webview:visible').first().boundingBox()
+  expect(view).toBeTruthy()
+  const rect = { x: Math.ceil(view!.x), y: Math.ceil(view!.y), width: Math.floor(view!.width), height: Math.floor(view!.height) }
+  await expect.poll(() => running.app.evaluate(async ({ BrowserWindow }, { rect, format }) => {
+    const pixels = (await BrowserWindow.getAllWindows()[0].capturePage(rect)).toBitmap()
+    let ink = 0
+    let white = 0
+    for (let i = 0; i < pixels.length; i += 4) {
+      const b = pixels[i], g = pixels[i + 1], r = pixels[i + 2]
+      if (r > 245 && g > 245 && b > 245) white++
+      if (format === 'pdf' ? b > r + 40 && r < 100 && g > r + 10 : r < 100 && g < 100 && b < 100) ink++
+    }
+    return white > 1000 && ink > 200
+  }, { rect, format })).toBe(true)
+}
 
 test('a bundled first launch prepares LaTeX and creates and renders a paper', async () => {
   test.skip(process.env.SCRIPTORIUM_BUNDLE_E2E !== '1', 'requires the native vendor payload and paper Python dependencies')
@@ -24,7 +43,10 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
       expect(row.source).toBe('bundled')
     }
     await expect(setup.getByRole('progressbar')).toBeVisible()
-    await shot(running, '01-preparing-latex')
+    if (process.env.SCRIPTORIUM_SHOTS) {
+      mkdirSync(process.env.SCRIPTORIUM_SHOTS, { recursive: true })
+      await page.screenshot({ path: path.join(process.env.SCRIPTORIUM_SHOTS, '01-preparing-latex.png') })
+    }
     await expect(setup.getByRole('progressbar')).toHaveCount(0, { timeout: 90_000 })
     await expect(setup.getByRole('alert')).toHaveCount(0)
     for (const theme of ['light', 'dark'] as const) {
@@ -55,25 +77,15 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
       expect(serve).toContain(state.rows[0].path + ' -I -B -m scriptorium serve')
     }
     await expect(page.locator('.status-render')).toContainText('Preview rendered', { timeout: 90_000 })
+    await expect.poll(() => inPreview<string>(page, 'document.querySelector("h1.title")?.textContent')).toBe('Bundled paper')
+    if (process.env.SCRIPTORIUM_SHOTS) await waitForPreview(running, 'html')
     await shot(running, '04-html')
     await menu(running.app, 'render-pdf')
     await expect(page.locator('.status-render')).toContainText('PDF rendered', { timeout: 90_000 })
     const pdf = rendered(running, 'manuscript.pdf')
     expect(readFileSync(pdf).subarray(0, 5).toString()).toBe('%PDF-')
     if (process.env.SCRIPTORIUM_SHOTS) {
-      // Chromium paints the guest PDF viewer after Quarto has finished. Wait for
-      // blue manuscript text in the preview before taking the window screenshot.
-      const view = await page.locator('webview:visible').first().boundingBox()
-      expect(view).toBeTruthy()
-      const rect = { x: Math.ceil(view!.x), y: Math.ceil(view!.y), width: Math.floor(view!.width), height: Math.floor(view!.height) }
-      await expect.poll(() => running.app.evaluate(async ({ BrowserWindow }, bounds) => {
-        const pixels = (await BrowserWindow.getAllWindows()[0].capturePage(bounds)).toBitmap()
-        let blue = 0
-        for (let i = 0; i < pixels.length; i += 4) {
-          if (pixels[i] > pixels[i + 2] + 40 && pixels[i + 2] < 100 && pixels[i + 1] > pixels[i + 2] + 10) blue++
-        }
-        return blue
-      }, rect)).toBeGreaterThan(200)
+      await waitForPreview(running, 'pdf')
       await shot(running, '05-pdf')
     }
     if (process.env.SCRIPTORIUM_SHOTS) {
