@@ -14,6 +14,9 @@ mac:
   extraResources:
     - from: vendor/darwin-arm64
       to: toolchain
+    # Directory copies in electron-builder skip .gitkeep, even in template data.
+    - from: vendor/darwin-arm64/python/lib/python3.13/site-packages/scriptorium/data/template/figures/.gitkeep
+      to: toolchain/python/lib/python3.13/site-packages/scriptorium/data/template/figures/.gitkeep
   icon: resources/icon.icns
   category: public.app-category.productivity
   target:
@@ -35,6 +38,9 @@ win:
   extraResources:
     - from: vendor/win32-x64
       to: toolchain
+    # Directory copies in electron-builder skip .gitkeep, even in template data.
+    - from: vendor/win32-x64/python/Lib/site-packages/scriptorium/data/template/figures/.gitkeep
+      to: toolchain/python/Lib/site-packages/scriptorium/data/template/figures/.gitkeep
   icon: resources/icon.ico
   target:
     - target: nsis

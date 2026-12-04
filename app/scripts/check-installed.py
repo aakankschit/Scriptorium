@@ -26,6 +26,7 @@ site = Path(sysconfig.get_path("purelib"))
 docs = site / "googleapiclient/discovery_cache/documents"
 assert [p.name for p in docs.glob("*.json")] == ["drive.v3.json"] and get_static_doc("drive", "v3")
 assert Path(scriptorium.__cached__).is_file()
+assert (site / "scriptorium/data/template/figures/.gitkeep").is_file()
 scripts = Path(sysconfig.get_path("scripts"))
 assert not any(scripts.glob("scriptorium*"))
 if os.name != "nt":
