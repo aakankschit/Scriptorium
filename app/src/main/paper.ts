@@ -182,6 +182,9 @@ export class PaperSession {
   }
 
   async call(method: string, params: Record<string, unknown>) {
+    // A first launch can open an existing paper while LaTeX is unpacking.
+    // Probe the finished installation, including when preparation failed.
+    if (['format.list', 'doctor', 'journal.list', 'journal.acs'].includes(method)) await this.waitTex?.().catch(() => {})
     if (['sends.run', 'export.run', 'versions.diff_pdf', 'reply.diff'].includes(method)) await this.waitTex?.()
     return this.backend.call(method, params)
   }
