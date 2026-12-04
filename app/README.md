@@ -11,6 +11,8 @@ The Apple silicon installer includes the backend, Python, Quarto, TinyTeX, uv, G
 - Use **New Paper in This Folder…** to scaffold directly into an existing empty folder, or **Set Up This Folder…** to initialize an existing non-empty folder without touching drafts.
 - **File › Update Paper Template…** previews the files that would change. For an older paper, confirm or choose its starting version. **Apply update** saves the current paper as a version first and lists any conflicts to resolve.
 
+![Update Paper Template listing the files that would change](../docs/images/template-update.webp)
+
 Details: [Starting a paper in the desktop app](../docs/app-papers.md).
 
 ## Editor and preview

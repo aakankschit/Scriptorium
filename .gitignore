@@ -12,3 +12,4 @@ build/
 
 /app/vendor/
 /src/scriptorium/template.bundle
+/app/e2e/evidence/

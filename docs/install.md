@@ -31,6 +31,8 @@ xattr -dr com.apple.quarantine /Applications/Scriptorium.app
 
 Open **Scriptorium › Setup…** on macOS or **Help › Setup…** on Windows. Each row shows where its tool comes from.
 
+![Setup showing all six tools marked Bundled](images/setup.webp)
+
 - Choose **Use my own…** beside a tool and select its executable. For LaTeX, select the folder containing the TeX binaries.
 - Choose **Use the bundled one** to clear an override. Reopen the paper to apply a tool change to its backend session.
 - Scriptorium can install missing TeX packages into its own TinyTeX. With a custom installation, install packages there using its package manager.

@@ -30,7 +30,6 @@ The combined Scriptorium 0.3.0 Apple silicon DMG is **598,532,897 bytes**. SHA-2
 - The packaged app under a fresh home, scrubbed PATH and macOS execution sandbox showed all six tools as Bundled. The paper venv reported the interpreter inside the mounted app and uv created no managed Python directory. The UI rendered HTML and JCTC, ran the example figure cell and built a diff from History.
 - With the real login environment, the PDF’s LuaTeX engine reported its binary directory inside Scriptorium’s Application Support TinyTeX. The explicit backend override also passed.
 - Both Python archive hashes matched the release assets. All locked macOS and Windows backend dependencies installed from binary wheels targeting Python 3.13. Native Windows execution and downloaded-app Gatekeeper approval remain pending.
-- The app captures and PDF examples are in the [macOS evidence folder](../e2e/evidence/macos-installed).
 
 ## Packaging spike measurements
 

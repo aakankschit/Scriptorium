@@ -87,6 +87,8 @@ Setting the paper as a journal sets it (`formats`, `render --format`, `export`, 
 
 Use **Review › Send a Version…** to preview and prepare copies, then **Review › Who Has What** to check delivery records.
 
+![Who Has What showing the version sent to each coauthor](images/who-has-what.webp)
+
 `scriptorium send --to WJ,DM` renders the manuscript and the SI from the current commit (it refuses uncommitted edits) and joins them into one PDF, stamped on every page with the commit it was built from. Everything it makes goes in `reviews/sent/<date>_<commit>/`:
 
 - the PDF, named `<paper>-<date>.pdf` so each version is distinct in a coauthor's downloads folder;
@@ -124,6 +126,8 @@ Word and Google copies have no pages, so the table's *p.* column is blank for th
 ### Responding to comments
 
 Choose **Review › Show Reply**, enter your responses and select **Export reply…** to open or reveal the resulting local files.
+
+![Export reply showing the response files for a review round](images/export-reply.webp)
 
 `scriptorium respond WJ1` writes the reply package into the round's folder:
 
