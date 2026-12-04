@@ -80,7 +80,7 @@ from pathlib import Path
 
 from . import __version__
 from . import config as kitconfig
-from . import texdiff
+from . import texdiff, texpackages
 from ._fs import is_link_or_junction, link_entry, unlink_or_rmtree
 from .project import output_dir, walk_includes
 
@@ -521,7 +521,7 @@ _TEX_HAS: set[str] = set()   # TeX files already found (what is missing is asked
 
 def tex_missing(files: tuple[str, ...]) -> tuple[str, ...]:
     """Which of these TeX files the installed LaTeX does not have. Nothing is ever
-    installed to make up for one: the author's LaTeX is theirs."""
+    installed by this check."""
     todo = [f for f in files if f not in _TEX_HAS]
     if not todo:
         return ()
@@ -589,9 +589,10 @@ def formats(cfg: dict | None = None, check_tex: bool = True) -> list[dict]:
             if check_tex and d["kind"] == "springer" and prof["format"]["reference_style"] == "sn-apa":
                 missing.extend(tex_missing(("apacite.sty",)))
             missing += template_missing
+            repairable = texpackages.owned() and not template_missing and all(Path(f).suffix for f in missing)
             out.append({**entry, "id": f"{key}-{layout}",
                         "detail": f"{layout} layout: {layout_words(kind, layout, prof['format'])['says']}",
-                        "layout": layout, "sends": layout == kind["sends"], "available": not missing,
+                        "layout": layout, "sends": layout == kind["sends"], "available": not missing or repairable,
                         "missing": missing})
     gone = missing_journal(cfg)
     if gone:
@@ -624,9 +625,20 @@ def find(cfg: dict, name: str, layout: str | None = None) -> dict:
     raise SystemExit(f"error: no format {name!r}; this paper can be rendered as: {', '.join(by_id)}")
 
 
+def repair_format(cfg: dict, fmt: dict) -> dict:
+    """Resolve the selected format's missing prerequisites in app-owned TeX."""
+    if texpackages.owned() and fmt["missing"] and not (fmt.get("problem") or fmt.get("fetch_template")):
+        for filename in fmt["missing"]:
+            texpackages.install_file(filename, texdiff.tex_env())
+        fmt = find(cfg, fmt["id"])
+        if fmt["missing"] or fmt.get("problem"):
+            raise SystemExit(cannot_render(fmt))
+    return fmt
+
+
 def cannot_render(fmt: dict) -> str:
     """What to say when a format cannot be typeset on this computer. What is lacking
-    is the author's to add: nothing is installed for them."""
+    determines whether Setup or a publisher template is needed."""
     if fmt.get("problem"):
         return (f"error: the journal {fmt['journal']} cannot be used: {fmt['problem']}"
                 + (f" (it is defined in {fmt['source']})" if fmt.get("source") else ""))
@@ -635,8 +647,8 @@ def cannot_render(fmt: dict) -> str:
                 f"Get the Springer Nature template with `scriptorium template {template} --fetch`.")
     packages = " ".join(dict.fromkeys(TEXLIVE.get(f, Path(f).stem) for f in fmt["missing"]))
     return (f"error: {fmt['id']} needs {', '.join(fmt['missing'])}, which this computer's LaTeX does not have. "
-            "Scriptorium installs nothing into your LaTeX: add it yourself (with TeX Live or TinyTeX, "
-            f"`tlmgr install {packages}`), then run this again.")
+            f"{texpackages.SETUP} To add the package to your own TeX Live, run "
+            f"`tlmgr install {packages}`, then try again.")
 
 
 # ---------------------------------------------------------------------------
@@ -1168,7 +1180,7 @@ def real_dir(path: Path) -> Path:
 
 
 def prepare(folder: Path | str, format: str, cfg: dict | None = None, layout: str | None = None,
-            manuscript: str | None = None) -> dict:
+            manuscript: str | None = None, *, for_pdf: bool = True) -> dict:
     """Make `folder` (a copy of the paper, or the paper) ready to be rendered in a
     format: put the Quarto extension into its `_extensions/`, with copies of the
     bibliography that BibTeX reads without complaint and one metadata file per
@@ -1185,6 +1197,8 @@ def prepare(folder: Path | str, format: str, cfg: dict | None = None, layout: st
     place still has nothing new to commit."""
     cfg = kitconfig.load(strict=False) if cfg is None else cfg
     fmt = find(cfg, format, layout)
+    if for_pdf:
+        fmt = repair_format(cfg, fmt)
     folder = Path(folder).expanduser().resolve()
     repo, docs = paper_documents(cfg)
     if not folder.is_dir():
@@ -1193,7 +1207,7 @@ def prepare(folder: Path | str, format: str, cfg: dict | None = None, layout: st
     documents = []
     for doc, role in docs:
         rel = doc.relative_to(repo)
-        documents.append({"path": rel.as_posix(), "role": role, "own": True, "args": ["--to", "pdf"],
+        documents.append({"path": rel.as_posix(), "role": role, "own": True, "args": ["--to", "pdf", *texdiff.quarto_tex_args()],
                           "tex_args": ["--to", "latex"],
                           "output": (out_dir / rel.with_suffix(".pdf")).relative_to(folder).as_posix(),
                           "tex_output": (out_dir / rel.with_suffix(".tex")).relative_to(folder).as_posix()})
@@ -1483,7 +1497,7 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
         (made / name).write_text("# Written by `scriptorium` for one render; changes here are lost.\n"
                                  + json.dumps(meta, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         common = ["--metadata-file", (made / name).relative_to(folder).as_posix()]
-        entry["args"] = ["--to", f"{kind['extension']}-pdf", *common]
+        entry["args"] = ["--to", f"{kind['extension']}-pdf", *common, *texdiff.quarto_tex_args()]
         entry["tex_args"] = ["--to", f"{kind['extension']}-latex", *common]
         if role == "manuscript":
             result["notes"] += author_notes(folder, here)
@@ -1589,7 +1603,7 @@ def _write_prepared_quarto(result: dict, fmt: dict, prof: dict, folder: Path, do
                 + json.dumps({**meta, **more}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         common = (made / f"{name}.yml").relative_to(folder).as_posix()
         entry["own"] = False
-        entry["args"] = ["--to", spec["to"], "--metadata-file", common]
+        entry["args"] = ["--to", spec["to"], "--metadata-file", common, *texdiff.quarto_tex_args()]
         entry["tex_args"] = ["--to", spec["to"], "--metadata-file", common.removesuffix(".yml") + "-tex.yml"]
     result["notes"].append(f"{prof.get('short_name') or fmt['journal']} is typeset by the Quarto extension "
                            f"{spec['extension']}, which is not Scriptorium's: what it reads of the paper's front "
@@ -1970,12 +1984,14 @@ def render(format: str, out: Path | str | None = None, *, layout: str | None = N
     bibliography that reads. Returns {format, out, files, notes}."""
     cfg = kitconfig.load(strict=False) if cfg is None else cfg
     fmt = find(cfg, format, layout)
+    if not tex:
+        fmt = repair_format(cfg, fmt)
     if fmt.get("problem") or (fmt["missing"] and not tex):   # (the LaTeX can be written without the packages that compile it)
         raise SystemExit(cannot_render(fmt))
     out = Path(out).expanduser().resolve() if out else default_out(cfg, fmt["id"])
     files: list[str] = []
     with workspace(cfg, keep) as shadow:
-        prep = prepare(shadow, fmt["id"], cfg)
+        prep = prepare(shadow, fmt["id"], cfg, for_pdf=not tex)
         out.mkdir(parents=True, exist_ok=True)
         for doc in prep["documents"]:
             say(f"  rendering {doc['path']} as {fmt['id']} ...")
@@ -2351,7 +2367,7 @@ def export(journal: str | None, out: Path | str, *, layout: str | None = None, c
     prof = known[journal]
     spec, kind = prof["format"], KINDS[prof["format"]["kind"]]
     short = prof.get("short_name") or journal
-    fmt = find(cfg, journal, layout or kind["sends"])
+    fmt = repair_format(cfg, find(cfg, journal, layout or kind["sends"]))
     if fmt["missing"] or fmt.get("problem"):
         raise SystemExit(cannot_render(fmt))
     tex_tools()   # no pdflatex or bibtex is found out now, not after the render

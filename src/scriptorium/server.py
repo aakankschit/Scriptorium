@@ -980,6 +980,9 @@ class Server:
         self.send({"id": rid, "error": err})
 
     def run(self, rid, fn: Callable[[dict], Any], params: dict, slow: bool) -> None:
+        from . import texpackages
+        token = texpackages.progress.set(lambda message: self.send(
+            {"method": "progress", "params": {"id": rid, "message": message}}))
         try:
             if slow and fn in UNLOCKED:
                 result = fn(params)
@@ -996,6 +999,8 @@ class Server:
         else:
             if rid is not None:
                 self.send({"id": rid, "result": result})
+        finally:
+            texpackages.progress.reset(token)
 
     def handle(self, line: str) -> bool:
         """Answer one request line. False once the client asks to shut down."""

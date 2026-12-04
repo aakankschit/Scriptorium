@@ -617,9 +617,8 @@ def cmd_send(a) -> int:
     if "gdoc" in formats:
         from . import gdocs
         drive = gdocs.Drive.signed_in()   # before rendering, so a missing sign-in costs nothing
-    if bases and not texdiff.which("latexdiff", texdiff.tex_env()):
-        print("latexdiff not found, and it builds the diff for " + ", ".join(bases) + ". It ships with TeX Live "
-              "and TinyTeX (`tlmgr install latexdiff`), or pass --no-diff")
+    if bases and not texdiff.latexdiff(texdiff.tex_env()):
+        print(f"{texdiff.MISSING_LATEXDIFF} Pass --no-diff to send without a diff for {', '.join(bases)}.")
         return 1
     if dest.exists():
         print(f"{dest.relative_to(repo)} already exists; move it aside to send again")

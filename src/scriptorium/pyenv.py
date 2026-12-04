@@ -196,6 +196,8 @@ def find_conda(env: dict | None = None) -> dict | None:
     for var in ("CONDA_EXE", "MAMBA_EXE"):
         if runs(env.get(var)):
             return {"path": env[var], "name": _tool_name(env[var])}
+    if env.get("SCRIPTORIUM_NO_SYSTEM_TOOLS") == "1":
+        return None
     programs = WINDOWS_CONDA_PROGRAMS if sys.platform == "win32" else CONDA_PROGRAMS
     for root in _conda_roots():
         for rel in programs:
@@ -250,7 +252,7 @@ def _conda_known(tool: dict | None, env: dict | None = None) -> list[Path]:
         roots.append(root)
     found: list[Path] = []
     explicit = env.get("SCRIPTORIUM_CONDA") is not None
-    if not explicit:
+    if not explicit and env.get("SCRIPTORIUM_NO_SYSTEM_TOOLS") != "1":
         roots.extend(_conda_roots())
     for r in roots:
         if (r / "conda-meta").is_dir():
@@ -258,7 +260,7 @@ def _conda_known(tool: dict | None, env: dict | None = None) -> list[Path]:
             found += sorted(p for p in (r / "envs").glob("*") if p.is_dir())
     found += _registered(env)
     if not explicit:
-        dirs = [Path.home() / ".conda" / "envs"]
+        dirs = [] if env.get("SCRIPTORIUM_NO_SYSTEM_TOOLS") == "1" else [Path.home() / ".conda" / "envs"]
         for var in ("CONDA_ENVS_PATH", "CONDA_ENVS_DIRS"):
             dirs += [Path(d) for d in env.get(var, "").split(os.pathsep) if d]
         for d in dirs:

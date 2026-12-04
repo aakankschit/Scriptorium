@@ -84,9 +84,10 @@ def installed_from() -> tuple[str, str | None] | None:
 def source_checkout() -> Path | None:
     """The Scriptorium git checkout this module is running from, if any (a
     development install)."""
-    for p in Path(__file__).resolve().parents:
-        if (p / "copier.yml").exists() and is_git_root(p):
-            return p
+    module = Path(__file__).resolve()
+    p = module.parents[2]
+    if module.parent == p / "src" / "scriptorium" and (p / "copier.yml").is_file() and is_git_root(p):
+        return p
     return None
 
 
@@ -96,6 +97,9 @@ def template_source(explicit: str | None) -> tuple[str, str | None, bool]:
         return explicit, None, True
     if env := os.environ.get("SCRIPTORIUM_TEMPLATE"):
         return env, None, True
+    root = os.environ.get("SCRIPTORIUM_TOOLCHAIN")
+    if root and Path(sys.executable).resolve().is_relative_to(Path(root).resolve()):
+        return str(BUNDLED), None, False
     if checkout := source_checkout():
         return str(checkout), None, True
     if found := installed_from():
@@ -192,14 +196,6 @@ def record_commit(path: Path, commit: str) -> None:
     """Write `_commit` as a quoted YAML string so all-digit or numeric-looking SHAs stay strings."""
     line = f"_commit: {json.dumps(commit)}"
     path.write_text(re.sub(r"^_commit:.*$", lambda _: line, path.read_text(encoding="utf-8"), count=1, flags=re.M), encoding="utf-8")
-
-
-def run(cmd: list[str], cwd: Path, env: dict | None = None) -> bool:
-    """Run a program whose output is shown as it goes. Like every program started here, it
-    reads nothing: whoever started `scriptorium new` (the app, a pipe) may own its stdin."""
-    say("  $ " + " ".join(cmd))
-    r = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
-    return r.returncode == 0
 
 
 def git_quiet(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -373,36 +369,59 @@ def cmd_new(a) -> int:
               "`scriptorium update` cannot merge template changes into this paper. Install Scriptorium "
               "from its git repository, or set SCRIPTORIUM_TEMPLATE, to scaffold updatable papers.")
 
+    problems = []
+    env = os.environ.copy()
+    env.pop("VIRTUAL_ENV", None)
+
+    def problem(step: str, message: str) -> None:
+        problems.append({"step": step, "message": message})
+        print(message)
+
+    def setup(step: str, *cmd: str) -> bool:
+        detail = ""
+        try:
+            with subprocess.Popen(cmd, cwd=dst, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, errors="replace") as child:
+                for line in child.stdout:
+                    detail = (detail + line)[-2000:]
+                    if step == "uv-sync":
+                        print(line, end="", file=sys.stderr, flush=True)
+                status = child.wait()
+        except OSError as exc:
+            problem(step, f"{' '.join(cmd)} failed: {exc}")
+            return False
+        if status:
+            problem(step, f"{' '.join(cmd)} failed (exit {status}): {detail.strip()}")
+            return False
+        return True
+
     if a.no_sync:
         print("skipped `uv sync` (--no-sync): run it in the paper before rendering")
-    elif shutil.which("uv"):
-        env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-        if not run(["uv", "sync"], dst, env):
-            print("`uv sync` failed; fix the error above, then run it again in the paper")
     else:
-        print("uv not found: install it (https://docs.astral.sh/uv/), then run `uv sync` in the paper")
+        say("  $ uv sync")
+        setup("uv-sync", "uv", "sync")
 
     if a.no_git:
         print("skipped git (--no-git)")
-    elif not shutil.which("git"):
-        print("git not found: the paper is not under version control yet")
-    else:
-        git_quiet(dst, "init", "-q", "-b", "main")
-        if answers.get("use_lfs"):
-            if git_quiet(dst, "lfs", "version").returncode == 0:
-                git_quiet(dst, "lfs", "install", "--local")
-                print("Git LFS set up for this repository")
-            else:
-                print("git-lfs is not installed: install it (https://git-lfs.com), then run `git lfs install` "
-                      "in the paper before committing figures or data")
-        git_quiet(dst, "add", "-A")
-        r = git_quiet(dst, "commit", "-q", "-m", f"Scaffold from the Scriptorium {__version__} template")
-        if r.returncode == 0:
+    elif setup("git-commit", "git", "init", "-q", "-b", "main"):
+        if answers.get("use_lfs") and setup("git-lfs", "git", "lfs", "install", "--local"):
+            print("Git LFS set up for this repository")
+        if not git_quiet(dst, "config", "--get", "user.email").stdout.strip():
+            for key, answer in (("user.name", "author_name"), ("user.email", "author_email")):
+                if value := answers.get(answer):
+                    setup("git-commit", "git", "config", "--local", key, value)
+        if setup("git-commit", "git", "add", "-A") and setup(
+            "git-commit", "git", "commit", "-q", "-m", f"Scaffold from the Scriptorium {__version__} template"
+        ):
             print("first commit made (git log to see it)")
-        else:
-            print(f"git commit failed, so nothing is committed yet:\n{r.stderr.strip()}")
 
-    say(f"\nnext:\n  cd {shown(dst)}\n  scriptorium doctor\n  uv run quarto render manuscript.qmd --to pdf")
+    if problems:
+        print(f"Created {shown(dst)} with {len(problems)} setup problem(s).")
+    else:
+        say(f"\nnext:\n  cd {shown(dst)}\n  scriptorium doctor\n  uv run quarto render manuscript.qmd --to pdf")
+    if a.report_json:
+        print(json.dumps({"path": str(dst), "problems": problems}))
     return 0
 
 
@@ -457,6 +476,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     common(p)
     p.add_argument("--python", metavar="VALUE", help='the paper\'s Python: uv (the default: a .venv built by `uv sync`), '
                    'conda:NAME, or "" to decide later; anything but uv leaves `uv sync` for later')
+    p.add_argument("--report-json", action="store_true", help="end with the created paper path and setup problems as JSON")
     p.add_argument("--describe", action="store_true", help="print what can be asked for, as JSON, and write nothing")
     p.add_argument("--tree", action="store_true", help="print the files the answers would make, as JSON, and write nothing")
     p.add_argument("--template", help="a Copier template source: path, git URL or gh:owner/repo")

@@ -127,8 +127,9 @@ def test_paper_render_tools(tmp_path, monkeypatch, installed):
     rep = doctor.run_checks(cfg, doctor.Report(quiet=True), python=False)
     findings = [(i["level"], i["text"]) for i in rep.items if i["group"] == "paper"][1:]
     if installed:
-        assert findings == [("ok", "quarto found"), ("ok", "lualatex found (PDF rendering)"),
-                            ("ok", "latexdiff found (scriptorium diff)")]
+        assert findings == [("ok", "quarto found: your own (/bin/quarto)"),
+                            ("ok", "lualatex found for PDF rendering: your own (/tinytex/bin/lualatex)"),
+                            ("ok", "latexdiff found for scriptorium diff: your own (/tinytex/bin/latexdiff)")]
     else:
         assert [level for level, _ in findings] == ["fix"] * 3
         quarto, lua, diff = (msg for _, msg in findings)

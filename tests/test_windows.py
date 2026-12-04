@@ -114,6 +114,8 @@ def test_windows_call_creates_a_process_group(tmp_path, monkeypatch):
 
 
 def test_windows_tex_paths_expand_environment_and_glob(tmp_path, monkeypatch):
+    monkeypatch.delenv("SCRIPTORIUM_NO_SYSTEM_TOOLS", raising=False)
+    monkeypatch.delenv("SCRIPTORIUM_TEX_BIN", raising=False)
     windows_platform(monkeypatch, texdiff)
     roaming, local = tmp_path / "Roaming App Data", tmp_path / "Local App Data"
     monkeypatch.setenv("APPDATA", str(roaming))

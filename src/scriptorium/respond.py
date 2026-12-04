@@ -402,10 +402,9 @@ class Paper:
         self.title = sends.paper_title(self.repo, self.root)
 
     def can_diff(self) -> bool:
-        if texdiff.which("latexdiff", texdiff.tex_env()):
+        if texdiff.latexdiff(texdiff.tex_env()):
             return True
-        print("  latexdiff not found, so no diff PDF and *Now at* gives source lines. It ships with TeX Live "
-              "and TinyTeX (`tlmgr install latexdiff`); --no-diff skips this note")
+        print(f"  {texdiff.MISSING_LATEXDIFF} *Now at* gives source lines; --no-diff skips this note.")
         return False
 
     def lead_author(self) -> str | None:
