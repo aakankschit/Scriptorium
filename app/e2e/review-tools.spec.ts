@@ -1,3 +1,4 @@
+import { version } from '../package.json'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -126,6 +127,8 @@ test('update a shared paper made with an older shipped template', async () => {
     await shot(running, 'shipped-template-updated')
     expect(readFileSync(settings, 'utf8')).toContain('python = "uv"')
     expect(readFileSync(settings, 'utf8')).toContain('# Keep my notes')
-    expect(readFileSync(path.join(paper, '.copier-answers.yml'), 'utf8')).toContain('scriptorium:paper-template')
+    const answers = readFileSync(path.join(paper, '.copier-answers.yml'), 'utf8')
+    expect(answers).toContain('_src_path: scriptorium:paper-template')
+    expect(answers).toContain(`_commit: v${version}`)
   } finally { await quit(running) }
 })

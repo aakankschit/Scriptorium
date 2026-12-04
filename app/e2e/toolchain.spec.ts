@@ -3,6 +3,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readd
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
+import { version } from '../package.json'
 import { inPreview, launch, makePaper, menu, quit, rendered, shot, type Running } from './helpers'
 
 /** Quarto finishes before Chromium paints the guest page. Inspect the guest's
@@ -71,9 +72,12 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
     }
     await form.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.locator('.titlebar-title')).toHaveText('bundled-paper', { timeout: 150_000 })
-    await expect(page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', 'scriptorium 0.4.0')
+    await expect(page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', `scriptorium ${version}`)
     const git = state.rows.find(row => row.key === 'gitPath')!.path
     const folder = path.join(home, 'bundled-paper')
+    const answers = readFileSync(path.join(folder, '.copier-answers.yml'), 'utf8')
+    expect(answers).toContain('_src_path: scriptorium:paper-template')
+    expect(answers).toContain(`_commit: v${version}`)
     const python = path.join(folder, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
     const base = execFileSync(python, ['-IB', '-c', 'import sys; assert sys.version_info[:2] == (3, 13); print(sys._base_executable)'], { encoding: 'utf8' }).trim()
     expect(realpathSync(base)).toBe(realpathSync(state.rows[0].path))
@@ -180,7 +184,7 @@ test('the installed app keeps the released app’s backend choice when migrating
   else writeFileSync(settings, JSON.stringify({ backendCommand: 'scriptorium' }))
   const running = await launch(makePaper(), data, { mode: null, toolchain: { env: {} } })
   try {
-    await expect(running.page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', 'scriptorium 0.4.0')
+    await expect(running.page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', `scriptorium ${version}`)
     const state = await running.page.evaluate(() => window.api.setup())
     const backend = state.rows.find(row => row.key === 'backendOverride')
     expect(backend?.source).toBe('bundled')
