@@ -13,10 +13,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "e2e": "npm run build && playwright test",
-    "dist": "npm run build && electron-builder --mac --dir --publish never",
-    "dist:dmg": "npm run build && electron-builder --mac dmg --publish never",
-    "dist:win": "npm run build && electron-builder --win --dir --publish never",
-    "dist:nsis": "npm run build && electron-builder --win nsis --x64 --publish never"
+    "dist": "npm run toolchain && npm run build && electron-builder --mac --dir --publish never -c.directories.output=dist/next",
+    "dist:dmg": "npm run toolchain && npm run build && electron-builder --mac dmg --publish never -c.directories.output=dist/next && node scripts/compress-dmg.mjs",
+    "dist:win": "npm run toolchain && npm run build && electron-builder --win --dir --publish never -c.directories.output=dist/next",
+    "dist:nsis": "npm run toolchain && npm run build && electron-builder --win nsis --x64 --publish never -c.directories.output=dist/next",
+    "toolchain": "node scripts/fetch-toolchain.mjs"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",

@@ -9,92 +9,19 @@ permissions:
   contents: read
 
 jobs:
-  build-macos:
-    runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: app
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: app/package-lock.json
-      - run: npm ci
-      - run: npm run dist:dmg
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-dmg
-          path: app/dist/*.dmg
-          if-no-files-found: error
-      - name: Write installer checksum to step summary
-        run: |
-          set -euo pipefail
-          {
-            echo "### macOS installer"
-            echo ""
-            echo "| File | SHA-256 |"
-            echo "| --- | --- |"
-            for f in dist/*.dmg; do
-              hash=$(shasum -a 256 "$f" | awk '{print $1}')
-              echo "| \`$(basename "$f")\` | \`$hash\` |"
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  build-windows:
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: app
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: app/package-lock.json
-      - run: npm ci
-      - run: npm run dist:nsis
-      - name: Verify Windows installer
-        shell: pwsh
-        working-directory: .
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $installer = Get-ChildItem app/dist -File -Filter 'Scriptorium-*-Setup.exe' | Select-Object -First 1
-          if (!$installer) { throw 'NSIS installer missing from app/dist' }
-          & .github/scripts/verify-windows-install.ps1 -InstallerPath $installer.FullName
-      - uses: actions/upload-artifact@v7
-        with:
-          name: windows-installer
-          path: app/dist/Scriptorium-*-Setup.exe
-          if-no-files-found: error
-      - name: Write installer checksum to step summary
-        shell: pwsh
-        run: |
-          $files = Get-ChildItem dist -File -Filter 'Scriptorium-*-Setup.exe'
-          if (!$files) { throw 'NSIS installer missing from app/dist' }
-          $lines = @(
-            '### Windows installer'
-            ''
-            '| File | SHA-256 |'
-            '| --- | --- |'
-          )
-          foreach ($f in $files) {
-            $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            $lines += ('| `{0}` | `{1}` |' -f $f.Name, $hash)
-          }
-          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+  installers:
+    uses: ./.github/workflows/installers.yml
 
   release:
     permissions:
       contents: write
-    needs: [build-macos, build-windows]
+    needs: installers
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: installer-*
           path: release-assets/
           merge-multiple: true
       - name: Generate SHA256SUMS.txt

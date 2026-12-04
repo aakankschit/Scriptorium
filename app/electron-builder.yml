@@ -1,7 +1,7 @@
 appId: org.scriptorium.app
 productName: Scriptorium
 directories:
-  output: dist
+  output: dist/next
   buildResources: resources
 files:
   - out/**
@@ -11,6 +11,9 @@ files:
 asarUnpack:
   - node_modules/@anthropic-ai/claude-agent-sdk-*/**
 mac:
+  extraResources:
+    - from: vendor/darwin-arm64
+      to: toolchain
   icon: resources/icon.icns
   category: public.app-category.productivity
   target:
@@ -18,11 +21,20 @@ mac:
       arch: arm64
   # signed for this machine only (ad hoc): no Apple developer certificate is involved
   identity: "-"
+  # Data files are covered by the app resource seal. Signing them separately adds
+  # detached-signature xattrs to fonts, bytecode, DLLs and compressed data.
+  signIgnore:
+    - '/Resources/toolchain/.*\.(pyc|ttf|woff2?|otf|gz|png|jpg|pdf|dll|a|zip|snapshot|wasm|onnx|npy)$'
   hardenedRuntime: false
   gatekeeperAssess: false
 dmg:
   sign: false
+  format: UDRO
+  writeUpdateInfo: false
 win:
+  extraResources:
+    - from: vendor/win32-x64
+      to: toolchain
   icon: resources/icon.ico
   target:
     - target: nsis

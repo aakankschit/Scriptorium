@@ -8,7 +8,13 @@ if [[ ${1:-} != --setup && ${1:-} != --render ]]; then
   home="$root/home"
   support="$home/Library/Application Support/Scriptorium"
   mkdir -p "$home" "$root/tmp" "$bundle"
-  for tool in git python quarto uv; do /bin/cp -Rp "$source_dir/$tool" "$bundle/"; done
+  if [[ ${SMOKE_INSTALLED:-0} == 1 ]]; then
+    bundle=$(cd "$source_dir" && pwd -P)
+    test -s "$bundle/manifest.json"
+    test -s "$bundle/THIRD-PARTY-NOTICES"
+  else
+    for tool in git python quarto uv; do /bin/cp -Rp "$source_dir/$tool" "$bundle/"; done
+  fi
   # Expand the same bytes shipped inside Resources into a new writable location.
   mkdir -p "$support"
   /usr/bin/tar xf "$source_dir/TinyTeX.tar.gz" -C "$support"
@@ -18,15 +24,33 @@ if [[ ${1:-} != --setup && ${1:-} != --render ]]; then
     (deny file-read* (with errno ENOENT) (subpath "/opt/homebrew") (subpath "/usr/local")
       (subpath "/Library/Developer/CommandLineTools") (subpath "/Library/TeX") (subpath (param "HOSTHOME")))
     (deny file-write* (subpath (param "BUNDLE")))
-    (deny process-exec (literal "/usr/bin/git") (literal "/usr/bin/python3"))'
+    (deny process-exec (subpath "/usr/bin")
+      (subpath "/System/Library/CoreServices/Install Command Line Developer Tools.app"))'
+  # Only ordinary OS utilities can execute from /usr/bin. Check their inodes
+  # outside the sandbox because Apple distributes many CLT launchers as hard links.
+  for command in arch awk basename bzip2 cmp cut diff dirname du env file find fmt fold \
+    getconf grep gzip head id mktemp paste perl perl5.* plutil printf readlink realpath \
+    rsync security sed shasum sort stat sw_vers tail tar tee touch tr uname uniq wc which whoami xargs; do
+    for path in /usr/bin/$command; do
+      [[ -x $path ]] || continue
+      if [[ $path -ef /usr/bin/install_name_tool || $path -ef /usr/bin/xcodebuild || $path -ef /usr/bin/xcrun ]]; then
+        echo "Developer tool cannot be allowed in smoke: $path" >&2
+        exit 1
+      fi
+      profile+=" (allow process-exec (literal \"$path\"))"
+    done
+  done
   echo "Smoke evidence in $root"
+  if [[ -n ${GITHUB_ENV:-} ]]; then echo "SMOKE_PAGES=$root/pdfs" >> "$GITHUB_ENV"; fi
   cp "$0" "$root/smoke.sh"
   cd "$root"
   # Each phase gets the same clean environment. Only New Paper needs a download.
   isolated() {
     /usr/bin/env -i HOME="$home" TMPDIR="$root/tmp" LANG=en_US.UTF-8 \
     PATH="$bundle/quarto/bin:$bundle/python/bin:$bundle/uv:$bundle/git/bin:$bundle/git/libexec/git-core:$tex:/usr/bin:/bin" \
-    GIT_EXEC_PATH="$bundle/git/libexec/git-core" UV_PYTHON_PREFERENCE=only-managed \
+    SCRIPTORIUM_NO_SYSTEM_TOOLS=1 SCRIPTORIUM_TOOLCHAIN="$bundle" SCRIPTORIUM_TEX_BIN="$tex" SCRIPTORIUM_TEX_OWNED=1 \
+    UV_PYTHON="$bundle/python/bin/python3" UV_PYTHON_DOWNLOADS=never UV_NO_MANAGED_PYTHON=1 UV_NO_BUILD=1 \
+    GIT_EXEC_PATH="$bundle/git/libexec/git-core" \
     /usr/bin/sandbox-exec -D "HOSTHOME=$HOME" -D "BUNDLE=$bundle" -p "$profile" \
       /bin/bash "$root/smoke.sh" "$1" "$bundle" "$tex"
   }
@@ -48,7 +72,7 @@ check_tools() {
 finish() { local status=$?; check_tools || exit 1; exit "$status"; }
 trap finish EXIT
 check_tools
-sc() { "$bundle/python/bin/python3" -I -m scriptorium "$@"; }
+sc() { "$bundle/python/bin/python3" -I -B -m scriptorium "$@"; }
 python3 - "$tex" <<'PY'
 import sys
 from pathlib import Path
@@ -63,18 +87,23 @@ if [[ $1 = --setup ]]; then
   sc doctor --system
   git config --global user.name 'Bundle Tester'
   git config --global user.email 'bundle@example.invalid'
+  for tool in deno pandoc typst dart-sass/sass esbuild; do
+    "$bundle/quarto/bin/tools/aarch64/$tool" --version
+  done
   quarto --version
   python3 --version
   uv --version
   git --version
   git lfs version
-  python3 -I -c 'import googleapiclient.discovery, google_auth_oauthlib.flow'
-  sc new paper --defaults
+  python3 -I -B -c 'import google_auth_oauthlib.flow; from googleapiclient.discovery_cache import get_static_doc; assert get_static_doc("drive", "v3")'
+  paper_version=$(python3 -IB -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+  sc new paper --defaults -d "python_version=$paper_version"
   cd paper
   git rev-parse --verify HEAD
   git config --local --get filter.lfs.process
   test -s uv.lock
-  .venv/bin/python -c 'import matplotlib, pandas, ipykernel'
+  .venv/bin/python -IB -c 'import matplotlib, pandas, ipykernel, os, sys; from pathlib import Path; assert Path(sys.base_prefix).resolve() == Path(os.environ["SCRIPTORIUM_TOOLCHAIN"], "python").resolve()'
+  test ! -d "$HOME/.local/share/uv/python"
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"ping"}' | sc serve --paper "$PWD" > "$HOME/rpc.jsonl"
   python3 -c 'import json,sys,os; assert any(m.get("result",{}).get("cwd")==os.getcwd() for m in map(json.loads,open(sys.argv[1])))' "$HOME/rpc.jsonl"
   exit 0

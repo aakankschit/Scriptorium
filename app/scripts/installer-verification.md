@@ -1,0 +1,65 @@
+# Scriptorium installer verification
+
+December 4, 2026. Measurements use the arm64 build of Scriptorium 0.3.0 on macOS 27.0.1, with Node 22.18.0. The app and backend in this checkout precede the separate runtime-resolution changes.
+
+## Disk images
+
+The app alone produced a 269,977,470-byte UDZO. Packaging the spike's unmodified toolchain with the same app produced an 847,668,011-byte UDZO. The following comparison used the same trimmed image contents in all three formats, before the final notice inventory was added. Each mount time is one read-only `hdiutil attach` with default verification, including its first checksum scan. The machine was running other builds, so these times estimate the user-visible wait.
+
+| Format | Bytes | Mount time |
+| --- | ---: | ---: |
+| UDZO | 752,983,972 | 5.31 s |
+| ULFO | 742,952,130 | 4.51 s |
+| ULMO | 598,154,295 | 16.30 s |
+
+The final installer with the additional licence texts measured 598,084,686 bytes, 249,583,325 bytes (29.4%) below the untrimmed bundled installer. The build creates electron-builder's layout as a read-only image, converts it to ULMO, verifies its checksum, and replaces the intermediate image. Apple's `hdiutil(1)` documents ULMO support from macOS 10.15, which covers the app's minimum macOS 13. Actual mounting was tested on macOS 27.
+
+The final DMG SHA-256 is `f96c0f728ca117cb0cbd0850e9cfd91a7868734e611b2b5572e9702fa65b5ea8`. The manifest's toolchain ID is `4bbf4dc5a4f53c3f136d0f1aad5129c055262a734f14d4b7d7328822d9927c6d`.
+
+## Components
+
+Decimal MB. Installed sizes are allocated bytes from `du -sk` on the staging tree before signing. Archive sizes use per-directory `tar | zstd -15`, except for TeX, where the installer carries the actual gzip. TeX's installed size is the separate writable expansion.
+
+| Component | Before installed | After installed | Before compressed | After compressed |
+| --- | ---: | ---: | ---: | ---: |
+| Quarto | 722.0 | 433.9 | 189.3 | 108.9 |
+| Python with backend and Google extra | 471.6 | 417.7 | 135.6 | 139.3 |
+| Git with LFS | 157.8 | 157.8 | 55.7 | 55.7 |
+| uv | 28.9 | 28.9 | 12.3 | 12.3 |
+| Prepared TinyTeX | 303.2 | 303.2 | 113.8 | 113.8 |
+
+Removing Intel Quarto, retaining only `drive.v3.json`, and removing pip, selected test trees and interpreter entry points reduced the installed footprint. Precompiling Python added compressed bytes. A separate install of the same Scriptorium wheel with `pymupdf<2`, the other frozen constraints, and the same trimming selected 1.28.2. Python measured 266.7 MB installed and 75.9 MB compressed, saving approximately 151 MB and 63 MB respectively. The production payload still contains PyMuPDF 2.0.
+
+## Isolated macOS checks
+
+- Built with `npm ci` and `npm run dist:dmg` in `app`, using the shared archive cache. Repeated fetching reused a matching manifest. A pin change and edits to packaging inputs rebuilt the staged payload. The build fingerprint also covers backend sources and the frozen Python lock. Output stayed under `dist/next`.
+- Ran `app/scripts/smoke-toolchain.sh` against each successive trim group, and in `SMOKE_INSTALLED=1` mode against the app copied from a mounted DMG. Each run used a fresh home, a scrubbed PATH, `SCRIPTORIUM_NO_SYSTEM_TOOLS=1`, a protected bundle, and sandbox rules hiding host tools. Only the paper setup had external network access.
+- Resolved Quarto, Python, uv, Git and LFS under Resources, and TeX and latexdiff under the temporary user's app support tree. macOS supplied Perl. Ran Quarto 1.9.37, Deno 2.4.5, Pandoc 3.8.3, Typst 0.14.2, Dart Sass 1.87.0 and esbuild 0.25.10. Exercised backend ping, New Paper, figure execution, HTML, all eleven manuscript/SI layouts, Git LFS and a revision diff. The installed TeX package database remained identical across rendering. The offline HTML render used fallback styling when the Google Fonts request was denied.
+- Inspected the 23 first pages. The journal pages showed one- and two-column layouts and the example line chart. The Springer submission had margin line numbers. The SI pages contained the supporting-information headings. The diff showed the blue added sentence.
+- `codesign --verify --deep --strict` passed on the built app and the installed copy. The resource checks cover interpreter origin, bytecode, the manifest hash, Drive discovery, internal symlink targets, retained notices and the TeX archive.
+
+## Developer-tools prompts during testing
+
+The original three trim runs, their three repeat runs, the first installed-image run and a subsequent installed-image setup all used uv-managed Python 3.13. Each logged a failed `install_name_tool` patch. Those eight setups caused the developer-tools installer prompts while Command Line Tools were hidden. The last run was stopped.
+
+The corrected smoke uses `UV_PYTHON` set to the installed 3.12 interpreter, `UV_PYTHON_DOWNLOADS=never`, and `-d python_version=3.12`. It verifies the paper venv's base interpreter. macOS denies execution from `/usr/bin` except checked ordinary utilities, excluding Apple's hard-linked developer launchers, xcrun and codesign. Signing runs outside the sandbox. The corrected installed-image run passed with CPython 3.12.16, produced all 23 PDFs, and created no managed interpreter directory. Its log contained no install-name patch attempt. The product template still requests 3.13 by default, which needs a product decision.
+
+## Browser-download quarantine
+
+Set a fresh DMG copy's quarantine attribute to `0081;<hex time>;Safari;`, mounted it, and copied Scriptorium with `ditto` into a fresh temporary directory. The copy acquired `0081;00000000;;`. With assessments enabled, Launch Services accepted the background launch request. macOS translocated the app, rejected the ad-hoc identity, and logged `Prompt shown (6, 0), waiting for response` for `org.scriptorium.app`. The test instance did not open a usable window.
+
+The screen was locked. Orca could not read the dialog text or buttons. The observable result was a Gatekeeper prompt and no successful launch of the test app. Apple's documentation illustrates its unverified-app warning with **Move to Trash** and **Done**. The exact dialog wording on this machine remains unverified. [Apple's Gatekeeper guidance](https://support.apple.com/en-us/102445)
+
+With quarantine still present, direct invocations of the copied Quarto, Python and Git each ended with signal 9, exit 137. LuaHBTeX 1.24.0 ran to completion from the separately extracted, quarantined TinyTeX tree. These were independent probes while the outer app lacked approval. Behavior after a user approves that app remains unverified. For ordinary public download, the publisher needs Developer ID signing of the app and nested code and a notarized, stapled distribution, followed by the same quarantine test. This branch retains the requested ad-hoc identity.
+
+## Windows and CI
+
+PortableGit 2.56.1.windows.2 is the selected Windows distribution. Its authenticated 7z self-extractor is 69,576,064 bytes and contains 440,892,659 bytes of files, versus about 47 MB and 110 MB for dugite. Local archive inspection and extraction confirmed `bin/bash.exe`, `usr/bin/bash.exe`, `cmd/git.exe`, `ucrt64/libexec/git-core`, and `ucrt64/bin/git-lfs.exe` (3.8.1). PortableGit supplies the standard Git Bash launch environment. Dugite's `usr/bin/sh.exe` contains GNU Bash, but its archive lacks the normal Git Bash entry point. [Git for Windows release](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
+
+The app runtime should pass `CLAUDE_CODE_GIT_BASH_PATH=<toolchain>\git\bin\bash.exe` to Claude Code. Put `git\ucrt64\bin` on the bundled PATH for direct LFS lookup. The Windows smoke invokes the selected Bash with `-c 'echo ok'`. The installed `git\usr\bin` also contains Perl, so the smoke keeps that directory off PATH and requires both TinyTeX's tlperl and its external-Perl setting of zero. [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)
+
+CI and release call the same workflow. Independent build runners cache upstream downloads and the prepared toolchain and upload the native installers. Separate clean runners mount and copy the app or run NSIS silently, exercise the installed payload, and upload first pages. The Windows runner also tests installer registration, shortcuts, uninstall and the existing packaged Electron UI. A tagged draft release depends on the smoke jobs.
+
+Actionlint 1.7.12 and PowerShell's parser passed locally. The Windows archive contents, TinyTeX's batch launcher and tlperl, and the Windows uv licence generator were checked on this Mac. The Windows uv binary lacks an embedded cargo-auditable section, so its notices cover the pinned Cargo.lock, including optional and development crates. macOS has an embedded inventory. TeX package documentation licences and READMEs are taken from the corresponding dated archives and checked against installed tlpdb hashes.
+
+**Hosted-runner verification is pending an authorized push.** Windows still needs a native fetch and tlmgr run, an NSIS size measurement, install and uninstall checks, and clean Bash, Perl, backend, render and UI runs. The hosted macOS job also awaits execution. The fully integrated app's selection of the toolchain from a normal login environment depends on the other workers' changes. The generated macOS notices occupy 2,617,861 bytes, cover 57 installed Python distributions, and incorporate notices from the added TeX packages’ documentation archives. The publisher still needs to fulfill the corresponding-source offer and review the flagged PyMuPDF AGPL/commercial terms and the missing licence file in the typst-gather 0.1.2 upstream tag before distribution.
