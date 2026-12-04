@@ -64,6 +64,11 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
     await form.locator('[name=parent]').fill(home)
     await expect(form.locator('.np-tree-name').filter({ hasText: /^manuscript\.qmd$/ })).toBeVisible()
     await shot(running, '03-new-paper')
+    if (process.env.SCRIPTORIUM_SHOTS) {
+      await form.locator('.np-sub').filter({ has: page.locator('[name=python_version]') }).screenshot({
+        path: path.join(process.env.SCRIPTORIUM_SHOTS, '03-python.png'),
+      })
+    }
     await form.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.locator('.titlebar-title')).toHaveText('bundled-paper', { timeout: 150_000 })
     await expect(page.getByText('Backend ready', { exact: true })).toHaveAttribute('title', 'scriptorium 0.3.0')
@@ -89,7 +94,11 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
     await page.locator('.cm-run-button[data-label="fig-example"]').click()
     await expect(page.locator('.cm-fig-out[data-label="fig-example"] img')).toBeVisible({ timeout: 60_000 })
-    await shot(running, '05-figure-cell')
+    if (process.env.SCRIPTORIUM_SHOTS) {
+      await page.locator('.cm-fig-out[data-label="fig-example"]').screenshot({
+        path: path.join(process.env.SCRIPTORIUM_SHOTS, '05-figure-cell.png'),
+      })
+    }
     await menu(running.app, 'render-pdf')
     await expect(page.locator('.status-render')).toContainText('PDF rendered', { timeout: 90_000 })
     await page.locator('.format-button').click()
@@ -100,7 +109,10 @@ test('a bundled first launch prepares LaTeX and creates and renders a paper', as
       existsSync(path.join(formats, key, 'jctc-journal', 'manuscript.pdf'))), { timeout: 150_000 }).toBe(true)
     await expect(page.locator('.status-render')).toContainText('PDF rendered', { timeout: 150_000 })
     const pdf = path.join(formats, readdirSync(formats)[0], 'jctc-journal', 'manuscript.pdf')
-    await shot(running, '06-jctc')
+    if (process.env.SCRIPTORIUM_SHOTS) {
+      await waitForPreview(running, 'pdf')
+      await shot(running, '06-jctc')
+    }
     if (process.env.SCRIPTORIUM_SHOTS) copyFileSync(pdf, path.join(process.env.SCRIPTORIUM_SHOTS, 'jctc.pdf'))
 
     appendFileSync(path.join(folder, 'sections/_introduction.qmd'), '\nThe revised paper compares both groups.\n')

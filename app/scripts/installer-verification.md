@@ -1,5 +1,19 @@
 # Scriptorium installer verification
 
+## Integrated build on macOS
+
+The combined Scriptorium 0.3.0 Apple silicon DMG is **598,532,897 bytes**. SHA-256 is `9f6866ac0b7d7d42248357b1f0d3f1807a39fcaebb05e22ea62135b65ebfeb68`. Its manifest’s toolchain ID is `6cd768a38a878824e866020cecc1f03870f53b7950e670ab31cfd99102e96e7c`.
+
+- Backend pytest passed 1,167 tests on CPython 3.13.18, with 16 e2e tests deselected. TypeScript typechecking passed. Vitest passed 374 tests with seven skipped, and Playwright passed 117 tests with eight skipped. Both opt-in packaged UI runs passed separately.
+- Mounted the final image read-only. Deep, strict ad-hoc signature verification and installed-resource checks passed.
+- Installed-image smoke used CPython 3.13.18, created a paper and ran its example figure. The offline render phase produced HTML, all eleven manuscript and SI layouts, and the revision diff. All 23 PDF first pages were inspected.
+- The packaged app under a fresh home, scrubbed PATH and macOS execution sandbox showed all six tools as Bundled. The paper venv reported the interpreter inside the mounted app and uv created no managed Python directory. The UI rendered HTML and JCTC, ran the example figure cell and built a diff from History.
+- With the real login environment, the PDF’s LuaTeX engine reported its binary directory inside Scriptorium’s Application Support TinyTeX. The explicit backend override also passed.
+- Both Python archive hashes matched the release assets. All locked macOS and Windows backend dependencies installed from binary wheels targeting Python 3.13. Native Windows execution and downloaded-app Gatekeeper approval remain pending.
+- The app captures and PDF examples are in the [macOS evidence folder](../e2e/evidence/macos-installed).
+
+## Packaging spike measurements
+
 December 4, 2026. Measurements use the arm64 build of Scriptorium 0.3.0 on macOS 27.0.1, with Node 22.18.0. The app and backend in this checkout precede the separate runtime-resolution changes.
 
 ## Disk images
@@ -42,7 +56,7 @@ Removing Intel Quarto, retaining only `drive.v3.json`, and removing pip, selecte
 
 The original three trim runs, their three repeat runs, the first installed-image run and a subsequent installed-image setup all used uv-managed Python 3.13. Each logged a failed `install_name_tool` patch. Those eight setups caused the developer-tools installer prompts while Command Line Tools were hidden. The last run was stopped.
 
-The corrected smoke uses `UV_PYTHON` set to the installed 3.12 interpreter, `UV_PYTHON_DOWNLOADS=never`, and `-d python_version=3.12`. It verifies the paper venv's base interpreter. macOS denies execution from `/usr/bin` except checked ordinary utilities, excluding Apple's hard-linked developer launchers, xcrun and codesign. Signing runs outside the sandbox. The corrected installed-image run passed with CPython 3.12.16, produced all 23 PDFs, and created no managed interpreter directory. Its log contained no install-name patch attempt. The product template still requests 3.13 by default, which needs a product decision.
+The corrected smoke uses `UV_PYTHON` set to the installed 3.12 interpreter, `UV_PYTHON_DOWNLOADS=never`, and `-d python_version=3.12`. It verifies the paper venv's base interpreter. macOS denies execution from `/usr/bin` except checked ordinary utilities, excluding Apple's hard-linked developer launchers, xcrun and codesign. Signing runs outside the sandbox. The corrected installed-image run passed with CPython 3.12.16, produced all 23 PDFs, and created no managed interpreter directory. Its log contained no install-name patch attempt. The integrated build above now ships the 3.13 series requested by the template.
 
 ## Browser-download quarantine
 
