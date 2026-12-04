@@ -1011,6 +1011,7 @@ export interface PaperFormat {
   /** The layout in a few words. */
   detail: string
   journal: string | null
+  kind?: JournalRow['kind']
   journal_name?: string
   short_name?: string | null
   publisher?: string | null
@@ -1023,6 +1024,7 @@ export interface PaperFormat {
   /** Whether this Mac's LaTeX can set it; `missing` says what it lacks (file names, or a sentence). */
   available: boolean
   missing: string[]
+  fetch_template?: string
   /** Why a journal's definition cannot be used at all, in words: shown in place of `missing`. */
   problem?: string | null
 }
@@ -1033,8 +1035,8 @@ export interface JournalRow {
   name: string
   short_name: string | null
   publisher: string | null
-  /** How it is typeset: ACS's achemso class, RSC's layout, a Quarto format the author brought; null for a definition that cannot be used. */
-  kind: 'achemso' | 'rsc' | 'quarto' | null
+  /** How it is typeset: ACS's achemso class, RSC's layout, Springer Nature's template, or a Quarto format; null for a definition that cannot be used. */
+  kind: 'achemso' | 'rsc' | 'springer' | 'quarto' | null
   /** The same in a few words. */
   typeset: string | null
   family: string | null
@@ -1047,6 +1049,7 @@ export interface JournalRow {
   sends: string | null
   available: boolean
   missing: string[]
+  fetch_template?: string
   /** Why the definition cannot be used, in words. */
   problem: string | null
   removable: boolean
@@ -1078,8 +1081,15 @@ export interface AcsList {
   problem: string | null
 }
 
+export type SpringerReferenceStyle = 'sn-basic' | 'sn-mathphys-num' | 'sn-mathphys-ay' | 'sn-vancouver-num' | 'sn-vancouver-ay' | 'sn-nature' | 'sn-chicago' | 'sn-apa' | 'sn-aps'
+
+export interface FetchedTemplate {
+  name: string
+  folder: string
+}
+
 /** One way of adding a journal, as `journal.add` takes it. */
-export type JournalSource = { acs: string } | { rsc: string } | { file: string } | { extension: string; to?: string; fetch?: boolean }
+export type JournalSource = { acs: string } | { rsc: string } | { springer: string; reference_style?: SpringerReferenceStyle } | { file: string } | { extension: string; to?: string; fetch?: boolean }
 
 export interface JournalAdded {
   key: string
@@ -1130,6 +1140,7 @@ export interface ExportResult {
 
 /** Where one document stands in one format. A failed render keeps the last good output. */
 export interface RenderState extends RenderJob {
+  notes?: string[]
   status: RenderStatus
   /** How long the last finished render took. */
   seconds?: number

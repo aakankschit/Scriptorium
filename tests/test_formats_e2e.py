@@ -101,6 +101,7 @@ ENTRIES = """
   title = {A Made-up Survey of Ultralarge Libraries},
   journal = {J. Chem. Inf. Model.},
   year = {2021}, volume = {61}, pages = {1--12},
+  note = {PR #6 used pairwise_tukeyhsd & kept 95% coverage. See https://example.org/a_b%20c#d},
   file = {/Users/someone/Zotero/storage/ABCD1234/solberg2021.pdf}
 }
 
@@ -119,7 +120,7 @@ ENTRIES = """
 
 @article{uncited2020,
   author = {Nobody, A.},
-  title = {Never Cited},
+  title = {Never Cited}, note = {Internal draft},
   journal = {J. Irrelevant Results}, year = {2020}, volume = {1}, pages = {1}
 }
 """
@@ -166,6 +167,33 @@ def text_of(pdf: Path) -> str:
 
 def quiet(*_):
     pass
+
+
+def test_acs_prints_plain_text_in_reference_notes(journal_paper, tmp_path):
+    paper = tmp_path / "paper"
+    shutil.copytree(journal_paper, paper)
+    intro = paper / "sections" / "_introduction.qmd"
+    intro.write_text(intro.read_text() + "\nData and preprint [@data; @pre].\n")
+    with (paper / "references.bib").open("a") as bib:
+        bib.write("""
+@misc{data, author={Fox, Mira}, year={2023}, title={Dataset},
+  howpublished={See https://example.org/pub_b%20c#d}, url={https://example.org/url_b%20c#d}}
+@unpublished{pre, author={Fox, Mira}, year={2024}, title={Preprint},
+  doi={10.1234/id_b%20c#d}}
+""")
+    for journal in ("jcim", "dd"):
+        out = tmp_path / journal
+        result = formats.render(journal, out, layout="submission", cfg=config.load(paper), say=quiet)
+        pdf = out / "manuscript.pdf"
+        with pymupdf.open(pdf) as doc:
+            links = {link.get("uri") for page in doc for link in page.get_links()}
+        assert {"https://example.org/pub_b%20c#d", "https://example.org/url_b%20c#d",
+                "https://doi.org/10.1234/id_b%20c#d"} <= links
+        if journal == "jcim":
+            assert "PR #6 used pairwise_tukeyhsd & kept 95% coverage" in " ".join(text_of(pdf).split())
+            assert "https://example.org/a_b%20c#d" in links
+            notes = [n for n in result["notes"] if "prints the note field" in n]
+            assert len(notes) == 1 and "solberg2021." in notes[0] and "uncited2020" not in notes[0]
 
 
 def test_both_journals_render(journal_paper, tmp_path):
@@ -236,6 +264,8 @@ def test_a_bundle_is_built_and_compiles_on_its_own(journal_paper, tmp_path):
 
     manifest = (out / "MANIFEST.txt").read_text()
     assert "Journal of Chemical Theory and Computation" in manifest and "To fix before this is sent" not in manifest
+    notice = next(n for n in res["notes"] if "prints the note field" in n)
+    assert "solberg2021." in notice and notice in manifest and "uncited2020" not in manifest
     assert "the 3 entries the manuscript cites, of the 4 in the paper's references.bib" in manifest
     assert "Figure 2 as TIFF at 600 dpi" in manifest and "pdfTeX" in manifest
     assert "Asked for in American Chemical Society's author guidelines, as read on 2026-11-12" in manifest
@@ -483,3 +513,32 @@ def test_a_journal_of_the_authors_own_is_added_and_rendered(journal_paper, tmp_p
     text = text_of(tmp_path / "nano" / "manuscript.pdf")
     assert "Adaptive sampling of made-up libraries" in re.sub(r"\s+", " ", text) and "??" not in text
     assert not re.search(r"^1\s+Introduction", text, re.M), "achemso does not number ACS Nano's sections"
+
+
+def test_springer_template_renders_and_travels_with_bundle(journal_paper, tmp_path, monkeypatch):
+    import subprocess
+
+    paper = tmp_path / "paper"
+    shutil.copytree(journal_paper, paper)
+    manuscript = paper / "manuscript.qmd"
+    manuscript.write_text(manuscript.read_text().replace("abstract: |\n", "abstract: |\n  We counted $314159$ products.\n"))
+    monkeypatch.chdir(paper)
+    monkeypatch.setenv("SCRIPTORIUM_CONFIG_DIR", str(tmp_path / "settings"))
+    env = texdiff.tex_env()
+    bst = subprocess.check_output([texdiff.which("kpsewhich", env), "unsrtnat.bst"], env=env, text=True).strip()
+    formats.keep_template("sn-article", journal_standins.springer_template(tmp_path / "publisher", Path(bst).read_bytes()))
+    out = tmp_path / "bundle"
+    result = formats.export("jcheminf", out, say=quiet)
+    assert all(c["ok"] for c in result["checks"])
+    assert (out / "sn-jnl.cls").is_file() and (out / "sn-basic.bst").is_file()
+    tex = (out / "manuscript.tex").read_text()
+    assert "Numbered,referee,lineno]{sn-jnl}" in tex and "\\author*[1]" in tex
+    assert "\\equalcont{" in tex and "\\affil[2]" in tex
+    for words in ("Mira K. Solberg", "Jun-ho Baek", "Tomas R. Okafor", "t_okafor@example.org"):
+        assert words in text_of(out / "manuscript.pdf")
+    assert formats.render("jcheminf-journal", tmp_path / "journal", say=quiet)["files"] == ["SI.pdf", "manuscript.pdf"]
+    for pdf in (out / "manuscript.pdf", tmp_path / "journal" / "manuscript.pdf"):
+        with pymupdf.open(pdf) as document:
+            fonts = [span["font"] for block in document[0].get_text("dict")["blocks"]
+                     for line in block.get("lines", []) for span in line["spans"] if "314159" in span["text"]]
+        assert fonts and all("bold" not in font.lower() for font in fonts), fonts

@@ -18,7 +18,7 @@ import {
 import { Backend } from './backend'
 import { which } from './env'
 import { killProcessTree, spawnTool } from './proc'
-import { quartoRunner, type StyleRun } from './quarto'
+import { quartoRunner, type PreparedStyle } from './quarto'
 import { RenderQueue } from './renderQueue'
 import { syncShadow } from './shadow'
 import { PaperWatcher } from './watch'
@@ -328,10 +328,10 @@ export class PaperSession {
 
   /** Have the backend make the shadow ready for a journal's format (it puts the Quarto extension and a
    * metadata file under the shadow's `_extensions/`, nothing in the paper), and say what to run. */
-  private async prepareStyle(job: RenderJob): Promise<StyleRun | null> {
+  private async prepareStyle(job: RenderJob): Promise<PreparedStyle> {
     const prepared = await this.backend.call<PreparedFormat>('format.prepare', { folder: this.shadow, format: job.style })
     const doc = prepared.documents.find((d) => d.path === job.doc)
-    if (!doc || doc.own) return null
+    if (!doc || doc.own) return { own: true, notes: prepared.notes }
     return { args: doc.args, output: path.join(this.shadow, doc.output), keep: path.join(this.keptFolder(job), path.basename(doc.output)), notes: prepared.notes }
   }
 

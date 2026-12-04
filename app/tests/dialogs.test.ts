@@ -22,7 +22,7 @@ const api = vi.hoisted(() => {
 vi.mock('../src/renderer/src/actions', () => ({ notify: vi.fn(), renderPdf: vi.fn(), openPaper: vi.fn() }))
 
 import { openExport, pickExportFolder, runExport, setExportField } from '../src/renderer/src/formats'
-import { addJournal, closeJournals, openJournals, removeJournal } from '../src/renderer/src/journals'
+import { addJournal, askToFetchTemplate, cancelFetch, fetchTemplate, closeJournals, openJournals, removeJournal } from '../src/renderer/src/journals'
 import { closeNewPaper, createPaper, openNewPaper, setAnswer, stopCreating } from '../src/renderer/src/newPaper'
 import { get, set } from '../src/renderer/src/store'
 
@@ -96,6 +96,20 @@ describe('the Export Submission window', () => {
 describe('the Journals window', () => {
   const answers = (method: string): Promise<BackendAnswer<unknown>> | BackendAnswer<unknown> =>
     method === 'journal.list' ? ok({ journals: [], folder: '/Users/ada/.config/scriptorium/journals', paper: {} }) : ok([])
+
+  it('downloads only after consent, once, and refreshes the journal and format lists', async () => {
+    api.backendTry.mockImplementation(answers)
+    openJournals()
+    await flush()
+    api.backendTry.mockClear()
+    askToFetchTemplate('sn-article')
+    cancelFetch()
+    await fetchTemplate()
+    expect(api.backendTry).not.toHaveBeenCalled()
+    askToFetchTemplate('sn-article')
+    await Promise.all([fetchTemplate(), fetchTemplate()])
+    expect(api.backendTry.mock.calls).toEqual([['journal.template.fetch', { name: 'sn-article' }], ['journal.list'], ['format.list']])
+  })
 
   it('reads the format lists again after a journal is added, though the window was closed meanwhile', async () => {
     const added = deferred<BackendAnswer<unknown>>()

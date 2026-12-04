@@ -81,5 +81,5 @@ def test_find_repo_walks_up_from_a_section(paper):
 
 def test_profiles_ship_with_the_package():
     names = sorted(p.stem for p in config.PROFILES.glob("*.toml"))
-    assert names == ["acs", "generic", "rsc"]
+    assert names == ["acs", "bmc", "generic", "rsc", "springer"]
     assert (config.PACKAGE_DATA / "figlib.py").exists()

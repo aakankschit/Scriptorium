@@ -40,15 +40,16 @@ test.describe('journal formats', () => {
     await expect(formatButton(page)).toHaveText('Own format')
     await formatButton(page).click()
     // by journal: the paper's own first, its printed layout before the one that is sent; then the paper's own format; then the rest
-    await expect(page.locator('.format-group-title')).toHaveText([/^J\. Tests\s*this paper’s journal$/, 'This paper', 'Other Lett.'])
+    await expect(page.locator('.format-group-title')).toHaveText([/^J\. Tests\s*this paper’s journal$/, 'This paper', 'Other Lett.', 'J. Cheminform.'])
     // (the last item opens the Journals window)
-    await expect(items(page).locator('.format-item-title')).toHaveText(['Journal layout', 'Submission layout', 'The paper’s own format', 'Journal layout', 'Submission layout', 'Journals…'])
+    await expect(items(page).locator('.format-item-title')).toHaveText(['Journal layout', 'Submission layout', 'The paper’s own format', 'Journal layout', 'Submission layout', 'Journal layout', 'Submission layout', 'Journals…'])
     await expect(items(page).locator('.format-item-note')).toHaveText([
       'two columns, as printed',
       'one column, double spaced. This is what the journal is sent.',
       'the paper\'s own PDF format, from its _quarto.yml',
       'This Mac’s LaTeX lacks otherclass.cls, otherfont.sty.',
       'Other Letters is set with a class that is not on this computer yet.',
+      ...Array(2).fill('Missing: sn-jnl.cls, sn-basic.bst. Download Springer Nature’s LaTeX template in Journals…'),
       'Add a journal, or choose this paper’s',
     ])
     await expect(items(page).nth(3)).toBeDisabled()
@@ -58,6 +59,8 @@ test.describe('journal formats', () => {
     await items(page).nth(0).click()
     await expect(formatButton(page)).toHaveText('J. Tests · journal layout')
     await expect(page.locator('.status-render')).toContainText('PDF rendered', { timeout: 180_000 })
+    await page.locator('.render-notes summary').click()
+    await expect(page.locator('.render-notes li')).toHaveText('A reference to a section reads “the Methods section”: this journal does not number sections.')
     // the bar names the format whole, at the pane's ordinary width
     expect(await page.locator('.format-current').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     // the backend made the app's copy ready, and Quarto was run with what it said to run
@@ -124,11 +127,20 @@ test.describe('journal formats', () => {
     await expect(dialog).toBeVisible()
     // the paper's journal, in the layout it is sent in, and a folder beside the paper's
     await expect(dialog.locator('[name="journal"]')).toHaveValue('jtest')
-    await expect(dialog.locator('[name="journal"] option')).toHaveText(['Journal of Tests', 'Other Letters'])
+    await expect(dialog.locator('[name="journal"] option')).toHaveText(['Journal of Tests', 'Other Letters', 'Journal of Cheminformatics'])
     await expect(dialog.locator('[name="layout"]')).toHaveValue('jtest-submission')
     await expect(dialog.locator('[name="layout"] option')).toHaveText(['Journal layout', 'Submission layout (what the journal is sent)'])
     await expect(dialog.locator('[name="folder"]')).toHaveValue(`${repo}-jtest-submission`)
     await shot(running, '72-export')
+
+    await dialog.locator('[name="journal"]').selectOption('jcheminf')
+    await expect(dialog.getByRole('button', { name: 'Export', exact: true })).toBeDisabled()
+    await expect(dialog).toContainText('Missing: sn-jnl.cls, sn-basic.bst. Download Springer Nature’s LaTeX template in Journals…')
+    await dialog.getByRole('button', { name: 'Journals…' }).click()
+    const journals = page.getByRole('dialog', { name: 'Journals' })
+    await expect(journals.getByText('Download template…')).toBeVisible()
+    await journals.getByRole('button', { name: 'Done' }).click()
+    await dialog.locator('[name="journal"]').selectOption('jtest')
 
     // inside the paper is refused here, before the backend is asked
     await dialog.locator('[name="folder"]').fill(path.join(repo, 'submission'))

@@ -24,7 +24,7 @@ A desktop app for the lead author of a scientific paper written in Quarto. It ke
 
 ### Journal formats & assistants
 
-- **Journal formats and submission export.** Render PDFs for JCTC, JCIM, Digital Discovery, or a journal you add, and export the submission bundle (LaTeX, figures, bibliography, PDF, Supporting Information) ([Journal formats](docs/journal-formats.md)).
+- **Journal formats and submission export.** Render PDFs for JCTC, JCIM, Digital Discovery, Journal of Cheminformatics, or a journal you add, and export the submission bundle (LaTeX, figures, bibliography, PDF, Supporting Information) ([Journal formats](docs/journal-formats.md)).
 - **Assistant in the window.** Work with Claude, ChatGPT, Gemini, or a local Ollama model on your own sign-in, choosing whether edits wait for approval or apply at once.
 - **New Paper.** Create a paper folder from a template (or scaffold directly inside an existing empty folder with **New Paper in This Folder…**, or initialize an existing folder with **Set Up This Folder…**) with sections, an example figure, and its Python environment.
 

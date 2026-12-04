@@ -16,6 +16,7 @@ describe('the journals on this Mac', () => {
   })
 
   it('say whether they can be typeset here, and if not, why', () => {
+    expect(standing(row('jcheminf', { available: false, kind: 'springer', fetch_template: 'sn-article' }))).toEqual({ ok: false, words: 'It is typeset with Springer Nature’s LaTeX template, which is not on this computer.' })
     expect(standing(row('a'))).toEqual({ ok: true, words: 'with ACS’s achemso class' })
     expect(standing(row('b', { available: false, missing: ['achemso.cls'] }))).toEqual({ ok: false, words: 'This Mac’s LaTeX lacks achemso.cls.' })
     // a definition that cannot be used says so itself, whatever else is listed

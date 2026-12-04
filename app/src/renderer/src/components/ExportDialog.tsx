@@ -142,6 +142,7 @@ function Outcome({ state }: { state: ExportState }) {
 export function ExportDialog() {
   const state = useStore((s) => s.exporting)
   const platform = useStore((s) => s.platform)
+  const template = useStore((s) => s.formats.find((f) => f.id === s.exporting?.format)?.fetch_template)
   const running = state?.phase === 'running'
   const box = useDialogFocus(!!state)
   useEffect(() => {
@@ -172,7 +173,7 @@ export function ExportDialog() {
               <button className="button" onClick={closeExport}>
                 Cancel
               </button>
-              <button className="button primary" onClick={() => void runExport()}>
+              <button className="button primary" disabled={!!template} onClick={() => void runExport()}>
                 Export
               </button>
             </>

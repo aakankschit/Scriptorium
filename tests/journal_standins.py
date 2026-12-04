@@ -198,3 +198,33 @@ def zipped(folder: Path, archive: Path, inside: str = "Stand-in template") -> Pa
             if f.is_file():
                 z.write(f, f"{inside}/{f.relative_to(folder).as_posix()}")
     return archive
+
+
+def springer_template(folder: Path, style: bytes = b"% stand-in") -> Path:
+    """An invented class with the title-block interface, packaged like the download."""
+    (folder / "bst").mkdir(parents=True)
+    (folder / "bst" / "sn-basic.bst").write_bytes(style)
+    (folder / "sn-jnl.cls").write_text(r"""\ProvidesClass{sn-jnl}[2026/01/01 Test fixture]
+\DeclareOption{iicol}{\PassOptionsToClass{twocolumn}{article}}
+\DeclareOption*{}
+\ProcessOptions\relax
+\LoadClass{article}
+\RequirePackage[numbers]{natbib}
+\bibliographystyle{sn-basic}
+\newcommand\people{}
+\newcommand\details{}
+\RenewDocumentCommand\author{s O{} m}{\g@addto@macro\people{#3\textsuperscript{#2\IfBooleanT{#1}{*}} }}
+\RenewDocumentCommand\title{O{} m}{\gdef\@title{#2}}
+\newcommand\fnm[1]{#1}
+\newcommand\sur[1]{#1}
+\newcommand\affil[2][]{\g@addto@macro\details{\par #1 #2}}
+\newcommand\orgdiv[1]{#1}
+\newcommand\orgname[1]{#1}
+\newcommand\email[1]{\g@addto@macro\details{\par #1}}
+\newcommand\equalcont[1]{\g@addto@macro\details{\par #1}}
+% sn-jnl leaves bold math active after setting the authors in the title block.
+\renewcommand\abstract[1]{\g@addto@macro\details{\par{\boldmath #1\par}}}
+\newcommand\keywords[1]{\g@addto@macro\details{\par #1}}
+\renewcommand\maketitle{\section*{\@title}\people\details\par}
+""")
+    return folder

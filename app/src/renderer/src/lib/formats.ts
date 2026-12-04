@@ -58,9 +58,10 @@ export function menuGroups(formats: PaperFormat[]): FormatGroup[] {
 }
 
 /** What a format lacks, as one sentence: the backend gives file names, or a sentence of its own. */
-export function missingWords(format: Pick<PaperFormat, 'available' | 'missing' | 'problem'>, platform: NodeJS.Platform = 'darwin'): string {
+export function missingWords(format: Pick<PaperFormat, 'available' | 'missing' | 'problem' | 'fetch_template'>, platform: NodeJS.Platform = 'darwin'): string {
   if (format.problem) return format.problem
   if (format.available || !format.missing.length) return ''
+  if (format.fetch_template) return `Missing: ${format.missing.join(', ')}. Download Springer Nature’s LaTeX template in Journals…`
   const files = format.missing.every((m) => /^[\w.-]+\.\w+$/.test(m))
   const machine = thisMachinePossessive(platform).replace(/^this /, 'This ')
   return files ? `${machine} LaTeX lacks ${format.missing.join(', ')}.` : format.missing.join(' ')

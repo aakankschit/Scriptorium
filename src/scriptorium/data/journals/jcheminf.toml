@@ -1,0 +1,33 @@
+extends = "bmc"
+name = "Journal of Cheminformatics"
+short_name = "J. Cheminform."
+publisher = "BioMed Central"
+checked = true
+
+[format]
+kind = "springer"
+reference_style = "sn-basic"
+numbered = true
+manuscript_types = ["article"]
+# Research guidelines name the sections without requiring numbered headings.
+number_sections = false
+
+[journal_guidelines]
+read = "2026-12-03"
+source = "https://link.springer.com/journal/13321/submission-guidelines/research"
+abstract_max_words = 350
+keyword_range = [3, 10]
+asks = [
+  "Use Basic Springer references. Web references include the site title, URL and access date in the numbered reference list.",
+  "For Research articles, supply three to ten keywords and an abstract of at most 350 words, without citations. Include a Scientific Contribution section of at most three sentences in the abstract.",
+  "An optional graphical abstract is 920 by 300 pixels on white, at most 150 KB, in JPEG, PNG or SVG format.",
+  "Give full author names and institutional addresses, and mark corresponding authors. Document language model use in Methods.",
+  "Include Introduction, Results, Discussion, Conclusions and Methods/Experimental, and a list of abbreviations where needed. Results and Discussion may be combined.",
+  "Under Declarations give Availability of data and materials, Competing interests, Funding, Authors' contributions and Acknowledgements. Retain inapplicable headings with Not applicable. Authors' information is optional.",
+  "Supply or provide open access to the datasets, software and algorithms needed to reproduce the conclusions. Provide software source code and link the repositories in the Availability section."
+]
+unchecked = [
+  "Compatibility with the journal's pdfLaTeX on TeX Live 2021. This bundle was built with the author's own LaTeX.",
+  "The Scientific Contribution section, its three-sentence limit and citations in the abstract. The article and Declarations headings, disclosure statements and repository links.",
+  "Additional file naming, citations, descriptions and upload sizes. Figure and table titles, legends, print dimensions, embedded fonts, and other editorial requirements."
+]

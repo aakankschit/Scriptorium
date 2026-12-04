@@ -1,7 +1,7 @@
-/** The Journals window: every journal the backend knows, adding one in four ways, removing
+/** The Journals window: every journal the backend knows, adding one in five ways, removing
  * one of the author's own, and making one the paper's. */
 
-import type { AcsList, JournalAdded, JournalList, JournalSource, JournalUse } from '@shared/types'
+import type { AcsList, FetchedTemplate, JournalAdded, JournalList, JournalSource, JournalUse } from '@shared/types'
 import { loadFormats } from './formats'
 import { sizesQuestion, writtenWords } from './lib/journals'
 import { get, set } from './store'
@@ -15,12 +15,14 @@ export interface JournalsState {
   /** What is under way, to grey the buttons: a journal's key, or "add". */
   busy: string | null
   /** Which way of adding is open. */
-  adding: 'acs' | 'rsc' | 'file' | 'quarto' | null
+  adding: 'acs' | 'rsc' | 'springer' | 'file' | 'quarto' | null
   /** achemso's journals, once asked for. */
   acs: AcsList | null
   /** What the last addition or change had to say. */
   notes: string[]
-  /** A Quarto format on GitHub that would be downloaded: waiting for the author's say. */
+  /** The publisher template the author is being asked to download. */
+  templateAsk: string | null
+  /** A Quarto extension the author is being asked to download. */
   fetchAsk: { extension: string; to?: string } | null
   /** A journal just made the paper's whose figure sizes differ from the paper's: waiting for the author's choice. */
   sizes: { key: string; name: string; use: JournalUse } | null
@@ -43,7 +45,7 @@ async function reload(): Promise<void> {
 }
 
 export function openJournals(): void {
-  set({ journals: { list: null, error: null, busy: null, adding: null, acs: null, notes: [], fetchAsk: null, sizes: null } })
+  set({ journals: { list: null, error: null, busy: null, adding: null, acs: null, notes: [], fetchAsk: null, templateAsk: null, sizes: null } })
   void reload()
 }
 
@@ -51,9 +53,9 @@ export function closeJournals(): void {
   set({ journals: null })
 }
 
-/** Open one of the four ways of adding a journal (or close it). The ACS way asks achemso for its journals. */
+/** Open one of the ways of adding a journal (or close it). The ACS way asks achemso for its journals. */
 export function showAdding(way: JournalsState['adding']): void {
-  change({ adding: way, error: null, fetchAsk: null })
+  change({ adding: way, error: null, fetchAsk: null, templateAsk: null })
   if (way === 'acs' && !state()?.acs) {
     void api.backendTry<AcsList>('journal.acs').then((answer) => {
       if (answer.ok) change({ acs: answer.result })
@@ -62,7 +64,7 @@ export function showAdding(way: JournalsState['adding']): void {
   }
 }
 
-/** A press on one of the four ways: open it, or close it if it is the one open. Decided from the
+/** A press on one of the ways: open it, or close it if it is the one open. Decided from the
  * window's state as it is at the press, not as it was when the button was last drawn. */
 export function toggleAdding(way: NonNullable<JournalsState['adding']>): void {
   showAdding(state()?.adding === way ? null : way)
@@ -72,7 +74,7 @@ export function toggleAdding(way: NonNullable<JournalsState['adding']>): void {
  * lists even if the window was closed meanwhile: the journal was added all the same. */
 export async function addJournal(source: JournalSource): Promise<boolean> {
   if (state()?.busy) return false
-  change({ busy: 'add', error: null, notes: [], fetchAsk: null })
+  change({ busy: 'add', error: null, notes: [], fetchAsk: null, templateAsk: null })
   const answer = await api.backendTry<JournalAdded>('journal.add', source as Record<string, unknown>)
   if (!answer.ok) {
     change({ busy: null, error: answer.message })
@@ -86,11 +88,28 @@ export async function addJournal(source: JournalSource): Promise<boolean> {
 
 /** A Quarto journal format named as `org/name`: nothing is downloaded until the author has said so. */
 export function askToFetch(extension: string, to?: string): void {
-  change({ fetchAsk: { extension: extension.trim(), ...(to ? { to } : {}) }, error: null })
+  change({ templateAsk: null, fetchAsk: { extension: extension.trim(), ...(to ? { to } : {}) }, error: null })
+}
+
+export function askToFetchTemplate(name: string): void {
+  change({ templateAsk: name, fetchAsk: null, error: null, notes: [] })
+}
+
+export async function fetchTemplate(): Promise<void> {
+  const now = state()
+  if (!now?.templateAsk || now.busy) return
+  change({ templateAsk: null, busy: 'template', error: null })
+  const answer = await api.backendTry<FetchedTemplate>('journal.template.fetch', { name: now.templateAsk })
+  if (!answer.ok) {
+    change({ busy: null, error: answer.message })
+    return
+  }
+  await Promise.all([reload(), loadFormats()])
+  change({ busy: null })
 }
 
 export function cancelFetch(): void {
-  change({ fetchAsk: null })
+  change({ fetchAsk: null, templateAsk: null })
 }
 
 export async function pickJournalFile(): Promise<void> {

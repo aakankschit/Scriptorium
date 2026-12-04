@@ -135,10 +135,10 @@ def test_a_journal_of_the_authors_own(tmp_path):
 
 def test_every_shipped_journal_can_be_typeset(tmp_path):
     known = formats.journals()
-    assert list(known) == ["dd", "jcim", "jctc"]
+    assert list(known) == ["dd", "jcheminf", "jcim", "jctc"]
     for key, prof in known.items():
         kind = formats.KINDS[prof["format"]["kind"]]
-        assert prof["family"] in ("acs", "rsc") and prof["name"] and prof["short_name"] and prof["publisher"], key
+        assert prof["family"] in ("acs", "rsc", "bmc") and prof["name"] and prof["short_name"] and prof["publisher"], key
         assert set(kind["layouts"]) <= set(formats.LAYOUTS) and kind["sends"] in kind["layouts"]
         ext = tmp_path / key
         formats.put_extension(prof["format"]["kind"], ext)
@@ -156,16 +156,17 @@ def test_every_shipped_journal_can_be_typeset(tmp_path):
 
 def test_the_listing_marks_the_papers_journal(paper, monkeypatch):
     listed = formats.formats()
-    assert [f["id"] for f in listed] == ["preprint", "dd-journal", "dd-submission", "jcim-journal", "jcim-submission",
+    assert [f["id"] for f in listed] == ["preprint", "dd-journal", "dd-submission", "jcheminf-journal", "jcheminf-submission",
+                                         "jcim-journal", "jcim-submission",
                                          "jcim-template", "jctc-journal", "jctc-submission", "jctc-template"]
     assert not any(f["own"] or f["family"] for f in listed)
-    assert all(f["available"] for f in listed)
-    assert [f["id"] for f in listed if f.get("sends")] == ["dd-journal", "jcim-submission", "jctc-submission"]
+    assert all(f["available"] for f in listed if f["journal"] != "jcheminf")
+    assert [f["id"] for f in listed if f.get("sends")] == ["dd-journal", "jcheminf-submission", "jcim-submission", "jctc-submission"]
     jctc = next(f for f in listed if f["id"] == "jctc-journal")
     assert jctc["label"] == "J. Chem. Theory Comput." and "two columns" in jctc["detail"]
     assert jctc["journal_name"] == "Journal of Chemical Theory and Computation"
     # `checked` says a journal's own part of the author guidelines was read: ACS's page had none for JCTC
-    assert {f["journal"]: f["checked"] for f in listed if f["journal"]} == {"dd": True, "jcim": True, "jctc": False}
+    assert {f["journal"]: f["checked"] for f in listed if f["journal"]} == {"dd": True, "jcheminf": True, "jcim": True, "jctc": False}
 
     set_journal(paper, "acs")
     listed = formats.formats()
@@ -337,6 +338,56 @@ def test_a_bib_is_read_as_bibtex_reads_it():
 
     cut = formats.bib_pieces("@article{open2020,\n  title = {Never closed\n\n@article{next, title={x}}\n")
     assert [(p["key"], p["closed"]) for p in cut] == [("open2020", False)]
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ('{Chemistry & {Cell_Biology}: PR #6, 95% ^}', r'{Chemistry \& {Cell\_Biology}: PR \#6, 95\% \textasciicircum{}}'),
+    ('"A ) brace-free title & {nested {quotes}}"', r'"A ) brace-free title \& {nested {quotes}}"'),
+    ('jan # "~1 & 2" # {_%}', r'jan # "~1 \& 2" # {\_\%}'),
+    (r'{\#\&\%\_ \^o \$5 & ~}', r'{\#\&\%\_ \^o \$5 \& ~}'),
+    (r'{$x_i^2$ $$a&b$$ \(x_1\) \[y^2\] \ensuremath{{x_y}^2} &}',
+     r'{$x_i^2$ $$a&b$$ \(x_1\) \[y^2\] \ensuremath{{x_y}^2} \&}'),
+    (r'"\href{https://a/b_c%20#d}{label & {value_1}}"', r'"\href{https://a/b_c%20#d}{label \& {value\_1}}"'),
+    (r'{\verb|x&%#_|, \verb*+a_b+ &}', r'{\verb|x&%#_|, \verb*+a_b+ \&}'),
+    (r'{See (https://example.org/a_b%20c#d).}', r'{See (\url{https://example.org/a_b%20c#d}).}'),
+])
+def test_bibtex_escapes_only_prose_in_delimited_values(value, expected):
+    safe, report = formats.clean_bib('@misc(key, NoTe = ' + value + ')\n')
+    assert safe == '@misc(key, NoTe = ' + expected + ')\n'
+    assert report["escaped"] == {"key": ["note"]}
+    assert formats.clean_bib(safe)[0] == safe
+
+
+@pytest.mark.parametrize("command", ["url", "href", "path", "nolinkurl", "doi", "cite", "ref", "label"])
+def test_bibtex_preserves_literal_command_arguments(command):
+    entry = '@book{key, title = {\\' + command + '{path_#%&}{B & C}}}\n'
+    assert formats.clean_bib(entry)[0] == entry.replace("B & C", r"B \& C")
+
+
+def test_bibtex_preserves_literal_fields_and_nonentry_directives():
+    text = ('@string{m = "A&B"}\n\n@preamble{"#1_%"}\n\n'
+            '@misc( key,\n' + ',\n'.join('  ' + name + ' = "a_#&%b"'
+                                        for name in ("UrL", "doi", "eprint", "file", "crossref")) +
+            ',\n month = jan # "~1", title = {{Kept}  as written},\n)\n')
+    safe, report = formats.clean_bib(text)
+    assert safe == text and report["escaped"] == {}
+
+
+def test_prepare_warns_when_the_style_prints_an_entry_note(paper):
+    with_bibliography(paper)
+    bib = paper / "references.bib"
+    original = bib.read_text() + """
+@misc{dataset, note = {file_1}}
+@unpublished{draft, note = {private}}
+@unpublished{final, note = {private}, doi = {10.123/a_b}}
+"""
+    bib.write_text(original)
+    acs = formats.prepare(paper, "jcim")["notes"]
+    rsc = formats.prepare(paper, "dd")["notes"]
+    assert any("smith2020, dataset, draft, final if cited" in n for n in acs)
+    assert any("dataset, draft if cited" in n for n in rsc)
+    assert not any("smith2020" in n or "final" in n for n in rsc)
+    assert bib.read_text() == original
 
 
 def test_cleaning_keeps_entries_and_drops_what_trips_bibtex():
@@ -745,7 +796,7 @@ def test_the_commands(paper, stand_ins, tmp_path, capsys):
     assert [f["id"] for f in listed][:2] == ["preprint", "dd-journal"]
     assert formats.main(["formats"]) == 0
     text = capsys.readouterr().out
-    assert "  jctc-submission    J. Chem. Theory Comput., submission layout: one column, double spaced" in text
+    assert "jctc-submission J. Chem. Theory Comput., submission layout: one column, double spaced" in " ".join(text.split())
 
     out = tmp_path / "bundle"
     assert formats.main(["export", "--journal", "jctc", "--out", str(out)]) == 0
@@ -771,7 +822,7 @@ def test_a_paper_can_name_a_journal_where_it_named_a_publisher(paper, stand_ins,
     assert [f["id"] for f in formats.formats() if f["own"]] == ["jctc-journal", "jctc-submission", "jctc-template"]
     assert not any(f["family"] for f in formats.formats())
     assert formats.export(None, tmp_path / "bundle", say=lambda *_: None)["journal"] == "jctc"
-    assert config.profile_names() == ["acs", "generic", "rsc", "dd", "jcim", "jctc"]
+    assert config.profile_names() == ["acs", "bmc", "generic", "rsc", "springer", "dd", "jcheminf", "jcim", "jctc"]
 
 
 def test_init_copies_a_journals_whole_profile_into_the_paper(paper, capsys):
@@ -793,6 +844,7 @@ def test_the_command_line_has_the_three_commands(paper, capsys):
     assert cli.main(["formats", "--journals", "--json"]) == 0
     known = json.loads(capsys.readouterr().out)
     assert {key: (j["name"], j["short_name"], j["publisher"], j["family"]) for key, j in known.items()} == {
+        "jcheminf": ("Journal of Cheminformatics", "J. Cheminform.", "BioMed Central", "bmc"),
         "dd": ("Digital Discovery", "Digital Discovery", "Royal Society of Chemistry", "rsc"),
         "jcim": ("Journal of Chemical Information and Modeling", "J. Chem. Inf. Model.", "American Chemical Society",
                  "acs"),
@@ -1174,7 +1226,7 @@ def test_the_questions_offer_exactly_the_journals_and_publishers_there_are():
         assert label == prof["name"] and prof["short_name"] and prof["publisher"]
 
 
-@pytest.mark.parametrize("journal", ["jctc", "jcim", "dd"])
+@pytest.mark.parametrize("journal", ["jctc", "jcim", "dd", "jcheminf"])
 def test_a_new_paper_can_be_made_for_a_journal(tmp_path, monkeypatch, journal):
     dst = tmp_path / "A Paper"
     assert scaffold.main(["new", str(dst), "--defaults", "--no-sync", "--no-git", "-q", "--template", str(BUNDLED),
@@ -1189,7 +1241,10 @@ def test_a_new_paper_can_be_made_for_a_journal(tmp_path, monkeypatch, journal):
     assert "guidelines" not in written and "[guidelines]" not in (dst / "scriptorium.toml").read_text(), \
         "what the publisher asks of a submission stays in Scriptorium's profile"
     quarto = yaml.safe_load((dst / "_quarto.yml").read_text())
-    assert quarto["csl"] == publisher["csl"] == prof["csl"] and (dst / prof["csl"]).is_file()
+    if "csl" in publisher:
+        assert quarto["csl"] == publisher["csl"] == prof["csl"] and (dst / prof["csl"]).is_file()
+    else:
+        assert "csl" not in quarto
 
     monkeypatch.chdir(dst)
     cfg = config.load()
@@ -1297,3 +1352,33 @@ def test_a_figure_in_a_format_the_journal_takes_wants_no_copy():
     assert formats.figure_notes({"figures": [figure("fig-a.pdf")]}, plain) == [
         "no TIFF of Figure 1 (fig-a.pdf): the journal's profile asks for figures as TIFF, and a figure cell exports "
         "one when scriptorium.toml names this journal or its publisher"]
+
+
+def test_springer_resolves_each_resource_in_order(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    bundle = tmp_path / "package"
+    fallback = journal_standins.springer_template(bundle / "templates" / "sn-article")
+    monkeypatch.setattr(config, "PACKAGE_DATA", bundle)
+    tex = tmp_path / "tex"
+    tex.mkdir()
+    monkeypatch.setattr(formats.texdiff, "which", lambda *args: "kpsewhich")
+
+    def lookup(args, **kwargs):
+        match = tex / args[-1]
+        return SimpleNamespace(returncode=int(not match.exists()), stdout=str(match) if match.exists() else "")
+
+    monkeypatch.setattr(formats.subprocess, "run", lookup)
+    assert formats.springer_files("sn-basic") == {
+        "sn-jnl.cls": fallback / "sn-jnl.cls", "sn-basic.bst": fallback / "bst" / "sn-basic.bst"}
+    kept = formats.keep_template("sn-article", fallback)
+    (tex / "sn-jnl.cls").touch()
+    assert formats.springer_files("sn-basic") == {
+        "sn-jnl.cls": tex / "sn-jnl.cls", "sn-basic.bst": kept / "bst" / "sn-basic.bst"}
+
+
+def test_basic_springer_marks_undated_resources():
+    database = "@misc{web, title={A tool},}\n@article{paper, title={An article}}\n@misc{dated, date={2022-03-01}}"
+    safe, report = formats.clean_bib(database, undated_misc=True)
+    assert report["undated"] == ["web"] and safe.count("year = {n.d.}") == 1
+    assert "n.d." not in formats.clean_bib(database)[0]

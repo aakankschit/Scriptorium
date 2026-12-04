@@ -12,7 +12,7 @@ It is the real server. Only what needs a journal's LaTeX class, or minutes, is r
 * building a bundle: a folder with a manifest and three small files, said to be
   checked; or what a bundle that does not compile comes to;
 * the journals: listing them (one of the author's own is broken), achemso's list (four
-  made-up entries), adding one in each of the four ways (nothing is downloaded: asked
+  made-up entries), adding one in each of the five ways (nothing is downloaded: asked
   to fetch, it only writes down that it was), removing one, and choosing the paper's,
   where any journal but the one that ships has figure sizes that differ from the paper's.
 
@@ -90,7 +90,7 @@ def fake_formats(cfg: dict | None = None, check_tex: bool = True) -> list[dict]:
 @in_turn
 def fake_prepare(folder, format: str, cfg: dict | None = None, layout: str | None = None, manuscript: str | None = None) -> dict:
     record("prepare", folder=str(folder), format=format)
-    fmt = next(f for f in FORMATS if f["id"] == format)
+    fmt = next(f for f in fake_formats_now() if f["id"] == format)
     if not fmt["available"]:
         raise SystemExit(f"error: {fmt['label']} cannot be set here: {' '.join(fmt['missing'])}")
     documents = [{"path": "manuscript.qmd", "role": "manuscript", "own": False, "output": "_output/manuscript.pdf",
@@ -163,12 +163,26 @@ def keep(state: dict) -> None:
 def row(key: str, name: str, short: str | None, publisher: str | None, kind: str | None, origin: str, own: str, **more) -> dict:
     base = {"key": key, "name": name, "short_name": short, "publisher": publisher, "kind": kind, "family": None,
             "typeset": {"achemso": "with ACS's achemso class", "rsc": "in the RSC's two-column layout",
-                        "quarto": "with a Quarto format you brought"}.get(kind),
+                        "springer": "with Springer Nature’s LaTeX template", "quarto": "with a Quarto format you brought"}.get(kind),
             "origin": origin, "source": str(HOLD / "journals" / f"{key}.toml"), "own": key == own,
             "layouts": ["journal", "submission"] if kind else [], "sends": "submission" if kind else None,
             "available": bool(kind), "missing": [], "problem": None, "removable": origin == "personal",
             "figure": {"single_column_cm": 8.25, "dpi": 600}}
-    return {**base, **more}
+    return {**base, **(template_status() if kind == "springer" else {}), **more}
+
+
+def template_status() -> dict:
+    return {} if kept().get("template") else {"available": False, "missing": ["sn-jnl.cls", "sn-basic.bst"],
+                                              "fetch_template": "sn-article"}
+
+
+@in_turn
+def template_fetch(p: dict) -> dict:
+    record("journal.template.fetch", **p)
+    if error := control().get("template_error"):
+        raise SystemExit(error)
+    keep({**kept(), "template": True})
+    return {"name": p["name"], "folder": str(HOLD / "templates" / p["name"])}
 
 
 def journal_rows() -> list[dict]:
@@ -176,6 +190,8 @@ def journal_rows() -> list[dict]:
     rows = [row("jtest", "Journal of Tests", "J. Tests", "Society of Tests", "achemso", "shipped", state["own"]),
             row("other", "Other Letters", "Other Lett.", "Society of Tests", "achemso", "shipped", state["own"],
                 available=False, missing=["otherclass.cls", "otherfont.sty"])]
+    rows.append(row("jcheminf", "Journal of Cheminformatics", "J. Cheminform.", "BioMed Central", "springer",
+                    "shipped", state["own"]))
     return rows + [row(j["key"], j["name"], j["short_name"], j["publisher"], j["kind"], "personal", state["own"],
                        problem=j.get("problem")) for j in state["personal"]]
 
@@ -207,6 +223,10 @@ def journal_add(p: dict) -> dict:
     elif p.get("rsc"):
         new = {"key": p["rsc"].lower().replace(" ", "-"), "name": p["rsc"], "short_name": p["rsc"],
                "publisher": "Royal Society of Chemistry", "kind": "rsc"}
+    elif p.get("springer"):
+        name = p["springer"]
+        new = {"key": name.lower().replace(" ", "-"), "name": name, "short_name": None,
+               "publisher": "Springer Nature", "kind": "springer"}
     elif p.get("file"):
         stem = Path(p["file"]).stem
         new = {"key": stem, "name": stem.replace("-", " ").title(), "short_name": None, "publisher": None, "kind": "achemso"}
@@ -260,9 +280,12 @@ def fake_formats_now(cfg: dict | None = None, check_tex: bool = True) -> list[di
     state = kept()
     own = state["own"]
     listed = [{**f, "own": f["journal"] == own} if f["journal"] else f for f in FORMATS]
+    listed += [journal("jcheminf", "J. Cheminform.", "Journal of Cheminformatics", layout, "one column",
+                       kind="springer", **template_status()) for layout in ("journal", "submission")]
     for j in state["personal"]:
         if j["kind"]:
-            listed += [journal(j["key"], j["short_name"] or j["name"], j["name"], layout, "one column", own=j["key"] == own)
+            listed += [journal(j["key"], j["short_name"] or j["name"], j["name"], layout, "one column", own=j["key"] == own,
+                               kind=j["kind"], **(template_status() if j["kind"] == "springer" else {}))
                        for layout in ("journal", "submission")]
     return listed
 
@@ -270,7 +293,7 @@ def fake_formats_now(cfg: dict | None = None, check_tex: bool = True) -> list[di
 formats.formats = fake_formats_now
 formats.prepare = fake_prepare
 formats.export = fake_export
-for name, fn in (("journal.list", journal_list), ("journal.acs", journal_acs), ("journal.add", journal_add),
+for name, fn in (("journal.template.fetch", template_fetch), ("journal.list", journal_list), ("journal.acs", journal_acs), ("journal.add", journal_add),
                  ("journal.remove", journal_remove), ("journal.use", journal_use)):
     server.METHODS[name] = (fn, True)
     server.UNLOCKED.add(fn)

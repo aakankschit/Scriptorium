@@ -86,6 +86,8 @@ def _typeset(d: dict) -> str:
     spec = d["profile"].get("format") if isinstance(d["profile"].get("format"), dict) else {}
     if d["kind"] == "achemso":
         return f"the achemso class, as its journal {spec.get('code')}"
+    if d["kind"] == "springer":
+        return "Springer Nature’s sn-jnl class"
     if d["kind"] == "rsc":
         return "Scriptorium's own RSC-style layout"
     if d["kind"] == "quarto":
@@ -99,8 +101,9 @@ def listing(start: Path | None = None) -> dict:
     paper), source (its file), own (it is this paper's), layouts, sends, available,
     missing, problem, removable, figure}. `available` is whether it can be typeset
     on this computer; when it cannot, `problem` says what is wrong with the
-    definition, or `missing` which TeX files the layout it sends needs. `folder` is
-    the author's own folder of journals; `paper` what the paper's settings name."""
+    definition. An optional `fetch_template` names a downloadable template. `missing` lists the TeX
+    files the layout it sends needs. `folder` is the author's own folder of journals and `paper`
+    describes the paper's settings."""
     p = paper(start)
     cfg = {"repo": str(p["repo"]), "journal": p["journal"]}
     by_journal: dict[str, list[dict]] = {}
@@ -127,6 +130,7 @@ def listing(start: Path | None = None) -> dict:
             "available": not d["problem"] and any(f["available"] for f in mine),
             "missing": [] if d["problem"] or not sends else sends["missing"],
             "problem": d["problem"],
+            **({"fetch_template": sends["fetch_template"]} if sends and sends.get("fetch_template") else {}),
             "removable": d["origin"] == "personal",
             "figure": prof.get("figure") if isinstance(prof.get("figure"), dict) else {},
             **({"shadows": d["shadows"]} if d.get("shadows") else {}),
@@ -233,22 +237,25 @@ def _pick_extension(found: list[dict], to: str | None, where: str) -> tuple[dict
 
 
 def add(*, acs: str | None = None, rsc: str | None = None, file: str | Path | None = None,
+        springer: str | None = None, reference_style: str | None = None,
         extension: str | Path | None = None, to: str | None = None, fetch: bool = False, key: str | None = None,
         name: str | None = None, short_name: str | None = None, replace: bool = False,
         start: Path | None = None) -> dict:
     """Add a journal to the author's own folder, from one of: `acs`, an ACS journal's
-    achemso code (or its abbreviated title); `rsc`, an RSC journal's name; `file`, a
+    achemso code (or its abbreviated title); `rsc` or `springer`, a journal name; `file`, a
     definition written by hand; `extension`, a folder that holds a Quarto format
     extension (or `org/name` on GitHub, downloaded only when `fetch` says so), with
     `to` naming the format when the folder gives a choice. Returns {key, source,
     journal (as listing() gives it), notes}."""
-    given = [k for k, v in (("acs", acs), ("rsc", rsc), ("file", file), ("extension", extension)) if v]
-    if len(given) != 1:
+    if sum(bool(source) for source in (acs, rsc, springer, file, extension)) != 1:
         raise SystemExit("error: add one journal, from one of: an ACS journal's achemso code (--acs), an RSC "
-                         "journal's name (--rsc), a definition file (--file), a Quarto extension (--extension)")
+                         "journal's name (--rsc), a Springer Nature journal (--springer), a definition file (--file), "
+                         "a Quarto extension (--extension)")
     notes: list[str] = []
     today = date.today().isoformat()
 
+    if reference_style and not springer:
+        raise SystemExit("error: --reference-style goes with --springer")
     if file:
         src = Path(file).expanduser().resolve()
         if not src.is_file():
@@ -306,6 +313,19 @@ def add(*, acs: str | None = None, rsc: str | None = None, file: str | Path | No
             "publisher": PUBLISHERS["acs"], "checked": False,
         }, {"kind": "achemso", "code": j["code"], "manuscript_types": j["types"] or ["article"],
             "number_sections": j["numbered"]}), encoding="utf-8")
+    elif springer:
+        title = " ".join(springer.split())
+        style = reference_style or "sn-basic"
+        if style not in formats.SPRINGER_STYLES:
+            raise SystemExit("error: choose a reference style from " + ", ".join(formats.SPRINGER_STYLES))
+        key = key or slug(title)
+        dest = _free_key(key, replace)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(_definition_text(
+            [f"Added with scriptorium journal add --springer on {today}. Check this journal's own guidelines."],
+            {"extends": "springer", "publisher": "Springer Nature", "name": name or title,
+             "short_name": short_name or title, "checked": False},
+            {"kind": "springer", "reference_style": style}), encoding="utf-8")
     elif rsc:
         title = re.sub(r"\s+", " ", rsc).strip()
         key = key or slug(title)
@@ -615,6 +635,8 @@ def _print_listing(got: dict) -> None:
             print(f"  {'':<16} {where}: CANNOT BE USED: {r['problem']}\n  {'':<16} ({r['source']})")
         else:
             lacks = "" if r["available"] else f"; this computer's LaTeX lacks {', '.join(r['missing'])}"
+            if r.get("fetch_template"):
+                lacks += f". Run `scriptorium template {r['fetch_template']} --fetch`."
             print(f"  {'':<16} {where}: {r['typeset']}{lacks}")
     if got["paper"]["problem"]:
         print(f"\n{got['paper']['problem']}")
@@ -632,6 +654,8 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
                                                                                            action="store_true")
     p = sub.add_parser("add", help="add a journal to your own folder")
     p.add_argument("--acs", metavar="CODE", help="an ACS journal, by achemso's code for it (see `journal acs`)")
+    p.add_argument("--springer", metavar="NAME", help="a Springer Nature journal, by its name")
+    p.add_argument("--reference-style", choices=formats.SPRINGER_STYLES, help="the Springer class style option")
     p.add_argument("--rsc", metavar="NAME", help="an RSC journal, by its name")
     p.add_argument("--file", metavar="TOML", help="a definition written by hand")
     p.add_argument("--extension", metavar="FOLDER", help="a folder holding a Quarto format extension, or org/name")
@@ -673,7 +697,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
                 print(f"  {j['code']:<8} {j['name']}" + "".join(f"; {m}" for m in more if m))
         return 1 if got["problem"] else 0
     if a.cmd == "add":
-        got = add(acs=a.acs, rsc=a.rsc, file=a.file, extension=a.extension, to=a.to, fetch=a.fetch, key=a.key,
+        got = add(acs=a.acs, rsc=a.rsc, springer=a.springer, reference_style=a.reference_style, file=a.file, extension=a.extension, to=a.to, fetch=a.fetch, key=a.key,
                   name=a.name, short_name=a.short_name, replace=a.replace)
         said = [f"added {got['journal']['name']} as `{got['key']}` ({got['source']})",
                 f"  typeset with {got['journal']['typeset']}",

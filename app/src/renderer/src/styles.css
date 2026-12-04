@@ -3199,6 +3199,26 @@ input:focus-visible {
 
 /* --- the Journals window ---------------------------------------------------- */
 
+.render-notes {
+  padding: 5px 12px;
+  max-height: 35%;
+  overflow: auto;
+  flex: 0 1 auto;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  line-height: 1.5;
+}
+.render-notes summary {
+  cursor: pointer;
+}
+.render-notes ul {
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.journal-add .segmented {
+  flex-wrap: wrap;
+}
 .dialog.journals {
   width: min(720px, 94vw);
   max-height: 86vh;

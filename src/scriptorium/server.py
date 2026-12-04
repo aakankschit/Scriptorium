@@ -279,7 +279,7 @@ def format_list(_: dict) -> list[dict]:
     each layout it has, with the paper's journal marked (`own`, or `family` for a
     journal of the publisher it names), the layout a bundle is built in (`sends`), and
     the TeX files a format lacks on this computer (`missing`; `available` is false
-    then, and nothing is installed to make it true)."""
+    then). When present, `fetch_template` is the name accepted by journal.template.fetch."""
     from . import formats
     return formats.formats(settings())
 
@@ -316,7 +316,7 @@ def journal_list(_: dict) -> dict:
     (`own`), how it is typeset, whether it can be on this computer (`available`, with
     `missing` TeX files) and what is wrong with a definition that cannot be used
     (`problem`); `folder`, the author's own folder of journals; and `paper`, what the
-    paper's settings name."""
+    paper's settings name. When present, `fetch_template` is the name accepted by journal.template.fetch."""
     from . import journals
     return journals.listing()
 
@@ -331,18 +331,25 @@ def journal_acs(_: dict) -> dict:
     return journals.acs()
 
 
+@method("journal.template.fetch", slow=True, locked=False)
+def journal_template_fetch(p: dict) -> dict:
+    """Download and keep a publisher's template after the author requests it."""
+    from . import formats
+    return formats.fetch_template(_one(p, "name", str))
+
+
 @method("journal.add", slow=True, locked=False)
 def journal_add(p: dict) -> dict:
     """Add a journal to the author's own folder, from exactly one of: `acs` (an achemso
-    code), `rsc` (a journal's name), `file` (a .toml written by hand), `extension` (a
+    code), `rsc` or `springer` (a journal name), `file` (a .toml written by hand), `extension` (a
     folder holding a Quarto format extension; or `org/name` on GitHub, which is
     downloaded with `quarto add` only when `fetch` is true). `to` names the format to
-    render when an extension gives a choice; `key`, `name` and `short_name` say what
-    it is called; `replace` true takes the place of one already there. The answer is
+    render when an extension gives a choice. `reference_style` selects the Springer class option.
+    `key`, `name` and `short_name` say what it is called; `replace` true takes the place of one already there. The answer is
     its `key`, its file (`source`), the `journal` as journal.list gives it, and
     `notes` worth showing."""
     from . import journals
-    words = {k: p.get(k) for k in ("acs", "rsc", "file", "extension", "to", "key", "name", "short_name")}
+    words = {k: p.get(k) for k in ("acs", "rsc", "springer", "reference_style", "file", "extension", "to", "key", "name", "short_name")}
     if any(v is not None and not isinstance(v, str) for v in words.values()):
         raise SystemExit("error: " + ", ".join(words) + " are strings")
     return journals.add(**words, fetch=p.get("fetch") is True, replace=p.get("replace") is True)
