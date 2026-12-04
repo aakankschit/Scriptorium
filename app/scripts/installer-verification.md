@@ -1,6 +1,16 @@
 # Scriptorium installer verification
 
-## Saved-settings upgrade and existing-paper check on macOS
+## Scriptorium 0.4.0 on Apple silicon
+
+The DMG is 598,992,413 bytes. Its SHA-256 is `db0c22046a58d1fea1445542b14932ae0d2ad63a5376a8def639b1270d374953`. The image checksum, deep strict signature check and installed-resource checks passed on a private mounted copy.
+
+- The installed app opened a temporary paper using the bundled backend with a copy of the released app’s settings. The actual settings loader from the v0.3.0 main branch subsequently read `scriptorium` from the same file. A separate restart honored an explicit backend override.
+- All four template tags matched the corresponding source trees. The v0.4.0 tag matched all 34 installed template source files, including the empty figures directory marker. A newly created paper recorded v0.4.0. Updating a v0.2.0 paper merged the new Python setting and preserved a local edit.
+- Two cold launches reproduced Setup opening after a dead app’s TeX extraction left a busy directory. After the fix, 36 stress executions passed without retries. First-launch journal detection and opening Export Submission while those formats load were also exercised from a clean home.
+- Pytest passed 1,177 tests. Typecheck passed. Vitest passed 385 tests, with seven gated skips. The final Playwright suite passed 123 tests without retries, with nine gated skips. Six of those gates ran separately on the installed app.
+- The installed smoke rendered HTML, 11 layouts with manuscript and SI PDFs, and a revision diff using the bundled tools. Isolated packaged checks covered Setup, creating and rendering a paper, JCTC submission export, sending local and stand-in Google copies, review import, Word and PDF replies, and template updates.
+
+## Earlier saved-settings upgrade and existing-paper check on macOS
 
 The rebuilt Apple silicon DMG is **598,531,361 bytes**, SHA-256 `4be91f3f4248fc0b99b2bbfbcc41d04567b9b6e33bb4a8d37bbee9f07f44a009`. The signed app occupies about 1.8 GB on disk and the separate writable TeX tree starts at about 0.32 GB. Deep signature verification passed.
 
