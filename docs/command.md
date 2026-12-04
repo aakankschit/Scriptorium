@@ -1,6 +1,13 @@
 # The `scriptorium` command
 
-The app runs `scriptorium` behind the window. You can run the same command in Terminal on macOS or PowerShell on Windows 10/11 (x64). [Installing](install.md)
+The desktop installer keeps its backend inside the app. For a separate `scriptorium` command in Terminal or PowerShell, install uv and run the commands below. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+
+```sh
+uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium.git"
+uv tool update-shell
+```
+
+Open a new shell and run `scriptorium --help`.
 
 Run `scriptorium doctor --system` from any folder to check Quarto, LuaLaTeX, `latexdiff`, uv, Git, Git LFS, and whether Poppler and the assistant CLIs are available. The check gives installation hints for your system.
 

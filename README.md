@@ -19,6 +19,14 @@ A desktop app for the lead author of a scientific paper written in Quarto. It ke
 2. On **macOS** (Apple silicon, macOS 13 or later), open the DMG and drag **Scriptorium** to Applications. If Gatekeeper blocks first launch of the ad-hoc build, look for **Open Anyway** in **System Settings › Privacy & Security**.
 3. Open Scriptorium and choose **New Paper…** or **Open Paper…**. The bundled build includes the writing and rendering tools. It prepares LaTeX on first launch.
 
+The Apple silicon download is about 599 MB. Allow about 2.1 GB installed (1.8 GB for the app and 0.32 GB for unpacked TeX), plus space for your papers and their environments.
+
+If PDFs or the backend still fail after **Open Anyway**, quit Scriptorium and run the following command once for the copy you downloaded from the official release. Reopen Scriptorium afterward. This workaround still awaits a supervised test on a downloaded copy.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Scriptorium.app
+```
+
 **Windows 10/11 x64** is awaiting CI verification for the bundled installer. For a released Windows build, open the Setup.exe. If SmartScreen flags the unsigned installer, choose **More info › Run anyway**.
 
 [Installation and assistant setup](docs/install.md) · [Desktop app](app/README.md) · [CLI reference](docs/command.md) · [Claude Code plugin](plugin/README.md) · [All guides](docs/README.md)

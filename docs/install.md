@@ -2,6 +2,8 @@
 
 Download a bundled release, open its installer and start Scriptorium. See the platform and first-launch notes in [Download and install](../README.md#download-and-install).
 
+The Apple silicon download is about 599 MB. Allow about 2.1 GB installed (1.8 GB for the app and 0.32 GB for unpacked TeX), plus space for your papers and their environments.
+
 ## What comes with the app
 
 | Included tool | What it does |
@@ -18,6 +20,12 @@ Download a bundled release, open its installer and start Scriptorium. See the pl
 - On macOS the writable installation lives in `~/Library/Application Support/Scriptorium/TinyTeX`. The Windows build targets `%LOCALAPPDATA%\Scriptorium\TinyTeX`.
 - **New Paper…** creates a paper with an example figure. The default Python 3.13 environment uses the included interpreter. Building the environment downloads the paper’s Python packages. Selecting another Python version may download that interpreter too.
 - **Open Paper…** opens an existing paper. Its Python environment appears in the status bar.
+
+If Gatekeeper blocks the first launch on macOS, look for **Open Anyway** in **System Settings › Privacy & Security**. If PDFs or the backend still fail after **Open Anyway**, quit Scriptorium and run the following command once for the copy you downloaded from the official release. Reopen Scriptorium afterward. This workaround still awaits a supervised test on a downloaded copy.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Scriptorium.app
+```
 
 ## Use your own tools
 
@@ -103,6 +111,17 @@ With the standalone Claude CLI installed, run these commands to add the review s
 claude plugin marketplace add aakankschit/Scriptorium
 claude plugin install scriptorium@scriptorium
 ```
+
+## Optional terminal command
+
+The desktop installer keeps its backend inside the app. For a separate `scriptorium` command in Terminal or PowerShell, install uv and run the commands below. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+
+```sh
+uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium.git"
+uv tool update-shell
+```
+
+Open a new shell and run `scriptorium --help`. [CLI reference](command.md)
 
 ## For developers
 
