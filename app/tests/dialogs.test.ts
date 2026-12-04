@@ -107,7 +107,7 @@ describe('the Export Submission window', () => {
 })
 
 describe('the Journals window', () => {
-  const answers = (method: string): Promise<BackendAnswer<unknown>> | BackendAnswer<unknown> =>
+  const answers = async (method: string): Promise<BackendAnswer<unknown>> =>
     method === 'journal.list' ? ok({ journals: [], folder: '/Users/ada/.config/scriptorium/journals', paper: {} }) : ok([])
 
   it('downloads only after consent, once, and refreshes the journal and format lists', async () => {
