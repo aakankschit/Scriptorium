@@ -12,9 +12,9 @@
         "sha256": "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c"
       },
       "python": {
-        "version": "3.12.16+20261201",
-        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
-        "sha256": "36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65"
+        "version": "3.13.18+20261201",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "sha256": "268742d897c489ab565f7d6d00079ddf27cf5960abae4901dfb9abe51a774474"
       },
       "git": {
         "version": "v2.56.1",
@@ -39,9 +39,9 @@
         "sha256": "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d"
       },
       "python": {
-        "version": "3.12.16+20261201",
-        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-        "sha256": "952f83b16f7e8023bac5e1c48dba9e4c1b9a14d63341eb5433c05869093acb97"
+        "version": "3.13.18+20261201",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "sha256": "cf57a88854708ab4db73fbc025cad94bc690edf199302e64c6dcad5723417382"
       },
       "git": {
         "version": "2.56.1.windows.2",

@@ -49,7 +49,7 @@ if [[ ${1:-} != --setup && ${1:-} != --render ]]; then
     /usr/bin/env -i HOME="$home" TMPDIR="$root/tmp" LANG=en_US.UTF-8 \
     PATH="$bundle/quarto/bin:$bundle/python/bin:$bundle/uv:$bundle/git/bin:$bundle/git/libexec/git-core:$tex:/usr/bin:/bin" \
     SCRIPTORIUM_NO_SYSTEM_TOOLS=1 SCRIPTORIUM_TOOLCHAIN="$bundle" SCRIPTORIUM_TEX_BIN="$tex" SCRIPTORIUM_TEX_OWNED=1 \
-    UV_PYTHON="$bundle/python/bin/python3" UV_PYTHON_DOWNLOADS=never UV_NO_MANAGED_PYTHON=1 UV_NO_BUILD=1 \
+    SCRIPTORIUM_BUNDLED_PYTHON="$bundle/python/bin/python3" UV_PYTHON="$bundle/python/bin/python3" UV_PYTHON_DOWNLOADS=never UV_NO_MANAGED_PYTHON=1 UV_NO_BUILD=1 \
     GIT_EXEC_PATH="$bundle/git/libexec/git-core" \
     /usr/bin/sandbox-exec -D "HOSTHOME=$HOME" -D "BUNDLE=$bundle" -p "$profile" \
       /bin/bash "$root/smoke.sh" "$1" "$bundle" "$tex"
@@ -96,8 +96,7 @@ if [[ $1 = --setup ]]; then
   git --version
   git lfs version
   python3 -I -B -c 'import google_auth_oauthlib.flow; from googleapiclient.discovery_cache import get_static_doc; assert get_static_doc("drive", "v3")'
-  paper_version=$(python3 -IB -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
-  sc new paper --defaults -d "python_version=$paper_version"
+  sc new paper --defaults
   cd paper
   git rev-parse --verify HEAD
   git config --local --get filter.lfs.process

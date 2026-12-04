@@ -24,7 +24,7 @@ describe.each(['darwin', 'win32'] as const)('%s toolchain', platform => {
   function fakeTree(dir: string | null) {
     const files = new Set(['scriptorium', 'quarto', 'git', 'git-lfs', 'lualatex', 'uv'].map(name => p.join(system, exe(name))))
     if (dir) {
-      for (const file of [python, git, 'uv/' + exe('uv'), 'quarto/bin/' + exe('quarto'), core + '/' + exe('git-lfs'), 'TinyTeX.tar.gz']) files.add(p.join(dir, file))
+      for (const file of [python, git, 'uv/' + exe('uv'), 'quarto/bin/' + exe('quarto'), (win ? 'git/ucrt64/bin' : core) + '/' + exe('git-lfs'), 'TinyTeX.tar.gz']) files.add(p.join(dir, file))
     }
     vi.mocked(existsSync).mockImplementation(file => String(file) === dir || files.has(String(file)))
     vi.mocked(accessSync).mockImplementation(file => { if (!files.has(String(file))) throw new Error('absent') })
@@ -37,13 +37,18 @@ describe.each(['darwin', 'win32'] as const)('%s toolchain', platform => {
     expect(tools.argv).toEqual([p.join(dir, python), '-I', '-B', '-m', 'scriptorium'])
     expect(tools.rows.map(r => r.source)).toEqual(Array(6).fill('bundled'))
     expect(tools.env.SCRIPTORIUM_TOOLCHAIN).toBe(dir)
+    expect(tools.env.SCRIPTORIUM_BUNDLED_PYTHON).toBe(p.join(dir, python))
+    if (win) {
+      expect(tools.env.CLAUDE_CODE_GIT_BASH_PATH).toBe(p.join(dir, 'git/bin/bash.exe'))
+      expect(resolveToolchain(DEFAULT_SETTINGS, { ...base, CLAUDE_CODE_GIT_BASH_PATH: 'custom' }, options).env.CLAUDE_CODE_GIT_BASH_PATH).toBe('custom')
+    }
     expect(tools.env.GIT_EXEC_PATH).toBe(p.join(dir, core))
     expect(tools.env.SCRIPTORIUM_TEX_OWNED).toBe('1')
     const tex = p.join(win ? base.LOCALAPPDATA! : p.join(options.home, 'Library', 'Application Support'), 'Scriptorium', 'TinyTeX')
     expect(tools.preparation).toEqual({ id: 'build-01', archive: p.join(dir, 'TinyTeX.tar.gz'), tex })
     expect(tools.env.SCRIPTORIUM_TEX_BIN).toBe(p.join(tex, 'bin', win ? 'windows' : 'universal-darwin'))
     expect((tools.env[win ? 'Path' : 'PATH'] || '').split(p.delimiter)).toEqual([
-      p.join(dir, 'quarto/bin'), p.join(dir, 'uv'), p.dirname(p.join(dir, git)), p.join(dir, core),
+      p.join(dir, 'quarto/bin'), p.join(dir, 'uv'), p.dirname(p.join(dir, git)), ...(win ? [p.join(dir, 'git/ucrt64/bin')] : []), p.join(dir, core),
       ...(win ? [p.join(tex, 'tlpkg/tlperl/bin')] : []), tools.env.SCRIPTORIUM_TEX_BIN, system,
     ])
   })

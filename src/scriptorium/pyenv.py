@@ -789,16 +789,28 @@ def _venv_command(have: dict) -> str:
     return "python" if sys.platform == "win32" and stem != "python3" else "python3"
 
 
+def bundled_uv_args(repo: Path) -> list[str]:
+    """Use the shipped interpreter for a paper pinned to the bundled Python series."""
+    python = os.environ.get("SCRIPTORIUM_BUNDLED_PYTHON")
+    if python:
+        try:
+            if (repo / ".python-version").read_text(encoding="utf-8").strip() == "3.13":
+                return ["--python", python, "--no-python-downloads"]
+        except OSError:
+            pass
+    return []
+
+
 def _make_env(repo: Path, packages: list[str], have: dict, then: str = "") -> dict:
     """The command that gives a paper without an environment one of its own, in .venv.
     `then` is what happens next, for the note under the command."""
     uv = have["uv"]
     if (repo / "pyproject.toml").is_file() and uv:
-        return _fix([(["uv", "sync"], [uv, "sync"])],
+        return _fix([(["uv", "sync"], [uv, "sync", *bundled_uv_args(repo)])],
                     f"Builds this paper's environment in .venv from its pyproject.toml. {then}".strip())
     rel = ".venv/Scripts/python.exe" if sys.platform == "win32" else ".venv/bin/python"
     if uv:
-        steps = [(["uv", "venv"], [uv, "venv"])]
+        steps = [(["uv", "venv"], [uv, "venv", *bundled_uv_args(repo)])]
         if packages:
             # into the new .venv by name: left to choose, uv installs into whatever environment
             # is active in the Terminal it is pasted into
@@ -822,7 +834,7 @@ def _install(d: dict, packages: list[str], repo: Path, have: dict) -> dict:
     if d["kind"] == "uv":
         if d["project"]:
             if all(re.sub(r"[-_.]+", "-", p).lower() in _declared(repo) for p in packages):
-                return _fix([(["uv", "sync"], _with(uv, "sync"))],
+                return _fix([(["uv", "sync"], _with(uv, "sync", *bundled_uv_args(repo)))],
                             "pyproject.toml already asks for them; the environment is behind it.")
             return _fix([(["uv", "add", *packages], _with(uv, "add", *packages))],
                         "Adds them to pyproject.toml and installs them.")
@@ -915,9 +927,9 @@ def _absent(d: dict, packages: list[str], repo: Path, have: dict) -> tuple[str, 
         if prefix.exists():
             # the folder is there, but its interpreter is a link to a Python that has gone
             if d.get("project") and uv:
-                again = (["uv", "sync"], [uv, "sync"])
+                again = (["uv", "sync"], [uv, "sync", *bundled_uv_args(repo)])
             elif uv:
-                again = (["uv", "venv", "--clear", folder], [uv, "venv", "--clear", folder])
+                again = (["uv", "venv", "--clear", folder], [uv, "venv", *bundled_uv_args(repo), "--clear", folder])
             else:
                 args = ["-m", "venv", "--clear", folder]
                 again = ([_venv_command(have), *args], _with(have.get("python3"), *args))

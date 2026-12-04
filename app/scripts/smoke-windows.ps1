@@ -17,6 +17,7 @@ $env:SCRIPTORIUM_NO_FOCUS = '1'
 $env:GIT_EXEC_PATH = Join-Path $root 'git\ucrt64\libexec\git-core'
 $env:CLAUDE_CODE_GIT_BASH_PATH = Join-Path $root 'git\bin\bash.exe'
 $env:UV_PYTHON = Join-Path $root 'python\python.exe'
+$env:SCRIPTORIUM_BUNDLED_PYTHON = $env:UV_PYTHON
 $env:UV_PYTHON_DOWNLOADS = 'never'
 $env:UV_NO_MANAGED_PYTHON = '1'
 $env:UV_NO_BUILD = '1'
@@ -54,6 +55,7 @@ try {
         if (!$exe.StartsWith("$root\",'OrdinalIgnoreCase') -and !$exe.StartsWith("$owned\TinyTeX\",'OrdinalIgnoreCase')) {
             throw "External tool $exe"
         }
+        if ($tool -eq 'git-lfs.exe' -and $exe -ne "$root\git\ucrt64\bin\git-lfs.exe") { throw "Wrong LFS $exe" }
         if ($tool -eq 'perl.exe' -and $exe -ne "$owned\TinyTeX\tlpkg\tlperl\bin\perl.exe") { throw "Wrong Perl $exe" }
     }
     & "$root\python\python.exe" -I -B -c @'
@@ -74,8 +76,7 @@ for name in ("lualatex", "latexdiff", "bibtex", "kpsewhich"):
     git config --global user.name 'Bundle Tester'
     git config --global user.email 'bundle@example.invalid'
     scBackend doctor --system
-    $paperVersion = & $env:UV_PYTHON -IB -c 'import sys; print(str(sys.version_info.major) + "." + str(sys.version_info.minor))'
-    scBackend new paper --defaults -d "python_version=$paperVersion"
+    scBackend new paper --defaults
     Set-Location paper
     requireFile uv.lock
     git rev-parse --verify HEAD

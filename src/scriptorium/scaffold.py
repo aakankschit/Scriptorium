@@ -37,7 +37,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
-from . import __version__
+from . import __version__, pyenv
 from .config import PACKAGE_DATA, find_repo
 
 ANSWERS = ".copier-answers.yml"
@@ -355,7 +355,6 @@ def cmd_new(a) -> int:
         say(f"journal = {json.dumps(personal)} in scriptorium.toml, one of your own journals, with its figure sizes")
     if a.python is not None and a.python != "uv":
         # another Python than the .venv uv builds: written down before the first commit
-        from . import pyenv
         wrote = pyenv.set_python(dst, a.python)
         # the template's comment on that line describes the .venv, which this paper does not use
         settings = dst / "scriptorium.toml"
@@ -400,7 +399,10 @@ def cmd_new(a) -> int:
         print("skipped `uv sync` (--no-sync): run it in the paper before rendering")
     else:
         say("  $ uv sync")
-        setup("uv-sync", "uv", "sync")
+        args = pyenv.bundled_uv_args(dst)
+        if args:
+            env.update(UV_PYTHON=env["SCRIPTORIUM_BUNDLED_PYTHON"], UV_PYTHON_DOWNLOADS="never")
+        setup("uv-sync", "uv", "sync", *args)
 
     if a.no_git:
         print("skipped git (--no-git)")

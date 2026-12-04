@@ -72,7 +72,7 @@ let ready: Promise<void>
 let unpacking: Promise<void> | undefined
 let progress: number | null = null
 let texError: string | null = null
-const retryFolders = new Map<number, string>()
+const retryFolders = new Map<number, { folder: string; version: string }>()
 const syncRetries = new Map<number, AbortController>()
 function setupState(): SetupState {
   return { rows: runtime.rows, progress: runtime.preparation ? progress : null, error: runtime.preparation ? texError : null }
@@ -658,12 +658,15 @@ function registerIpc(): void {
   })
   ipcMain.handle('new:retry', async event => {
     const id = event.sender.id
-    const folder = retryFolders.get(id)
-    if (!folder || syncRetries.has(id)) throw new Error('No environment to retry.')
+    const retry = retryFolders.get(id)
+    if (!retry || syncRetries.has(id)) throw new Error('No environment to retry.')
     const controller = new AbortController()
     syncRetries.set(id, controller)
     try {
-      const code = await runStep([runtime.uv || 'uv', 'sync'], folder, runtime.env, text => send(event.sender, 'new:log', text), controller.signal)
+      const python = retry.version === '3.13' && runtime.env.SCRIPTORIUM_BUNDLED_PYTHON
+      const args = python ? ['--python', python] : []
+      const env = python ? { ...runtime.env, UV_PYTHON: python, UV_PYTHON_DOWNLOADS: 'never' } : runtime.env
+      const code = await runStep([runtime.uv || 'uv', 'sync', ...args], retry.folder, env, text => send(event.sender, 'new:log', text), controller.signal)
       if (code === 0) retryFolders.delete(id)
       return code === 0
     } finally {
@@ -702,7 +705,7 @@ function registerIpc(): void {
     try {
       const result = await creation.done
       retryFolders.delete(id)
-      if (result.problems?.some(p => p.step === 'uv-sync')) retryFolders.set(id, result.path)
+      if (result.problems?.some(p => p.step === 'uv-sync')) retryFolders.set(id, { folder: result.path, version: answers.python_version.trim() })
       return result
     } finally {
       creations.delete(id)

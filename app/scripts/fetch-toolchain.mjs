@@ -84,14 +84,14 @@ try {
   }
   const python = join(stage, 'python', windows ? 'python.exe' : 'bin/python3')
   const uv = join(stage, 'uv', windows ? 'uv.exe' : 'uv')
-  const env = { ...process.env, UV_PYTHON_DOWNLOADS: 'never', UV_CACHE_DIR: join(cache, 'uv-build-cache') }
+  const env = { ...process.env, UV_PYTHON: python, UV_PYTHON_DOWNLOADS: 'never', UV_CACHE_DIR: join(cache, 'uv-build-cache') }
   const cwd = resolve(app, '..')
   run(uv, ['build', '--python', python, '--wheel', '--out-dir', work], { cwd, env })
   const wheel = (await readdir(work)).find(f => f.endsWith('.whl'))
   const constraints = join(work, 'constraints.txt')
   run(uv, ['export', '--frozen', '--no-dev', '--extra', 'google', '--no-emit-project',
     '--no-hashes', '--output-file', constraints], { cwd, env, stdio: ['ignore', 'ignore', 'inherit'] })
-  run(uv, ['pip', 'install', '--python', python, '--constraint', constraints,
+  run(uv, ['pip', 'install', '--only-binary', ':all:', '--python', python, '--constraint', constraints,
     join(work, wheel) + '[google]'], { cwd, env })
 
   if (platform === 'darwin-arm64') await rm(join(stage, 'quarto/bin/tools/x86_64'), { recursive: true })

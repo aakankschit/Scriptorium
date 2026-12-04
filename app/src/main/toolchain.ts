@@ -65,7 +65,7 @@ export function resolveToolchain(settings: Settings, base: NodeJS.ProcessEnv, o:
   const latex = tool('texBin', 'LaTeX', win ? 'lualatex.exe' : 'lualatex', texBin, versions?.tinytex?.version)
   const uv = tool('uvPath', 'uv', 'uv', inRoot(win ? 'uv/uv.exe' : 'uv/uv'), versions?.uv?.version)
   const git = tool('gitPath', 'Git', 'git', inRoot(win ? 'git/cmd/git.exe' : 'git/bin/git'), versions?.git?.version)
-  const lfs = tool('lfsPath', 'Git LFS', 'git-lfs', core && p.join(core, win ? 'git-lfs.exe' : 'git-lfs'), versions?.['git-lfs']?.version)
+  const lfs = tool('lfsPath', 'Git LFS', 'git-lfs', inRoot(win ? 'git/ucrt64/bin/git-lfs.exe' : 'git/libexec/git-core/git-lfs'), versions?.['git-lfs']?.version)
   // Dedicated bundle directories precede general-purpose directories such as /usr/local/bin.
   // git-core also contains git, so it must follow the selected git frontend.
   const commands = [quarto, uv, git]
@@ -80,7 +80,12 @@ export function resolveToolchain(settings: Settings, base: NodeJS.ProcessEnv, o:
   const env = envWithPath(base, searchPath, o.platform)
   delete env.SCRIPTORIUM_TEX_BIN
   delete env.SCRIPTORIUM_TOOLCHAIN
-  if (root) env.SCRIPTORIUM_TOOLCHAIN = root
+  if (root) {
+    env.SCRIPTORIUM_TOOLCHAIN = root
+    const python = inRoot(win ? 'python/python.exe' : 'python/bin/python3')!
+    if (find(python)) env.SCRIPTORIUM_BUNDLED_PYTHON = python
+    if (win) env.CLAUDE_CODE_GIT_BASH_PATH ??= p.join(root, 'git/bin/bash.exe')
+  }
   if (git.source === 'bundled') env.GIT_EXEC_PATH = lfs.override && lfs.source === 'own' ? p.dirname(lfs.path) : core
   else if (git.path) delete env.GIT_EXEC_PATH
   if (latex.path) env.SCRIPTORIUM_TEX_BIN = latex.path
