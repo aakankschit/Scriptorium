@@ -1636,7 +1636,7 @@ def mirror(repo: Path, shadow: Path, targets: list[str], copied: set[str]) -> No
             if _is_render_output(rel, targets):
                 continue
             dest = shadow / rel
-            if rel in targets or (entry.is_file() and PROJECT_FILE.match(entry.name)):
+            if rel in targets or (entry.is_file() and (rel in copied or PROJECT_FILE.match(entry.name))):
                 shutil.copy2(entry, dest)
             elif entry.is_dir() and rel in copied:
                 shutil.copytree(entry, dest)
@@ -1649,7 +1649,7 @@ def mirror(repo: Path, shadow: Path, targets: list[str], copied: set[str]) -> No
 
 
 @contextlib.contextmanager
-def workspace(cfg: dict, keep: bool = False):
+def workspace(cfg: dict, keep: bool = False, *, copy_sources: bool = False):
     """A temporary copy of the paper to render in, so that neither the render nor the
     extension leaves anything in the repository. In the system's temporary folder,
     never the paper's work folder: under a folder whose name starts with a dot,
@@ -1664,7 +1664,13 @@ def workspace(cfg: dict, keep: bool = False):
     shadow = holder / repo.name
     try:
         fig_dir = (cfg.get("figures") or {}).get("dir") or "figures"
-        mirror(repo, shadow, [d.relative_to(repo).as_posix() for d, _ in docs], {fig_dir})
+        copied = {fig_dir}
+        if copy_sources:
+            # A send can run while the editor saves another change to the paper.
+            from .project import walk_includes
+            copied.update(p.relative_to(repo).as_posix() for d, _ in docs for p in walk_includes(d))
+            copied.update(p.name for p in repo.iterdir() if p.suffix in {".bib", ".toml", ".yml", ".yaml", ".csl"})
+        mirror(repo, shadow, [d.relative_to(repo).as_posix() for d, _ in docs], copied)
         yield shadow
     finally:
         if keep:

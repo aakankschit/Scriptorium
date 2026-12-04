@@ -319,6 +319,8 @@ def next_id(sends: list[dict], repo: Path, day: str) -> str:
 def round_send(rnd: dict, sends: list[dict]) -> dict | None:
     """The send a round of comments came back on: the one whose commit the
     reviewer's PDF was stamped with (sent to them, on or before the comments came)."""
+    if recorded := find_send(sends, rnd.get("send_id")):
+        return recorded
     commit = L.sent_commit(rnd)
     if not commit:
         return None
@@ -531,19 +533,25 @@ def sha256(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 def cmd_send(a) -> int:
+    result = send_version(a)
+    return result if isinstance(result, int) else 0
+
+
+def send_version(a, *, omit_diff=(), report=print, preview_token=None, render_in=None) -> dict | int:
+    """Plan or perform one send. Both the CLI and the window use the same plan."""
     cfg = kitconfig.load()
     repo = Path(cfg["repo"])
     reviews_dir = reviews_path(cfg, repo, a.reviews_dir)
     if not git(repo, "rev-parse", "--show-toplevel", check=False):
-        print("send needs the paper in git: the commit is what each later diff and intake is matched against")
+        report("send needs the paper in git: the commit is what each later diff and intake is matched against")
         return 1
     head = git(repo, "rev-parse", "--verify", "-q", "HEAD", check=False)
     if not head:
-        print("nothing is committed yet: commit the text you are sending first")
+        report("nothing is committed yet: commit the text you are sending first")
         return 1
     root = root_document(cfg, repo, a.root)
     if not root.exists():
-        print(f"no root document {root.relative_to(repo) if root.is_relative_to(repo) else root}; set `root` in "
+        report(f"no root document {root.relative_to(repo) if root.is_relative_to(repo) else root}; set `root` in "
               f"{kitconfig.CONFIG_NAME} or pass --root")
         return 1
     docs = documents(cfg, repo, root)
@@ -551,10 +559,10 @@ def cmd_send(a) -> int:
     to = parse_recipients(a.to)
     formats = {f.strip().lower() for f in ",".join(a.formats or ["pdf"]).split(",") if f.strip()} | {"pdf"}
     if formats - set(FORMATS):
-        print(f"unknown format {', '.join(sorted(formats - set(FORMATS)))}: --formats takes {', '.join(FORMATS)}")
+        report(f"unknown format {', '.join(sorted(formats - set(FORMATS)))}: --formats takes {', '.join(FORMATS)}")
         return 1
     if a.share and "gdoc" not in formats:
-        print("--share shares the Google Docs: add gdoc to --formats (--formats pdf,gdoc --share)")
+        report("--share shares the Google Docs: add gdoc to --formats (--formats pdf,gdoc --share)")
         return 1
     emails = None
     if a.share:
@@ -563,12 +571,12 @@ def cmd_send(a) -> int:
 
     changes = unsent_changes(repo, reviews_dir, docs)
     if changes and not a.allow_dirty:
-        print("uncommitted changes would be in the copy but not in the commit it is stamped with:")
+        report("uncommitted changes would be in the copy but not in the commit it is stamped with:")
         for c in changes[:12]:
-            print(f"  {c}")
+            report(f"  {c}")
         if len(changes) > 12:
-            print(f"  ... and {len(changes) - 12} more")
-        print("commit them first, so the copy can be matched to its text exactly when it comes back "
+            report(f"  ... and {len(changes) - 12} more")
+        report("commit them first, so the copy can be matched to its text exactly when it comes back "
               "(or pass --allow-dirty)")
         return 1
     dirty = bool(changes)
@@ -591,50 +599,69 @@ def cmd_send(a) -> int:
             plan.append(f"  {named(ini, people)}: the first version they get, so no diff")
         elif not dirty and not prev.get("dirty") and not text_changed(repo, prev["commit"], head, reviews_dir):
             plan.append(f"  {named(ini, people)}: already has this text (sent {prev['id']}), so no diff")
-        elif a.no_diff:
+        elif a.no_diff or ini in omit_diff:
             plan.append(f"  {named(ini, people)}: last had {prev['id']}; no diff (--no-diff)")
         else:
             bases[ini] = prev
             plan.append(f"  {named(ini, people)}: diff since {prev['id']} ({prev['short']}), the version they last had")
     unknown = [ini for ini in to if ini not in people]
 
-    print(f"send {sid}: {build} of {', '.join(d.name for d in docs)}")
-    print("\n".join(plan))
+    report(f"send {sid}: {build} of {', '.join(d.name for d in docs)}")
+    report("\n".join(plan))
     if unknown:
-        print(f"  ({', '.join(unknown)} not in _authors.yml or [coauthors] in {kitconfig.CONFIG_NAME}: "
+        report(f"  ({', '.join(unknown)} not in _authors.yml or [coauthors] in {kitconfig.CONFIG_NAME}: "
               "add them there to show their names)")
     if "docx" in formats or "gdoc" in formats:
-        print("  as Word: " + ", ".join(f"{slug}-{sid}-{d.stem}.docx" for d in docs))
+        report("  as Word: " + ", ".join(f"{slug}-{sid}-{d.stem}.docx" for d in docs))
     if "gdoc" in formats:
-        print("  as Google Docs: one set for each of " + ", ".join(to)
+        report("  as Google Docs: one set for each of " + ", ".join(to)
               + (", shared with them as commenters" if a.share else " (not shared: --share shares them)"))
+    preview = {
+        "id": sid, "commit": head, "changes": changes, "pdf": pdf_name,
+        "documents": [d.stem for d in docs],
+        "word": [f"{slug}-{sid}-{d.stem}.docx" for d in docs] if formats & {"docx", "gdoc"} else [],
+        "recipients": [{"initials": ini, "since": bases[ini]["id"] if ini in bases else None,
+                        "tag": bases[ini].get("tag") if ini in bases else None,
+                        "email": (emails or {}).get(ini)} for ini in to],
+    }
+    if a.dry_run or preview_token is not None:
+        state = {}
+        for change in changes:
+            file = repo / change.removesuffix(" (not committed)")
+            state[change] = sha256(file) if file.is_file() else None
+        signature = [preview, state, sorted(formats), a.note, a.share]
+        preview["token"] = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
+        if preview_token is not None and preview_token != preview["token"]:
+            raise SystemExit("The paper or recipients changed. Preview this version again.")
     if a.dry_run:
-        print(f"dry run: would write {dest.relative_to(repo)}/{pdf_name}"
+        report(f"dry run: would write {dest.relative_to(repo)}/{pdf_name}"
               + ("" if dirty else f", tag {TAG_PREFIX}{sid}") + ", and record it in "
               f"{(reviews_dir / REGISTRY).relative_to(repo)}")
-        return 0
+        return preview
     drive = None
     if "gdoc" in formats:
         from . import gdocs
         drive = gdocs.Drive.signed_in()   # before rendering, so a missing sign-in costs nothing
     if bases and not texdiff.latexdiff(texdiff.tex_env()):
-        print(f"{texdiff.MISSING_LATEXDIFF} Pass --no-diff to send without a diff for {', '.join(bases)}.")
+        report(f"{texdiff.MISSING_LATEXDIFF} Pass --no-diff to send without a diff for {', '.join(bases)}.")
         return 1
     if dest.exists():
-        print(f"{dest.relative_to(repo)} already exists; move it aside to send again")
+        report(f"{dest.relative_to(repo)} already exists; move it aside to send again")
         return 1
 
-    before = worktree_state(repo, reviews_dir)
+    render_repo = render_in or repo
+    before = {} if render_in else worktree_state(repo, reviews_dir)
     dest.mkdir(parents=True)
     work = repo / cfg["work_dir"] / "send"
     try:
         rendered: dict[str, tuple[Path, Path, str]] = {}
         for d in docs:
-            print(f"rendering {d.relative_to(repo)} ...", flush=True)
-            tex, engine = texdiff.render(repo, d, python=cfg.get("python"))
-            pdf = output_dir(repo) / f"{d.stem}.pdf"
+            report(f"rendering {d.relative_to(repo)} ...", flush=True)
+            source = render_repo / d.relative_to(repo)
+            tex, engine = texdiff.render(render_repo, source, python=cfg.get("python"))
+            pdf = output_dir(render_repo) / f"{d.stem}.pdf"
             if not pdf.exists():
-                pdf = d.with_suffix(".pdf")
+                pdf = source.with_suffix(".pdf")
             rendered[d.stem] = (tex, pdf, engine)
             # The .tex is the baseline every later diff marks changes against.
             shutil.copy2(tex, dest / f"{d.stem}.tex")
@@ -643,8 +670,8 @@ def cmd_send(a) -> int:
         if formats & {"docx", "gdoc"}:
             from . import wordfile
             for d in docs:
-                print(f"rendering {d.relative_to(repo)} as Word ...", flush=True)
-                made = texdiff.render_docx(repo, d, python=cfg.get("python"))
+                report(f"rendering {d.relative_to(repo)} as Word ...", flush=True)
+                made = texdiff.render_docx(render_repo, render_repo / d.relative_to(repo), python=cfg.get("python"))
                 docx[d.stem] = f"{slug}-{sid}-{d.stem}.docx"
                 shutil.copy2(made, dest / docx[d.stem])
                 wordfile.stamp(dest / docx[d.stem], {"build": build, "send": sid, "document": d.stem,
@@ -661,9 +688,9 @@ def cmd_send(a) -> int:
             prev = find_send(sends, prev_id)
             b = baseline(prev_id, repo, reviews_dir, docs, repo / cfg["work_dir"] / "tex", cfg)
             for n in b["notes"]:
-                print(f"  baseline: {n}")
+                report(f"  baseline: {n}")
             first = dest / f"{slug}-{sid}-diff-for-{inis[0]}.pdf"
-            print(f"diff for {', '.join(inis)} since {prev_id} ...", flush=True)
+            report(f"diff for {', '.join(inis)} since {prev_id} ...", flush=True)
             counts = build_diff(b["texs"], {stem: (r[0], r[0].parent) for stem, r in rendered.items()}, first,
                                 work, titles, engine=engine, lineno=True,
                                 stamp=f"scriptorium build {build} {day} diff from {prev['short']} for {', '.join(inis)}")
@@ -674,7 +701,7 @@ def cmd_send(a) -> int:
             doc.close()
             os.replace(str(first) + ".tmp", first)
             for e in counts["tex_errors"][:3]:
-                print(f"  TeX: {e}")
+                report(f"  TeX: {e}")
             for ini in inis:
                 name = f"{slug}-{sid}-diff-for-{ini}.pdf"
                 if ini != inis[0]:
@@ -683,7 +710,7 @@ def cmd_send(a) -> int:
                               "added": counts["added"], "deleted": counts["deleted"]}
         gdoc_rec = None
         if drive is not None:
-            print("uploading to Google Drive ...", flush=True)
+            report("uploading to Google Drive ...", flush=True)
             gdoc_rec = gdocs.send_docs(drive, reg, reviews_dir, paper_title(repo, root), sid, to, emails, dest,
                                        docx, titles, diffs, a.note)
     except BaseException:
@@ -703,7 +730,7 @@ def cmd_send(a) -> int:
         "tool": f"scriptorium {__version__}",
     }
     if dirty:
-        print("  not tagged: the copy has uncommitted edits, so no commit holds its text")
+        report("  not tagged: the copy has uncommitted edits, so no commit holds its text")
     else:
         tag = f"{TAG_PREFIX}{sid}"
         who = ", ".join(named(ini, people) for ini in to)
@@ -713,7 +740,7 @@ def cmd_send(a) -> int:
         if r.returncode == 0:
             entry["tag"] = tag
         else:
-            print(f"  could not tag {short} {tag}: {r.stderr.strip()}")
+            report(f"  could not tag {short} {tag}: {r.stderr.strip()}")
     if gdoc_rec:
         entry["gdocs"] = gdoc_rec
     sends.append(entry)
@@ -728,31 +755,32 @@ def cmd_send(a) -> int:
                                cwd=repo, capture_output=True, text=True)
             committed = r.returncode == 0
             if not committed:
-                print(f"  could not commit the record: {(r.stderr or r.stdout).strip()}")
+                report(f"  could not commit the record: {(r.stderr or r.stdout).strip()}")
         else:
-            print(f"  could not add the record to git: {add.stderr.strip()}")
+            report(f"  could not add the record to git: {add.stderr.strip()}")
 
     rel = dest.relative_to(repo).as_posix()
-    print(f"\nsent {sid}" + (f" (tag {entry['tag']})" if entry["tag"] else "") + f": {rel}/")
-    print(f"  {pdf_name}  for {', '.join(to)}" + (f" ({len(docs)} documents, {ranges[-1][1]} pages)" if len(docs) > 1
+    report(f"\nsent {sid}" + (f" (tag {entry['tag']})" if entry["tag"] else "") + f": {rel}/")
+    report(f"  {pdf_name}  for {', '.join(to)}" + (f" ({len(docs)} documents, {ranges[-1][1]} pages)" if len(docs) > 1
                                                     else f" ({ranges[-1][1]} pages)"))
     for ini, d in diffs.items():
-        print(f"  {d['pdf']}  for {ini}: {d['added']} additions, {d['deleted']} deletions since {d['since']}")
+        report(f"  {d['pdf']}  for {ini}: {d['added']} additions, {d['deleted']} deletions since {d['since']}")
     for name in docx.values():
-        print(f"  {name}  (Word; comments and tracked changes come back with `scriptorium intake`)")
+        report(f"  {name}  (Word; comments and tracked changes come back with `scriptorium intake`)")
     if gdoc_rec:
-        print(f"  Google Docs for {', '.join(gdoc_rec)}" + ("" if a.share else "; not shared yet")
+        report(f"  Google Docs for {', '.join(gdoc_rec)}" + ("" if a.share else "; not shared yet")
               + f": `scriptorium intake --gdoc --from {to[0]}` reads their comments back")
     if committed:
-        print("  recorded and committed" + ("; `git push --follow-tags` shares the tag" if entry["tag"] else ""))
+        report("  recorded and committed" + ("; `git push --follow-tags` shares the tag" if entry["tag"] else ""))
     else:
-        print(f"  recorded in {REGISTRY}; commit {rel}/ and {REGISTRY} yourself")
-    after = sorted(p for p, h in worktree_state(repo, reviews_dir).items() if before.get(p) != h)
+        report(f"  recorded in {REGISTRY}; commit {rel}/ and {REGISTRY} yourself")
+    after = [] if render_in else sorted(p for p, h in worktree_state(repo, reviews_dir).items() if before.get(p) != h)
     if after:
-        print("  rendering wrote files the commit does not have (" + ", ".join(after[:4])
+        report("  rendering wrote files the commit does not have (" + ", ".join(after[:4])
               + (f", and {len(after) - 4} more" if len(after) > 4 else "")
               + "): figure exports, most likely. Commit them: they are what this copy shows")
-    return 0
+    return {"entry": entry, "folder": str(dest), "record_commit": git(repo, "rev-parse", "HEAD") if committed else None,
+            "render_changes": after}
 
 
 # ---------------------------------------------------------------------------
@@ -779,14 +807,17 @@ def gather(cfg: dict, repo: Path, reviews_dir: Path, root: Path) -> dict:
         data = L.load(rd)
         rnd = data["round"]
         live = [c for c in data["comments"] if c["status"] != "duplicate"]
-        summary = {"round": rnd["prefix"], "dir": rd.name, "received": rnd.get("received"), "comments": len(live),
+        ini = rnd["initials"]
+        row(ini)
+        people.setdefault(ini, {"name": rnd.get("reviewer") or ini})
+        summary = {"initials": ini, "round": rnd["prefix"], "dir": rd.name, "received": rnd.get("received"), "comments": len(live),
                    "open": sum(c["status"] not in L.CLOSED for c in live)}
         s = round_send(rnd, sends)
         if s is None:
             unmatched.append(summary)
             continue
-        row(rnd["initials"]).setdefault(s["id"], {"sent": rnd["initials"] in s.get("to", []), "rounds": []})
-        grid[rnd["initials"]][s["id"]]["rounds"].append(summary)
+        row(ini).setdefault(s["id"], {"sent": ini in s.get("to", []), "rounds": []})
+        grid[ini][s["id"]]["rounds"].append(summary)
     for ini, p in people.items():  # coauthors nothing has gone to yet (the lead author aside)
         if p.get("author") != 1 and ini not in grid:
             row(ini)

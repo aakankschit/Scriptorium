@@ -616,6 +616,101 @@ def ledger_locate(p: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Versions sent to coauthors
+# ---------------------------------------------------------------------------
+
+@method("sends.status", slow=True, locked=False)
+def sends_status(_: dict) -> dict:
+    cfg = settings()
+    repo = Path(cfg["repo"])
+    status = sends.gather(cfg, repo, sends.reviews_path(cfg, repo), sends.root_document(cfg, repo))
+    people = []
+    for ini, person in status["people"].items():
+        last = sends.last_send_to(status["sends"], ini)
+        cells = status["grid"][ini]
+        earlier = [{"id": sid, "rounds": cell["rounds"]} for sid, cell in cells.items()
+                   if cell["rounds"] and (not last or sid != last["id"])]
+        latest = None
+        if last:
+            latest = {k: last.get(k) for k in ("id", "date", "tag", "short", "dirty", "note")}
+        people.append({
+            "initials": ini, "name": person.get("name") or (last or {}).get("names", {}).get(ini) or ini,
+            "email": person.get("email", ""), "last": latest,
+            "rounds": cells.get(last["id"], {}).get("rounds", []) if last else [], "earlier": earlier,
+            "unmatched": [r for r in status["unmatched"] if r["initials"] == ini],
+        })
+    return {"people": people}
+
+
+@method("sends.add_coauthor", slow=True)
+def sends_add_coauthor(p: dict) -> dict:
+    import re
+    import tomllib
+    from .refs import write
+    ini = _one(p, "initials", str).strip().upper()
+    name = _one(p, "name", str).strip()
+    email = _one(p, "email", str).strip()
+    if not sends.INITIALS.fullmatch(ini) or not name or not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
+        raise SystemExit("Enter a name, one to four letters for initials, and an email address.")
+    cfg = settings()
+    repo = Path(cfg["repo"])
+    if ini in sends.coauthors(cfg, repo, sends.root_document(cfg, repo)):
+        raise SystemExit(f"{ini} already belongs to a coauthor. Choose different initials.")
+    path = kitconfig.config_path(repo)
+    old = path.read_bytes() if path.exists() else b""
+    extra = f"\n[coauthors.{ini}]\nname = {json.dumps(name, ensure_ascii=False)}\nemail = {json.dumps(email, ensure_ascii=False)}\n"
+    content = old + extra.encode("utf-8")
+    try:
+        tomllib.loads(content.decode())
+    except tomllib.TOMLDecodeError as exc:
+        raise SystemExit(f"Could not add {ini} to {path.name}. Check its coauthors table.") from exc
+    write(path, content.decode("utf-8"))
+    return {"initials": ini, "name": name, "email": email}
+
+
+def _send_request(p: dict, dry_run: bool) -> dict:
+    from contextlib import nullcontext
+    from . import formats as paper_formats, gdocs, texpackages
+    recipients = _one(p, "recipients", list)
+    if not recipients or not all(isinstance(r, dict) and isinstance(r.get("initials"), str)
+                                and sends.INITIALS.fullmatch(r["initials"]) and isinstance(r.get("diff"), bool)
+                                for r in recipients):
+        raise SystemExit("Choose coauthors and their diff options.")
+    formats = _one(p, "formats", list)
+    if not formats or not all(f in sends.FORMATS for f in formats):
+        raise SystemExit("Choose PDF, Word or Google Doc.")
+    if "gdoc" in formats and not gdocs.status()["signed_in"]:
+        raise SystemExit("Sign in for Google Docs, then preview again.")
+    args = argparse.Namespace(to=[r["initials"] for r in recipients], formats=formats, note=_one(p, "note", str),
+                              share=_one(p, "share", bool), allow_dirty=dry_run or _one(p, "allow_dirty", bool),
+                              reviews_dir=None, root=None, dry_run=dry_run, no_diff=False, no_commit=False)
+    messages = []
+
+    def report(message, *, flush=False):
+        messages.append(message)
+        if flush and (notify := texpackages.progress.get()):
+            notify(message.strip())
+
+    token = None if dry_run else _one(p, "token", str)
+    with nullcontext() if dry_run else paper_formats.workspace(settings(), copy_sources=True) as shadow:
+        result = sends.send_version(args, omit_diff=[r["initials"] for r in recipients if not r["diff"]], report=report,
+                                    preview_token=token, render_in=shadow)
+    if isinstance(result, int):
+        raise SystemExit("\n".join(messages))
+    return result
+
+
+@method("sends.preview", slow=True)
+def sends_preview(p: dict) -> dict:
+    return _send_request(p, True)
+
+
+@method("sends.run", slow=True)
+def sends_run(p: dict) -> dict:
+    return _send_request(p, False)
+
+
+# ---------------------------------------------------------------------------
 # The reply to a round, kept in a Google Doc
 # ---------------------------------------------------------------------------
 

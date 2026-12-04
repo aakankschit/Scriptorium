@@ -95,6 +95,9 @@ def rounds(reviews_dir: Path) -> list[Path]:
 
 def load(round_dir: Path) -> dict:
     data = upgrade(json.loads((round_dir / "comments.json").read_text(encoding="utf-8")))
+    rnd = data["round"]
+    if not rnd.get("initials") and rnd.get("prefix"):
+        rnd["initials"] = re.sub(r"\d+$", "", rnd["prefix"])
     _normalize_paths(data)
     return data
 

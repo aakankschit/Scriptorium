@@ -283,3 +283,70 @@ def test_recipients_and_people(paper):
     assert people["WJ"] == {"name": "Willem Jespers", "email": "wj@example.org", "author": 2}
     assert people["XY"]["name"] == "Xavier Young" and people["LA"]["author"] == 1
     assert sends.paper_slug(paper) == "my-paper"
+
+
+def test_send_window_preview_and_receipt(paper, fake_tex):
+    from scriptorium import server
+    assert send("--to", "WJ,DM") == 0
+    first = registry(paper)[0]
+    edit_and_commit(paper, "more top compounds", "many more top compounds")
+    request = {"recipients": [{"initials": "DM", "diff": False}, {"initials": "WJ", "diff": True}],
+               "formats": ["pdf"], "share": False, "note": "Revised figures"}
+    plan = server.sends_preview(request)
+    assert [r["since"] for r in plan["recipients"]] == [None, first["id"]]
+    assert plan["recipients"][1]["tag"] == first["tag"]
+    assert len(registry(paper)) == 1
+    receipt = server.sends_run({**request, "allow_dirty": False, "token": plan["token"]})
+    assert receipt["entry"]["to"] == ["DM", "WJ"]
+    assert list(receipt["entry"]["diffs"]) == ["WJ"]
+    assert Path(receipt["folder"], receipt["entry"]["pdf"]).is_file()
+    assert git(paper, "rev-parse", "HEAD") == receipt["record_commit"]
+    person = next(p for p in server.sends_status({})["people"] if p["initials"] == "WJ")
+    assert person["last"]["note"] == "Revised figures" and person["rounds"] == []
+
+
+def test_send_window_dirty_stamp_and_stale_preview(paper, fake_tex):
+    from scriptorium import server
+    request = {"recipients": [{"initials": "WJ", "diff": True}], "formats": ["pdf"], "share": False, "note": ""}
+    source = paper / "sections/_intro.qmd"
+    source.write_text(INTRO + "Edit one.")
+    plan = server.sends_preview(request)
+    assert plan["changes"] == ["sections/_intro.qmd"]
+    with pytest.raises(SystemExit, match="uncommitted changes"):
+        server.sends_run({**request, "allow_dirty": False, "token": plan["token"]})
+    source.write_text(INTRO + "Edit two.")
+    with pytest.raises(SystemExit, match="Preview this version again"):
+        server.sends_run({**request, "allow_dirty": True, "token": plan["token"]})
+    assert not (paper / "reviews/sends.json").exists()
+    plan = server.sends_preview(request)
+    receipt = server.sends_run({**request, "allow_dirty": True, "token": plan["token"]})
+    assert receipt["entry"]["dirty"] and receipt["entry"]["tag"] is None
+
+
+def test_send_window_add_coauthor_and_sign_in_gate(paper, monkeypatch):
+    from scriptorium import server, gdocs
+    person = {"initials": "AS", "name": 'Ada "Anne" Smith', "email": "ada@example.org"}
+    assert server.sends_add_coauthor(person) == person
+    with pytest.raises(SystemExit, match="already belongs"):
+        server.sends_add_coauthor(person)
+    assert any(p["name"] == person["name"] for p in server.sends_status({})["people"])
+    monkeypatch.setattr(gdocs, "status", lambda: {"signed_in": False})
+    with pytest.raises(SystemExit, match="Sign in"):
+        server.sends_preview({"recipients": [{"initials": "AS", "diff": False}], "formats": ["pdf", "gdoc"]})
+
+
+def test_who_has_what_uses_recorded_round_and_includes_ledger_only_coauthors(paper, fake_tex):
+    from scriptorium import server
+    assert send("--to", "WJ") == 0
+    sent = registry(paper)[0]
+    for ini, name, sid in [("WJ", "Willem Jespers", sent["id"]), ("AR", "Anne Ross", None)]:
+        rd = paper / "reviews" / f"round-{ini}"
+        rd.mkdir()
+        (rd / "comments.json").write_text(json.dumps({"schema": 2, "round": {
+            "prefix": ini + "1", "reviewer": name, "received": TODAY, "send_id": sid, "source": "pdf",
+            "initials": ini, "round": 1}, "comments": []}))
+    people = {p["initials"]: p for p in server.sends_status({})["people"]}
+    assert people["WJ"]["rounds"][0]["round"] == "WJ1"
+    assert people["WJ"]["last"]["tag"] == sent["tag"]
+    assert people["AR"]["name"] == "Anne Ross"
+    assert people["AR"]["last"] is None and people["AR"]["unmatched"][0]["round"] == "AR1"
