@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import type { NewPaperAnswers, NewPaperOffer } from '@shared/types'
 import { extraRows, fieldErrors, folderBaseName, homePath, madeWords, treeRows, type FieldErrors, type TreeRow } from '../lib/newPaper'
 import { isWindows, thisMachine } from '../lib/platform'
-import { backToForm, closeNewPaper, createPaper, openMade, pickParent, setAnswer, stopCreating, type NewPaperState } from '../newPaper'
+import { backToForm, closeNewPaper, createPaper, openMade, pickParent, retrySync, setAnswer, stopCreating, type NewPaperState } from '../newPaper'
 import { useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
 import { CloseIcon } from './icons'
@@ -233,15 +233,16 @@ function Progress({ state, answers }: { state: NewPaperState; answers: NewPaperA
   const folder = answers.in_place ? folderBaseName(answers.parent, platform) || 'the folder' : answers.folder
   return (
     <div className="np-progress">
-      <div className="np-heading">{failed ? (result.stopped ? 'Stopped' : 'The paper was not made') : `Making ${folder}…`}</div>
+      <div className="np-heading">{failed ? (result.stopped ? 'Stopped' : result.problems?.length ? 'Paper created with unfinished steps' : 'The paper was not made') : `Making ${folder}…`}</div>
       {failed ? (
         <div className="np-failure" role="alert">
           {result.error && <p>{result.error}</p>}
-          {!result.error && !result.stopped && <p>scriptorium new stopped with an error{result.code === null ? '' : ` (exit ${result.code})`}. What it printed is below.</p>}
+          {result.problems?.map(p => <p key={p.step}><strong>{p.step}</strong> · {p.message} {p.step === 'uv-sync' && <button className="button" disabled={state.retrying} onClick={() => void retrySync()}>{state.retrying ? 'Retrying…' : 'Retry'}</button>}</p>)}
+          {!result.problems?.length && !result.error && !result.stopped && <p>scriptorium new stopped with an error{result.code === null ? '' : ` (exit ${result.code})`}. What it printed is below.</p>}
           {madeWords(result.made, answers).map((sentence) => (
             <p key={sentence}>{sentence}</p>
           ))}
-          {result.made.folder && <p className="np-hint">What was made is in {homePath(result.path, platform)}. To try again with the same name, move that folder away first.</p>}
+          {!result.problems?.length && result.made.folder && <p className="np-hint">What was made is in {homePath(result.path, platform)}. To try again with the same name, move that folder away first.</p>}
         </div>
       ) : (
         <p className="np-hint">
@@ -279,7 +280,7 @@ export function NewPaper() {
         <header className="dialog-head">
           <span>New Paper</span>
           <span className="spacer" />
-          <button className="icon-button" aria-label="Close" disabled={creating} onClick={closeNewPaper}>
+          <button className="icon-button" aria-label="Close" disabled={creating || state.retrying} onClick={closeNewPaper}>
             <CloseIcon />
           </button>
         </header>
@@ -310,20 +311,20 @@ export function NewPaper() {
           ) : state.phase === 'failed' ? (
             <>
               {state.result?.made.paper && answers && (
-                <button className="button" onClick={() => void openMade(state.result!, answers)}>
+                <button className="button" disabled={state.retrying} onClick={() => void openMade(state.result!, answers)}>
                   Open What Was Made
                 </button>
               )}
-              <button className="button" onClick={closeNewPaper}>
+              <button className="button" disabled={state.retrying} onClick={closeNewPaper}>
                 Close
               </button>
-              <button className="button primary" onClick={backToForm}>
+              <button className="button primary" disabled={state.retrying} onClick={backToForm}>
                 Back to the Fields
               </button>
             </>
           ) : (
             <>
-              <button className="button" onClick={closeNewPaper}>
+              <button className="button" disabled={state.retrying} onClick={closeNewPaper}>
                 Cancel
               </button>
               <button className="button primary" disabled={!offer || !answers} onClick={() => void createPaper()}>

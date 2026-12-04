@@ -15,8 +15,8 @@ export interface PeerHandlers {
 }
 
 /** Where a command's program is, with its arguments; null when it is not installed. */
-export function resolveCommand(line: string, env: NodeJS.ProcessEnv): { program: string; args: string[] } | null {
-  const [name, ...args] = splitCommand(line)
+export function resolveCommand(line: string | string[], env: NodeJS.ProcessEnv): { program: string; args: string[] } | null {
+  const [name, ...args] = typeof line === 'string' ? splitCommand(line) : line
   const program = name ? which(name, env) : null
   return program ? { program, args } : null
 }

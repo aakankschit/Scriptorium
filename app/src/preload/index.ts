@@ -22,7 +22,7 @@ import type {
   RenderJob,
   RenderState,
   ReplyRound,
-  Settings,
+  Settings, SetupState, ToolKey,
 } from '@shared/types'
 
 function on<Args extends unknown[]>(channel: string, listener: (...args: Args) => void): () => void {
@@ -38,6 +38,11 @@ export interface OpenedPaper {
 }
 
 const api = {
+  setup: (): Promise<SetupState> => ipcRenderer.invoke('setup:get'),
+  chooseTool: (key: ToolKey, reset = false): Promise<boolean> => ipcRenderer.invoke('setup:choose', key, reset),
+  retryTex: (): Promise<void> => ipcRenderer.invoke('setup:retry'),
+  onSetup: (fn: (state: SetupState) => void) => on('setup:state', fn),
+  retrySync: (): Promise<boolean> => ipcRenderer.invoke('new:retry'),
   initial: (): Promise<InitialState> => ipcRenderer.invoke('app:initial'),
   pickPaper: (): Promise<string | null> => ipcRenderer.invoke('paper:pick'),
   pickReviewFiles: (): Promise<string[] | null> => ipcRenderer.invoke('review:pick-files'),
@@ -62,6 +67,7 @@ const api = {
   versionDiff: (rev: string, rebuild = false): Promise<BackendAnswer<{ pdf: string | null; label: string; same?: boolean }>> =>
     ipcRenderer.invoke('versions:diff', rev, rebuild),
   /** What the backend prints while it works on a slow call. */
+  onBackendProgress: (fn: (message: string | null) => void) => on('backend:progress', fn),
   onBackendLog: (fn: (text: string) => void) => on('backend:log', fn),
   /** What a new paper can be asked for: the templates, the defaults, the conda environments here. */
   newPaperOffer: (defaultParent?: string): Promise<NewPaperOffer> => ipcRenderer.invoke('new:offer', defaultParent),

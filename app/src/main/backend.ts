@@ -4,31 +4,23 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { JsonRpcClient, RpcFailure } from '@shared/jsonrpc'
 import type { BackendStatus } from '@shared/types'
-import { splitCommand, which } from './env'
+import { resolveCommand } from './peer'
 import { killProcessTree, spawnTool } from './proc'
 
-/** How the backend is installed: from this project's repository (PyPI's `scriptorium` is another project). */
-const INSTALL = 'uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
-
-/** What to say when the backend's program is not on this Mac, with the way past it. */
-export function missingBackend(program: string | undefined, platform = process.platform): string {
-  const terminal = platform === 'win32' ? 'PowerShell or Windows Terminal' : 'Terminal'
-  return (
-    `Cannot find "${program ?? ''}", the command the app runs behind the window. ` +
-    `Install it in ${terminal} (${INSTALL}), then try again. ` +
-    'If it is installed under another name or path, set "backendCommand" in the app’s settings.json.'
-  )
+export function missingBackend(command: string | string[]): string {
+  return `Cannot find "${(Array.isArray(command) ? command[0] : command) || 'scriptorium'}". Choose a backend in Setup.`
 }
 
-export class Backend extends EventEmitter<{ status: [BackendStatus]; stderr: [string] }> {
+export class Backend extends EventEmitter<{ status: [BackendStatus]; stderr: [string]; progress: [string | null] }> {
   status: BackendStatus = { state: 'starting' }
   private child: ChildProcessWithoutNullStreams | null = null
   private rpc: JsonRpcClient | null = null
   private stderrTail = ''
   private stopping = false
+  private readonly progress = new Map<symbol, string>()
 
   constructor(
-    private readonly command: string,
+    private readonly command: string | string[],
     private readonly paper: string,
     private readonly env: NodeJS.ProcessEnv,
   ) {
@@ -40,16 +32,15 @@ export class Backend extends EventEmitter<{ status: [BackendStatus]; stderr: [st
     this.stopping = false
     this.stderrTail = ''
     this.setStatus({ state: 'starting' })
-    const [program, ...args] = splitCommand(this.command)
-    const resolved = program ? which(program, this.env) : null
+    const resolved = resolveCommand(this.command, this.env)
     if (!resolved) {
       this.setStatus({
         state: 'down',
-        error: missingBackend(program),
+        error: missingBackend(this.command),
       })
       return
     }
-    const child = spawnTool(resolved, [...args, 'serve', '--paper', this.paper], { cwd: this.paper, env: this.env })
+    const child = spawnTool(resolved.program, [...resolved.args, 'serve', '--paper', this.paper], { cwd: this.paper, env: this.env })
     this.child = child
     const rpc = new JsonRpcClient(
       (line) => child.stdin.write(line),
@@ -88,7 +79,13 @@ export class Backend extends EventEmitter<{ status: [BackendStatus]; stderr: [st
     if (this.stopping) return Promise.reject(new RpcFailure('The backend was stopped.', -32099))
     if (!this.child) this.start()
     if (!this.rpc) return Promise.reject(new RpcFailure(this.status.error ?? 'The backend is not running.', -32099))
-    return this.rpc.request<T>(method, params)
+    const task = Symbol(method)
+    return this.rpc.request<T>(method, params, message => {
+      this.progress.set(task, message)
+      this.emit('progress', message)
+    }).finally(() => {
+      if (this.progress.delete(task)) this.emit('progress', [...this.progress.values()].at(-1) ?? null)
+    })
   }
 
   stop(): void {

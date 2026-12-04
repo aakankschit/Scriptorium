@@ -15,6 +15,7 @@ export class RpcFailure extends Error {
 }
 
 interface Pending {
+  progress?: (message: string) => void
   resolve: (value: unknown) => void
   reject: (error: Error) => void
 }
@@ -40,10 +41,10 @@ export class JsonRpcClient {
     }
   }
 
-  request<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  request<T = unknown>(method: string, params: Record<string, unknown> = {}, progress?: (message: string) => void): Promise<T> {
     const id = this.nextId++
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, progress })
       try {
         this.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
       } catch (e) {
@@ -84,7 +85,13 @@ export class JsonRpcClient {
     }
     if (typeof msg !== 'object' || msg === null) return
     if (typeof msg.method === 'string') {
-      if (msg.id === undefined || msg.id === null) this.onNotification(msg.method, msg.params)
+      if (msg.id === undefined || msg.id === null) {
+        if (msg.method === 'progress') {
+          const info = msg.params as { id?: number; message?: string } | null
+          if (typeof info?.id === 'number' && typeof info.message === 'string') this.pending.get(info.id)?.progress?.(info.message)
+        }
+        this.onNotification(msg.method, msg.params)
+      }
       else void this.answer(msg.id, msg.method, msg.params)
       return
     }

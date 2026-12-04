@@ -258,8 +258,7 @@ function Start({ round }: { round: ReplyRound }) {
     return (
       <div className="empty reply-start">
         <p className="reply-start-title">Google’s libraries are not installed with the backend.</p>
-        <p>In a terminal, install Scriptorium with its Google part, then open the paper again:</p>
-        <pre className="error-tail">uv tool install --reinstall "/path/to/Scriptorium[google]"</pre>
+        <button className="button" onClick={() => useStore.setState({ setupOpen: true })}>Choose a backend in Setup…</button>
       </div>
     )
   }

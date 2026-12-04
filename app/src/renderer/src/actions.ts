@@ -424,6 +424,9 @@ function remember(): void {
 async function onMenu(action: MenuAction): Promise<void> {
   const { layout, active, phase, info } = get()
   switch (action) {
+    case 'setup':
+      set({ setupOpen: true })
+      break
     case 'open-paper':
       await pickPaper()
       break

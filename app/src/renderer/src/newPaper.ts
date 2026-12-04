@@ -10,6 +10,7 @@ import { unwrapped } from './lib/errors'
 const api = window.api
 
 export interface NewPaperState {
+  retrying?: boolean
   /** What can be asked for; null while the backend is being asked. */
   offer: NewPaperOffer | null
   /** Why the window cannot offer anything (the backend is missing or too old). */
@@ -85,7 +86,7 @@ export async function openNewPaper(options?: { inPlace?: boolean; parent?: strin
 }
 
 export function closeNewPaper(): void {
-  if (state()?.phase === 'creating') return // it is stopped first, by its own button
+  if (state()?.phase === 'creating' || state()?.retrying) return // it is stopped first, by its own button
   clearTimeout(treeTimer)
   clearTimeout(checkTimer)
   checkSeq++
@@ -175,7 +176,7 @@ export async function createPaper(): Promise<void> {
       result = { ok: false, code: null, stopped: false, path: '', error: message(e), made: { folder: false, paper: false, environment: false, commit: false } }
     }
     if (!state()) return
-    if (!result.ok) {
+    if (!result.ok || result.problems?.length) {
       change({ phase: 'failed', result })
       return
     }
@@ -206,4 +207,22 @@ export function stopCreating(): void {
 export function backToForm(): void {
   change({ phase: 'form', result: null, pressed: false })
   checkFolderSoon()
+}
+
+export async function retrySync() {
+  const now = state()
+  if (!now?.result || !now.answers || now.retrying) return
+  const result = now.result
+  change({ retrying: true })
+  try {
+    if (!await api.retrySync()) return
+    const updated = { ...result, problems: result.problems?.filter(p => p.step !== 'uv-sync'), made: { ...result.made, environment: true } }
+    if (state()?.result !== result) return
+    if (updated.problems?.length) change({ result: updated })
+    else await openMade(updated, now.answers)
+  } catch (e) {
+    if (state()?.result === result) change({ result: { ...result, error: message(e) } })
+  } finally {
+    change({ retrying: false })
+  }
 }

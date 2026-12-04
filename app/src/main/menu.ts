@@ -15,6 +15,7 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
       label: app.name,
       submenu: [
         { role: 'about' },
+        { label: 'Setup…', click: send('setup') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -122,5 +123,6 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
       ],
     },
     { role: 'windowMenu' },
+    ...(platform === 'darwin' ? [] : [{ label: 'Help', submenu: [{ label: 'Setup…', click: send('setup') }] }]),
   ]
 }

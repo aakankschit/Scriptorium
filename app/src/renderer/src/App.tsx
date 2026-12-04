@@ -1,3 +1,4 @@
+import { Setup } from "./components/Setup"
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { boot, openPaper, pickPaper, setLayout } from './actions'
 import logo from './assets/icon.png'
@@ -233,6 +234,7 @@ export function App() {
       )}
       <NewPaper />
       <InitPaper />
+      <Setup />
     </div>
   )
 }

@@ -9,22 +9,22 @@ import os from 'node:os'
 import path from 'node:path'
 import type { EnvList, EnvRow, NewPaperAnswers, NewPaperMade, NewPaperOffer, NewPaperResult } from '@shared/types'
 import { missingBackend } from './backend'
-import { splitCommand, which } from './env'
+import { which } from './env'
+import { resolveCommand } from './peer'
 import { execTool, killProcessTree, spawnTool } from './proc'
 
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
 
 /** The backend's program and the arguments it is always given, or an error that says it is missing. */
-function backend(command: string, env: NodeJS.ProcessEnv): { program: string; args: string[] } {
-  const [name, ...args] = splitCommand(command)
-  const program = name ? which(name, env) : null
-  if (!program) throw new Error(missingBackend(name))
-  return { program, args }
+function backend(command: string | string[], env: NodeJS.ProcessEnv): { program: string; args: string[] } {
+  const resolved = resolveCommand(command, env)
+  if (!resolved) throw new Error(missingBackend(command))
+  return resolved
 }
 
 /** Run the backend once and read the JSON it prints. */
-async function ask<T>(command: string, env: NodeJS.ProcessEnv, args: string[]): Promise<T> {
+async function ask<T>(command: string | string[], env: NodeJS.ProcessEnv, args: string[]): Promise<T> {
   const { program, args: first } = backend(command, env)
   // From an empty folder of its own. The backend takes the folder it is run in for the paper: run
   // anywhere else, it would read that folder's settings, and count every environment under it
@@ -47,7 +47,7 @@ async function ask<T>(command: string, env: NodeJS.ProcessEnv, args: string[]): 
 }
 
 /** What the New Paper window offers: the templates and defaults, and the conda environments on this Mac. */
-export async function offer(command: string, env: NodeJS.ProcessEnv, parent: string): Promise<NewPaperOffer> {
+export async function offer(command: string | string[], env: NodeJS.ProcessEnv, parent: string): Promise<NewPaperOffer> {
   const described = await ask<Omit<NewPaperOffer, 'conda' | 'parent'>>(command, env, ['new', '--describe'])
   let conda: EnvRow[] = []
   try {
@@ -89,7 +89,7 @@ function targetFolder(a: NewPaperAnswers): string {
  * environment or none yet is named with --python, which leaves uv alone. */
 export function newArgs(a: NewPaperAnswers): string[] {
   const python = a.python === 'conda' ? ['--python', a.conda] : a.python === 'later' ? ['--python', ''] : a.build ? [] : ['--no-sync']
-  return ['new', targetFolder(a), '--defaults', ...answerData(a), ...python]
+  return ['new', targetFolder(a), '--defaults', '--report-json', ...answerData(a), ...python]
 }
 
 /** The arguments that list what the answers would make. Prefix names that could be options. */
@@ -98,7 +98,7 @@ export function treeArgs(a: NewPaperAnswers): string[] {
   return ['new', name.startsWith('-') ? `./${name}` : name, '--tree', ...answerData(a)]
 }
 
-export function tree(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswers): Promise<string[]> {
+export function tree(command: string | string[], env: NodeJS.ProcessEnv, a: NewPaperAnswers): Promise<string[]> {
   return ask<string[]>(command, env, treeArgs(a))
 }
 
@@ -143,10 +143,9 @@ export async function whatWasMade(folder: string, env = process.env): Promise<Ne
       () => false,
     )
   const entries = await fs.readdir(folder).catch(() => [] as string[])
-  const win = process.platform === 'win32'
-  const git = win ? which('git', env) : 'git'
+  const git = which('git', env)
   const committed = !!git && entries.includes('.git') && await new Promise<boolean>((resolve) => {
-    execTool(git, ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: folder, ...(win ? { env } : {}) }, (error) => resolve(!error))
+    execTool(git, ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: folder, env }, (error) => resolve(!error))
   })
   return { folder: entries.length > 0, paper: await has('manuscript.qmd'), environment: await has('.venv/pyvenv.cfg'), commit: committed }
 }
@@ -158,7 +157,7 @@ export interface Creation {
 }
 
 /** Run `scriptorium new` with the answers, handing on what it prints as it goes. */
-export function create(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswers, onLog: (text: string) => void): Creation {
+export function create(command: string | string[], env: NodeJS.ProcessEnv, a: NewPaperAnswers, onLog: (text: string) => void): Creation {
   const folder = targetFolder(a)
   const cwd = a.in_place ? path.dirname(a.parent) : a.parent
   const detached = process.platform !== 'win32'
@@ -172,22 +171,33 @@ export function create(command: string, env: NodeJS.ProcessEnv, a: NewPaperAnswe
     const { program, args } = backend(command, env)
     const all = [...args, ...newArgs(a)]
     onLog(`$ scriptorium ${newArgs(a).map((word) => (/[\s"']/.test(word) || word === '' ? JSON.stringify(word) : word)).join(' ')}\n`)
-    const code = await new Promise<number | null>((resolve) => {
+    let stdout = ''
+    let stderr = ''
+    const run = (args: string[]) => new Promise<number | null>((resolve) => {
       // a process group of its own, so that Stop stops the uv or git it is running too
-      child = spawnTool(program, all, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached })
+      child = spawnTool(program, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached })
       const log = (chunk: string): void => onLog(chunk.replace(ANSI, ''))
-      child.stdout!.setEncoding('utf8').on('data', log)
-      child.stderr!.setEncoding('utf8').on('data', log)
+      child.stdout!.setEncoding('utf8').on('data', (chunk: string) => { stdout = (stdout + chunk).slice(-100000); log(chunk) })
+      child.stderr!.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-4000); log(chunk) })
       child.on('error', (e) => {
         onLog(`\n${e.message}\n`)
         resolve(null)
       })
-      child.on(detached ? 'exit' : 'close', (exit) => resolve(stopped && !detached ? null : exit))
+      child.on('close', (exit) => resolve(stopped && !detached ? null : exit))
     })
+    let code = await run(all)
+    if (!stopped && code === 2 && /unrecognized arguments: --report-json\s*$/.test(stderr)) {
+      code = await run(all.filter(arg => arg !== '--report-json'))
+    }
+    let problems: NewPaperResult['problems'] = []
+    try {
+      const report = JSON.parse(stdout.trimEnd().split('\n').at(-1) || '')
+      if (Array.isArray(report.problems)) problems = report.problems.filter((p: {step?: string; message?: string}) => typeof p?.step === 'string' && typeof p.message === 'string')
+    } catch { /* Backends before --report-json printed only a human-readable summary. */ }
     const made = await whatWasMade(folder, env)
     // The backend reports open folders by their real path, including when one was chosen through a symlink.
     const openedFolder = a.in_place ? await fs.realpath(folder).catch(() => folder) : folder
-    return { ok: code === 0 && made.paper, code, stopped, path: openedFolder, error: null, made }
+    return { ok: code === 0 && made.paper, code, stopped, path: openedFolder, error: null, made, problems }
   })()
   return {
     done,
