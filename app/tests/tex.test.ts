@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { prepareTex } from '../src/main/tex'
 
 let root: string, tex: string, archive: string
@@ -47,4 +47,18 @@ it('publishes one complete tree when multiple instances prepare TeX', async () =
   expect(await fs.readdir(path.dirname(tex))).toEqual(['TinyTeX'])
   expect(await fs.readFile(path.join(tex, 'release'), 'utf8')).toBe('new')
   expect(await fs.readFile(path.join(tex, '.scriptorium-toolchain'), 'utf8')).toBe('build-A')
+})
+
+it('prepares LaTeX even when an interrupted extraction is still writing to its old folder', async () => {
+  await fs.mkdir(path.dirname(tex), { recursive: true })
+  const interrupted = tex + '.partial-interrupted'
+  await fs.mkdir(interrupted)
+  const cleanup = vi.spyOn(fs, 'rm').mockRejectedValueOnce(Object.assign(new Error('directory not empty'), { code: 'ENOTEMPTY' }))
+  try {
+    await prepareTex({ tex, archive, id: 'build-A' }, () => {})
+    expect(cleanup).toHaveBeenCalledWith(interrupted, { recursive: true, force: true })
+    expect(await fs.readFile(path.join(tex, 'release'), 'utf8')).toBe('new')
+  } finally { cleanup.mockRestore() }
+  await prepareTex({ tex, archive, id: 'build-A' }, () => {})
+  expect(await fs.readdir(path.dirname(tex))).toEqual(['TinyTeX'])
 })

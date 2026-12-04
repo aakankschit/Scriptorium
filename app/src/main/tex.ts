@@ -20,7 +20,9 @@ export async function prepareTex({ archive, tex, id }: TexArchive, progress: (pe
           if ((err as NodeJS.ErrnoException).code !== 'ESRCH') continue
         }
       }
-      await fs.rm(path.join(parent, name), { recursive: true, force: true })
+      // An interrupted app's tar process can still be writing here when
+      // its owner exits. Leave any remaining debris for a later launch.
+      await fs.rm(path.join(parent, name), { recursive: true, force: true }).catch(() => {})
     }
   }
   await clean('TinyTeX.partial-')
