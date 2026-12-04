@@ -37,6 +37,8 @@ if [[ ${1:-} != --setup && ${1:-} != --render ]]; then
         echo "Developer tool cannot be allowed in smoke: $path" >&2
         exit 1
       fi
+      # Seatbelt matches the resolved executable (tar is a symlink to bsdtar).
+      path=$(/usr/bin/realpath "$path")
       profile+=" (allow process-exec (literal \"$path\"))"
     done
   done
