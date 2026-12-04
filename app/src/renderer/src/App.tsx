@@ -10,6 +10,7 @@ import { Dock } from './components/Dock'
 import { EditorPane } from './components/EditorPane'
 import { InitPaper } from './components/InitPaper'
 import { AssistantIcon, CommentIcon, DockIcon, SidebarIcon } from './components/icons'
+import { SendWindows } from './components/SendWindows'
 import { ImportReviewDialog } from './components/ImportReviewDialog'
 import { currentAssistant } from './lib/assistants'
 import { folderBaseName } from './lib/newPaper'
@@ -229,6 +230,7 @@ export function App() {
           <StatusBar />
           {quickOpen && <QuickOpen />}
           {citing && <CitePalette />}
+          <SendWindows />
           <ImportReviewDialog />
         </>
       )}

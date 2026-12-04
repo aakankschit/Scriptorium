@@ -182,7 +182,7 @@ export class PaperSession {
   }
 
   async call(method: string, params: Record<string, unknown>) {
-    if (['export.run', 'versions.diff_pdf', 'reply.diff'].includes(method)) await this.waitTex?.()
+    if (['sends.run', 'export.run', 'versions.diff_pdf', 'reply.diff'].includes(method)) await this.waitTex?.()
     return this.backend.call(method, params)
   }
 

@@ -76,6 +76,9 @@ export interface AppState {
   /** When each document's sources were last saved, to tell a PDF is behind. */
   savedAt: Record<string, number>
   cursor: Cursor | null
+  sendView: 'send' | 'status' | null
+  sendTo: string | null
+  importReviewer: { initials: string; name: string } | null
   importReviewOpen: boolean
   rounds: ReviewRound[]
   comments: ReviewComment[]
@@ -276,6 +279,7 @@ export const useStore = create<AppState>(() => ({
   syncScroll: true,
   savedAt: {},
   cursor: null,
+  sendView: null, sendTo: null, importReviewer: null,
   importReviewOpen: false,
   rounds: [],
   comments: [],

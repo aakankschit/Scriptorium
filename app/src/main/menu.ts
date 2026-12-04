@@ -100,6 +100,8 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
     {
       label: 'Review',
       submenu: [
+        { label: 'Send a Version…', click: send('send-version') },
+        { label: 'Who Has What', click: send('who-has-what') },
         { label: 'Import Review…', click: send('import-review') },
         { type: 'separator' },
         { label: 'Show Reply', accelerator: 'CmdOrCtrl+Alt+G', click: send('show-reply') },
