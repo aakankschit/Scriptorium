@@ -1131,7 +1131,7 @@ export interface JournalUse {
 export interface PreparedFormat {
   format: string
   to: string
-  documents: { path: string; role: string; args: string[]; output: string; own?: boolean }[]
+  documents: { path: string; role: string; args: string[]; output: string; own?: boolean; notes?: string[] }[]
   notes: string[]
   missing: string[]
 }

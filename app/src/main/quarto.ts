@@ -74,8 +74,7 @@ export interface QuartoOptions {
   python: () => Pick<PythonEnv, 'python' | 'activate'> | null
   /** Called before each render, to bring the shadow up to date. */
   prepare: () => Promise<void>
-  /** For a PDF set as a journal (`job.style`): makes the shadow ready for that format and says what to
-   * run. Some journals use the ordinary PDF for SI and return only notes for that document. */
+  /** Prepare a PDF layout. The paper's own PDF uses the ordinary render arguments and receives notes. */
   style?: (job: RenderJob) => Promise<PreparedStyle>
   /** The folder a PDF is kept in after its render, one for each format (`job.style`), the paper's own
    * included: every format writes the same file in the shadow, and each one's last PDF must outlive the
@@ -140,7 +139,7 @@ export function quartoRunner(options: QuartoOptions): Runner {
     const project = await readMeta(path.join(options.shadow, '_quarto.yml'))
     let args = quartoArgs(job, pdfNumbersSections(frontMatter(docText), project))
     let output = outputPath(options.shadow, job, project)
-    const prepared = job.format === 'pdf' && job.style && job.style !== PREPRINT && options.style ? await options.style(job) : null
+    const prepared = job.format === 'pdf' && options.style ? await options.style({ ...job, style: job.style || PREPRINT }) : null
     const styled = prepared && 'args' in prepared ? prepared : null
     if (styled) {
       args = ['render', job.doc, ...styled.args]
@@ -181,6 +180,6 @@ export function quartoRunner(options: QuartoOptions): Runner {
       await fs.copyFile(output, keep)
       return { code, output: keep, notes: prepared?.notes }
     }
-    return { code, output }
+    return { code, output, notes: prepared?.notes }
   }
 }

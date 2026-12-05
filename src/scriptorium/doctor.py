@@ -405,6 +405,12 @@ def run_checks(cfg: dict, rep: Report, python: bool = True) -> Report:
     rep.group = "paper"
     root = repo / (cfg.get("root") or find_root() or "manuscript.qmd")
     rep.check(root.exists(), f"root document {root.name}", f"root document {root} not found")
+    if root.is_file():
+        from .headings import preprint_heading_note
+        from .sends import documents
+        for doc in documents(cfg, repo, root):
+            if note := preprint_heading_note(repo, doc):
+                rep.note(note)
     wrong = journal_problem(cfg)
     if wrong:   # (a journal that is here is not a finding)
         rep.fix(wrong)

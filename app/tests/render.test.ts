@@ -42,7 +42,9 @@ function runner(): ReturnType<typeof quartoRunner> {
     env: envWithPath(process.env, bin),
     python: () => null,
     prepare: async () => {},
-    style: async (job) => ({ args: ['--to', 'jtest-pdf'], output: path.join(shadow, 'manuscript.pdf'), keep: path.join(kept(job), 'manuscript.pdf'), notes: ['The reference style prints notes.'] }),
+    style: async (job) => job.style === PREPRINT
+      ? { own: true, notes: ['This heading has a typed section number.'] }
+      : { args: ['--to', 'jtest-pdf'], output: path.join(shadow, 'manuscript.pdf'), keep: path.join(kept(job), 'manuscript.pdf'), notes: ['The reference style prints notes.'] },
     kept,
   })
 }
@@ -52,7 +54,7 @@ const render = (job: RenderJob): ReturnType<ReturnType<typeof quartoRunner>> => 
 describe('a PDF’s render', () => {
   it('keeps the paper’s own PDF by itself, so a journal’s render never stands in for it', async () => {
     const own = await render({ doc: 'manuscript.qmd', format: 'pdf' })
-    expect(own).toEqual({ code: 0, output: path.join(root, 'formats', 'paper-1234', 'preprint', 'manuscript.pdf') })
+    expect(own).toEqual({ code: 0, notes: ['This heading has a typed section number.'], output: path.join(root, 'formats', 'paper-1234', 'preprint', 'manuscript.pdf') })
     const journal = await render({ doc: 'manuscript.qmd', format: 'pdf', style: 'jtest-journal' })
     expect(journal).toEqual({ code: 0, notes: ['The reference style prints notes.'], output: path.join(root, 'formats', 'paper-1234', 'jtest-journal', 'manuscript.pdf') })
     // back to the paper's own format: its last PDF is its own, though the journal's was written over it in the shadow

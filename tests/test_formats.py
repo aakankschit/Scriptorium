@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tomllib
 import zipfile
 from pathlib import Path
@@ -16,7 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scriptorium import cli, config, formats, kit, scaffold, server
+from scriptorium import cli, config, doctor, formats, kit, respond, scaffold, server
 
 import journal_standins
 from conftest import git
@@ -285,12 +286,64 @@ def test_prepare_carries_the_papers_own_glyphs(paper):
                                "\\newunicodechar{℃}{\\textcelsius}  % added by the author\n"}]
 
 
+def test_journal_heading_prefixes():
+    pandoc = respond.pandoc_cmd()
+    if not pandoc:
+        pytest.skip("needs Quarto or pandoc")
+    source = """\
+# 1 *Introduction* {#sec-intro}
+## 1.1 Sampling
+## 1.2. Analysis
+### 2.3.4 Results
+# 8. Methods
+# 2026 update
+## 3D structures
+## 3 materials
+# 1.1 mismatch
+### 1..2 malformed
+## 1.2no-space
+## 1.2
+"""
+    result = subprocess.run([*pandoc, "--lua-filter", str(formats.SHARED / "early.lua"), "-t", "json"],
+                            input=source, capture_output=True, text=True, check=True)
+    headings = [block["c"] for block in json.loads(result.stdout)["blocks"]]
+    assert headings[0] == [1, ["sec-intro", [], []], [{"t": "Emph", "c": [{"t": "Str", "c": "Introduction"}]}]]
+    assert ["".join(word.get("c", " ") for word in words) for _, _, words in headings[1:]] == [
+        "Sampling", "Analysis", "Results", "Methods", "2026 update", "3D structures", "3 materials",
+        "1.1 mismatch", "1..2 malformed", "1.2no-space", "1.2",
+    ]
+
+
 def test_prepare_for_the_preprint_writes_nothing(paper):
     res = formats.prepare(paper, "preprint")
     assert res["written"] == [] and not (paper / "_extensions").exists()
     assert [d["args"] for d in res["documents"]] == [["--to", "pdf"], ["--to", "pdf"]]
     assert all(d["own"] for d in res["documents"])
     assert res["documents"][0]["output"] == "_output/manuscript.pdf"
+
+
+def test_preprint_warns_only_for_a_numbered_document_with_typed_numbers(paper):
+    q = paper / "_quarto.yml"
+    q.write_text("number-sections: true\nformat:\n  pdf:\n    number-sections: false\n")
+    intro = paper / "sections" / "_intro.qmd"
+    intro.write_text("## 1.1 Manual prefix\n")
+    assert formats.prepare(paper, "preprint")["notes"] == []
+
+    q.write_text("number-sections: false\nformat:\n  pdf:\n    number-sections: true\n")
+    prepared = formats.prepare(paper, "preprint")
+    note, = prepared["notes"]
+    assert "1.1 Manual prefix" in note and "Remove the typed section numbers" in note and "number-sections: false" in note
+    assert [doc["notes"] for doc in prepared["documents"]] == [[note], []]
+    report = doctor.run_checks(config.load(paper), doctor.Report(quiet=True), python=False)
+    assert {"group": "paper", "level": "note", "text": note} in report.items
+
+    root = paper / "manuscript.qmd"
+    root.write_text(root.read_text().replace("title: T", "number-sections: false"))
+    assert formats.prepare(paper, "preprint")["notes"] == []
+    root.write_text("{{< include sections/_intro.qmd >}}\n")
+    intro.write_text("# 2026 update\n## 3D structures\n# 1.1 Wrong depth\n## 1.2 Aside {.unnumbered}\n"
+                     "```python\n## 1.3 A Python comment\n```\n<!--\n## 1.4 Hidden\n-->\n")
+    assert formats.prepare(paper, "preprint")["notes"] == []
 
 
 def test_prepare_never_writes_through_a_link_into_the_paper(paper, tmp_path):
