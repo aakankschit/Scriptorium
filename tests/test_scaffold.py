@@ -287,9 +287,13 @@ def test_record_commit_keeps_numeric_shas_as_strings(tmp_path, monkeypatch, git_
 
 
 @needs_git
-def test_template_update_rpc_previews_dirty_paper_and_saves_version(tmp_path, monkeypatch, git_identity):
+@pytest.mark.parametrize("autocrlf", ["true", "false"])
+def test_template_update_rpc_previews_dirty_paper_and_saves_version(tmp_path, monkeypatch, git_identity, autocrlf):
     from scriptorium import server
 
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", autocrlf)
     tpl = make_template_repo(tmp_path)
     paper = tmp_path / "paper"
     assert new(paper, template=tpl, git=True) == 0
@@ -310,15 +314,19 @@ def test_template_update_rpc_previews_dirty_paper_and_saves_version(tmp_path, mo
     with pytest.raises(SystemExit, match="changed since"):
         server.template_apply(plan)
     edited = "An unsaved note from the editor.\n"
-    plan = server.template_preview({"original": True, "buffers": {"my-notes.md": edited}})
+    params = {"original": True, "buffers": {"my-notes.md": edited}}
+    plan = server.template_preview(params)
     assert (paper / "my-notes.md").read_text() == "A new edit\n"
-    (paper / "my-notes.md").write_text(edited)
+    with pytest.raises(SystemExit, match="changed since"):
+        server.template_apply(plan)  # the previewed buffer has not been saved yet
+    plan = server.template_preview(params)
+    (paper / "my-notes.md").write_text(edited, newline="\r\n")
     result = server.template_apply(plan)
     with pytest.raises(SystemExit, match="Preview the template update"):
         server.template_apply(plan)
     assert "AGENTS.md" in result["conflicts"] and (paper / "NEW.md").is_file()
     assert git(paper, "show", "HEAD:my-notes.md") == edited.strip()
-    assert git(paper, "show", "HEAD:AGENTS.md") == modified.decode().strip()
+    assert git(paper, "show", "HEAD:AGENTS.md") == modified.decode().replace("\r\n", "\n").strip()
 
 
 @pytest.mark.parametrize("legacy", [None, "wheel", "missing"])

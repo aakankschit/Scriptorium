@@ -18,10 +18,23 @@ from . import history, scaffold, versions
 class Plan:
     repo: Path
     tree: str
+    buffer_blobs: dict[str, set[str]]
     revision: str
     files: list[str]
     token: str
     starting_version: str | None
+
+    def matches(self, current: str) -> bool:
+        if not self.buffer_blobs:
+            return self.tree == current
+        before = history._entries(self.repo, self.tree)
+        after = history._entries(self.repo, current)
+        for path, blobs in self.buffer_blobs.items():
+            mode, _ = before.pop(path)
+            saved_mode, saved_blob = after.pop(path, (None, None))
+            if saved_mode != mode or saved_blob not in blobs:
+                return False
+        return before == after
 
     def check_paths(self, current: str) -> None:
         for path in self.files:
@@ -87,21 +100,31 @@ def preview(repo: Path, buffers: dict[str, str], starting_version: str | None = 
         copy = Path(temp) / repo.name
         history.git(repo, "clone", "--quiet", "--shared", "--no-checkout", str(repo), str(copy))
         history.git(copy, "read-tree", "--reset", "-u", tree)
+        buffer_blobs = {}
         if buffers:
             entries = history._entries(repo, tree)
             for path, content in buffers.items():
                 if entries.get(path, (None,))[0] not in ("100644", "100755") or not isinstance(content, str):
                     raise SystemExit(f"Save {path} before previewing the template update.")
-                (copy / path).write_bytes(content.encode("utf-8"))
+                data = content.encode("utf-8")
+                (copy / path).write_bytes(data)
+                # The editor previews text before Save All writes it. Both native line
+                # endings represent that text, even in papers with autocrlf disabled.
+                # Apply the original paper's Git clean filters to each representation.
+                lf = data.replace(b"\r\n", b"\n")
+                buffer_blobs[path] = {
+                    history.git(repo, "hash-object", "--path", path, "--stdin", input=value)
+                    for value in {data, lf, lf.replace(b"\n", b"\r\n")}
+                }
         history.git(copy, "-c", "user.name=Scriptorium", "-c", "user.email=preview@localhost",
                     "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}", "commit", "--allow-empty", "-qam", "Template preview")
-        approved = history.git(copy, "rev-parse", "HEAD^{tree}")
         merge(copy, None, starting_version)
         result = changes(copy)
         # The copy began with a Git tree. Any ignored file here was created by Copier.
         ignored = history.git(copy, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
         result["files"].extend(p for p in ignored.split("\0") if p)
-        plan = Plan(repo, approved, str(scaffold.read_answers(copy)["_commit"]), result["files"], uuid4().hex, starting_version)
+        plan = Plan(repo, tree, buffer_blobs, str(scaffold.read_answers(copy)["_commit"]),
+                    result["files"], uuid4().hex, starting_version)
         plan.check_paths(tree)
         _pending = plan
         return {**result, "token": plan.token}
@@ -113,16 +136,15 @@ def apply(repo: Path, token: str) -> dict:
     if not plan or plan.repo != repo or plan.token != token:
         raise SystemExit("Preview the template update again before applying it.")
     _pending = None
-    tree = plan.tree
     history._require(repo)
     current, skipped = history._snapshot(repo)
-    if skipped or current != tree:
+    if skipped or not plan.matches(current):
         raise SystemExit("The paper changed since the preview. Preview the update again.")
     plan.check_paths(current)
-    if history.git(repo, "rev-parse", "--verify", "HEAD^{tree}", check=False) != tree:
+    if history.git(repo, "rev-parse", "--verify", "HEAD^{tree}", check=False) != current:
         versions.save(repo, "Before updating the paper template")
     version = history.git(repo, "rev-parse", "--short", "HEAD")
-    if history.git(repo, "rev-parse", "HEAD^{tree}") != tree:
+    if history.git(repo, "rev-parse", "HEAD^{tree}") != current:
         raise SystemExit("The saved version differs from the preview. Preview the update again.")
     try:
         merge(repo, plan.revision, plan.starting_version)
