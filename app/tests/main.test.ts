@@ -362,7 +362,7 @@ describe('paths and watching', () => {
   })
 
   it('watches sources and the ledger, not outputs or tool folders', () => {
-    for (const yes of ['manuscript.qmd', 'sections/_a.qmd', 'references.bib', '_quarto.yml', 'reviews/2026-09-07_mobley/comments.json', 'code/figlib.py']) {
+    for (const yes of ['manuscript.qmd', 'sections/_a.qmd', 'references.bib', '_quarto.yml', 'reviews/2026-09-07_doe/comments.json', 'code/figlib.py']) {
       expect(isWatched(yes), yes).toBe(true)
     }
     for (const no of ['.git/index', '_output/manuscript.tex', '.scriptorium/preview/a.json', '.quarto/x.json', 'figures/a.png', 'sections/.#_a.qmd', 'sections/_a.qmd~', 'data/big.csv']) {

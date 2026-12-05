@@ -632,9 +632,9 @@ EDITS = {
         "conda:TACTICS",
         'root = "manuscript.qmd"\npython = "conda:TACTICS"   # made by uv sync\njournal = "rsc"\n\n[figures]\ndir = "figures"\n'),
     "a new key goes after the last top-level key": (
-        '# Settings.\nroot = "manuscript.qmd"\nreviews_dir = "reviews"\n\n# People.\n[coauthors.WJ]\nname = "Willem Jespers"\n',
+        '# Settings.\nroot = "manuscript.qmd"\nreviews_dir = "reviews"\n\n# People.\n[coauthors.JS]\nname = "John Smith"\n',
         "uv",
-        '# Settings.\nroot = "manuscript.qmd"\nreviews_dir = "reviews"\npython = "uv"\n\n# People.\n[coauthors.WJ]\nname = "Willem Jespers"\n'),
+        '# Settings.\nroot = "manuscript.qmd"\nreviews_dir = "reviews"\npython = "uv"\n\n# People.\n[coauthors.JS]\nname = "John Smith"\n'),
     "a file of tables only gets it above them, and above the comment on the first": (
         '# Scriptorium settings.\n\n# Where figures go.\n[figures]\ndir = "figures"\n',
         "uv",

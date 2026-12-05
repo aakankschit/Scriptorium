@@ -83,7 +83,7 @@ test.describe('figure cells and the paper’s Python', () => {
     await envStatus(page).click()
     await row(page, /conda paper-env/).click()
     await expect(row(page, /conda paper-env/)).toHaveAttribute('aria-checked', 'true')
-    expect(settings(paper)).toBe('root = "manuscript.qmd"\npython = "conda:paper-env"\n\n[coauthors.WJ]\nname = "Willem Jespers"\nemail = "wj@example.org"\n')
+    expect(settings(paper)).toBe('root = "manuscript.qmd"\npython = "conda:paper-env"\n\n[coauthors.JS]\nname = "John Smith"\nemail = "js@example.org"\n')
     await expect(envStatus(page)).toHaveText(/^Python 3\.\d+ · conda paper-env$/)
     await expect(dialog(page).locator('.env-current')).toContainText('Set for this paper: python = "conda:paper-env" in scriptorium.toml.')
     await expect(dialog(page).locator('.env-current')).toContainText('This is the conda environment paper-env.')
@@ -112,7 +112,7 @@ test.describe('figure cells and the paper’s Python', () => {
     // back to automatic: the key goes, and the paper's own environment is in use again
     await row(page, /^Automatic/).click()
     await expect(envStatus(page)).toHaveText(/^Python 3\.\d+ · \.venv \(uv\)$/)
-    expect(settings(paper)).toBe('root = "manuscript.qmd"\n\n[coauthors.WJ]\nname = "Willem Jespers"\nemail = "wj@example.org"\n')
+    expect(settings(paper)).toBe('root = "manuscript.qmd"\n\n[coauthors.JS]\nname = "John Smith"\nemail = "js@example.org"\n')
   })
 
   test('the fix can be run here: the exact command is shown first, and nothing runs before the say', async () => {

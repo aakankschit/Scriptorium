@@ -31,7 +31,7 @@ function hasLatexdiff(): boolean {
 
 /** The round's publish record, as its ledger has it on disk. */
 function published(paper: string): { doc?: { id: string }; shared?: Record<string, { email: string; role: string }> } {
-  const data = JSON.parse(readFileSync(path.join(paper, 'reviews/2026-10-02_jespers/comments.json'), 'utf8'))
+  const data = JSON.parse(readFileSync(path.join(paper, 'reviews/2026-10-02_smith/comments.json'), 'utf8'))
   return data.round.publish ?? {}
 }
 
@@ -76,8 +76,8 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
 
   test('nothing goes to Google until the Doc is asked for; then it holds the table', async () => {
     await open()
-    await expect(page.locator('.reply-start')).toContainText('No Google Doc for WJ1 yet')
-    await expect(facts()).toContainText('1 of 4 comments answered. No response yet: WJ1.01, WJ1.02, WJ1.03.')
+    await expect(page.locator('.reply-start')).toContainText('No Google Doc for JS1 yet')
+    await expect(facts()).toContainText('1 of 4 comments answered. No response yet: JS1.01, JS1.02, JS1.03.')
     await expect(status()).toHaveText('No Google Doc yet')
     await expect(page.locator('.status-reply')).toHaveCount(0)
     expect(googleState(running).files).toEqual({})
@@ -86,19 +86,19 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
 
     await makeDoc()
     const [doc] = googleDocs(running)
-    expect(doc.name).toBe('Responses to Willem Jespers, round 1 – A paper for testing')
+    expect(doc.name).toBe('Responses to John Smith, round 1 – A paper for testing')
     expect(doc.text).toContain('Cut, as suggested.')
     expect(doc.text).toContain('No response yet.')
     // the pane shows the Doc as Google has it
     await expect.poll(shown).toContain('Cut, as suggested.')
     await expect(facts()).toContainText('Not shared with anyone yet')
-    await expect(page.locator('.status-reply')).toContainText('WJ1 Doc: updated')
+    await expect(page.locator('.status-reply')).toContainText('JS1 Doc: updated')
     await expect(page.locator('.status-notice')).toContainText('Only you can open it')
     expect(googleState(running).perms).toEqual([])
     // the paper records it in its reviews folder, and nowhere else
     expect(gitStatus(paper).split('\n').map((l) => l.trim().split(/\s+/)[1]).sort()).toEqual([
-      'reviews/2026-10-02_jespers/comments.json',
-      'reviews/2026-10-02_jespers/comments.md',
+      'reviews/2026-10-02_smith/comments.json',
+      'reviews/2026-10-02_smith/comments.md',
       'reviews/sends.json',
     ])
     expect(published(paper).doc?.id).toBe(doc.id)
@@ -109,64 +109,64 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await open()
     const id = await makeDoc()
     const before = googleState(running).uploads
-    await page.locator('.comment-row', { hasText: 'WJ1.03' }).click()
-    await card('WJ1.03').locator('.card-response').fill('Reworded, and the figure now shows it.')
-    await card('WJ1.03').locator('.card-text').click() // leaving the box saves it
-    await card('WJ1.03').locator('.chip-button', { hasText: 'Applied' }).click()
+    await page.locator('.comment-row', { hasText: 'JS1.03' }).click()
+    await card('JS1.03').locator('.card-response').fill('Reworded, and the figure now shows it.')
+    await card('JS1.03').locator('.card-text').click() // leaving the box saves it
+    await card('JS1.03').locator('.chip-button', { hasText: 'Applied' }).click()
     await expect.poll(docText, { timeout: 30_000 }).toContain('Reworded, and the figure now shows it.')
     await expect(status()).toContainText('Up to date')
     // the same Doc, and the response and the status went up together
     expect(googleDocs(running).map((d) => d.id)).toEqual([id])
     expect(googleState(running).uploads).toBe(before + 1)
     await expect.poll(shown).toContain('Reworded, and the figure now shows it.')
-    await expect(facts()).toContainText('2 of 4 comments answered. No response yet: WJ1.01, WJ1.02.')
+    await expect(facts()).toContainText('2 of 4 comments answered. No response yet: JS1.01, JS1.02.')
     await shot(running, '22-reply-updated')
 
     // an answer recorded outside the app (by Claude, or in a terminal) goes the same way
-    answer('WJ1.02', 'Answered from the terminal.')
+    answer('JS1.02', 'Answered from the terminal.')
     await expect.poll(docText, { timeout: 30_000 }).toContain('Answered from the terminal.')
     await expect.poll(shown).toContain('Answered from the terminal.')
     // a comment still open is named even though it has an answer
-    await expect(facts()).toContainText('No response yet: WJ1.01. Answered but still open: WJ1.02.')
-    await facts().locator('.link', { hasText: 'WJ1.01' }).click()
-    await expect(card('WJ1.01')).toHaveClass(/selected/)
+    await expect(facts()).toContainText('No response yet: JS1.01. Answered but still open: JS1.02.')
+    await facts().locator('.link', { hasText: 'JS1.01' }).click()
+    await expect(card('JS1.01')).toHaveClass(/selected/)
   })
 
   test('the responses are written in the Reply pane, and the Doc follows them', async () => {
     await open()
     // before there is a Doc, every row is there to write in
-    const rows = page.locator('.reply-edit .reply-row[data-row^="WJ1"]')
+    const rows = page.locator('.reply-edit .reply-row[data-row^="JS1"]')
     await expect(rows).toHaveCount(4)
-    await expect(row('WJ1.04').getByLabel('Response to WJ1.04')).toHaveValue('Cut, as suggested.')
-    await expect(row('WJ1.04').getByLabel('Status of WJ1.04')).toHaveValue('applied')
-    await expect(row('WJ1.03')).toContainText('Comment number 3 from the reviewer.')
-    await row('WJ1.02').getByLabel('Response to WJ1.02').fill('Moved up, beside the claim it supports.')
-    await row('WJ1.02').locator('.reply-comment').click() // leaving the box saves it
-    await expect.poll(() => ledgerEntry(paper, 'WJ1.02').response).toBe('Moved up, beside the claim it supports.')
+    await expect(row('JS1.04').getByLabel('Response to JS1.04')).toHaveValue('Cut, as suggested.')
+    await expect(row('JS1.04').getByLabel('Status of JS1.04')).toHaveValue('applied')
+    await expect(row('JS1.03')).toContainText('Comment number 3 from the reviewer.')
+    await row('JS1.02').getByLabel('Response to JS1.02').fill('Moved up, beside the claim it supports.')
+    await row('JS1.02').locator('.reply-comment').click() // leaving the box saves it
+    await expect.poll(() => ledgerEntry(paper, 'JS1.02').response).toBe('Moved up, beside the claim it supports.')
     expect(googleState(running).files).toEqual({}) // and nothing has gone to Google
     await shot(running, '27-reply-write')
 
     await makeDoc()
     expect(docText()).toContain('Moved up, beside the claim it supports.')
     // the rows are in the order the Doc has them
-    const inDoc = [...new Set([...docText().matchAll(/WJ1\.0\d/g)].map((m) => m[0]))]
+    const inDoc = [...new Set([...docText().matchAll(/JS1\.0\d/g)].map((m) => m[0]))]
     expect(await rows.evaluateAll((all) => all.map((r) => r.getAttribute('data-row')))).toEqual(inDoc)
     await expect(page.locator('.reply-note')).toContainText('an edit made in Google Docs itself would be lost')
 
     // with the Doc made, a response and a status changed here go up by themselves, in one update
     const before = googleState(running).uploads
-    await row('WJ1.03').getByLabel('Response to WJ1.03').fill('Counted: six of six.')
-    await row('WJ1.03').locator('.reply-comment').click()
-    await row('WJ1.03').getByLabel('Status of WJ1.03').selectOption('applied')
+    await row('JS1.03').getByLabel('Response to JS1.03').fill('Counted: six of six.')
+    await row('JS1.03').locator('.reply-comment').click()
+    await row('JS1.03').getByLabel('Status of JS1.03').selectOption('applied')
     await expect.poll(docText, { timeout: 30_000 }).toContain('Counted: six of six.')
     await expect(status()).toContainText('Up to date')
-    expect(ledgerEntry(paper, 'WJ1.03').status).toBe('applied')
+    expect(ledgerEntry(paper, 'JS1.03').status).toBe('applied')
     expect(googleState(running).uploads).toBe(before + 1)
-    await expect(facts()).toContainText('3 of 4 comments answered. No response yet: WJ1.01.')
+    await expect(facts()).toContainText('3 of 4 comments answered. No response yet: JS1.01.')
     // the card beside the text has the same words: there is one response, shown in two places
-    await row('WJ1.03').locator('.card-id').click()
-    await expect(card('WJ1.03')).toHaveClass(/selected/)
-    await expect(card('WJ1.03').locator('.card-response')).toHaveValue('Counted: six of six.')
+    await row('JS1.03').locator('.card-id').click()
+    await expect(card('JS1.03')).toHaveClass(/selected/)
+    await expect(card('JS1.03').locator('.card-response')).toHaveValue('Counted: six of six.')
     // and the Doc as Google has it is one click away
     await expect.poll(shown).toContain('Counted: six of six.')
   })
@@ -182,43 +182,43 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
       comments: { [id]: [googleComment('k1', 'Was it cut from the SI too?', 'Cut, as suggested.'), googleComment('k2', 'Thanks, this is clear.')] },
     })
     await page.getByRole('button', { name: 'Read the Doc and its comments from Google again' }).click()
-    await expect(facts()).toContainText('2 open comments in the Doc: on WJ1.04, and on the reply as a whole.')
-    const thread = row('WJ1.04').locator('.thread[data-thread="k1"]')
+    await expect(facts()).toContainText('2 open comments in the Doc: on JS1.04, and on the reply as a whole.')
+    const thread = row('JS1.04').locator('.thread[data-thread="k1"]')
     const whole = page.locator('.reply-whole .thread[data-thread="k2"]')
-    await facts().locator('.reply-threads .link', { hasText: 'WJ1.04' }).click()
-    await expect(thread.locator('.thread-head')).toContainText('Willem Jespers')
+    await facts().locator('.reply-threads .link', { hasText: 'JS1.04' }).click()
+    await expect(thread.locator('.thread-head')).toContainText('John Smith')
     await expect(thread.locator('.card-quote')).toHaveText('Cut, as suggested.')
     await expect(thread.locator('.thread-text')).toHaveText('Was it cut from the SI too?')
     await expect(whole.locator('.thread-text')).toHaveText('Thanks, this is clear.')
     await shot(running, '28-reply-comments')
 
     // a reply goes to the Doc, and so does resolving
-    await thread.getByLabel('Reply to Willem Jespers’s comment').fill('Yes, from both.')
+    await thread.getByLabel('Reply to John Smith’s comment').fill('Yes, from both.')
     await thread.getByRole('button', { name: 'Reply', exact: true }).click()
     await expect(thread.locator('.thread-reply')).toHaveText('You: Yes, from both.')
-    await expect(thread.getByLabel('Reply to Willem Jespers’s comment')).toHaveValue('')
+    await expect(thread.getByLabel('Reply to John Smith’s comment')).toHaveValue('')
     expect(held()[0].replies.map((r) => [r.content, r.action ?? null])).toEqual([['Yes, from both.', null]])
     await whole.getByRole('button', { name: 'Resolve' }).click()
     await expect(whole).toHaveClass(/resolved/)
     await expect(whole).toContainText('You resolved it.')
     expect(held()[1].resolved).toBe(true)
-    await expect(facts()).toContainText('1 open comment in the Doc: on WJ1.04.')
+    await expect(facts()).toContainText('1 open comment in the Doc: on JS1.04.')
     await whole.getByRole('button', { name: 'Reopen' }).click()
     await expect(whole).not.toHaveClass(/resolved/)
     expect(held()[1].resolved).toBe(false)
 
     // a comment of one's own, about a row: Google has no place in the text for it, so its words say which row
-    const mine = row('WJ1.01')
+    const mine = row('JS1.01')
     await mine.getByRole('button', { name: 'Comment in the Doc' }).click()
-    await mine.getByLabel('Comment on WJ1.01 in the Doc').fill('Is the 2020 paper the right one to cite?')
-    await expect(mine.locator('.thread-hint')).toContainText('starting “WJ1.01:”')
+    await mine.getByLabel('Comment on JS1.01 in the Doc').fill('Is the 2020 paper the right one to cite?')
+    await expect(mine.locator('.thread-hint')).toContainText('starting “JS1.01:”')
     await mine.getByRole('button', { name: 'Post to the Doc' }).click()
     await expect(mine.locator('.thread-text')).toHaveText('Is the 2020 paper the right one to cite?')
     await expect(mine.locator('.thread-head')).toContainText('You')
-    expect(held()[2].content).toBe('WJ1.01: Is the 2020 paper the right one to cite?')
+    expect(held()[2].content).toBe('JS1.01: Is the 2020 paper the right one to cite?')
 
     // an answer changes, and the Doc's text is replaced: the comments are still there, under their rows
-    answer('WJ1.02', 'Answered after the comments.')
+    answer('JS1.02', 'Answered after the comments.')
     await expect.poll(docText, { timeout: 30_000 }).toContain('Answered after the comments.')
     await expect(status()).toContainText('Up to date')
     await expect(thread.locator('.thread-text')).toHaveText('Was it cut from the SI too?')
@@ -236,12 +236,12 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     // the reply and the assistant are side by side: neither covers the other
     await expect(page.locator('.reply-edit')).toBeVisible()
     await expect(page.locator('.assistant .chat-box textarea')).toBeVisible()
-    await row('WJ1.03').getByRole('button', { name: 'Draft with Claude' }).click()
-    await expect(page.locator('.said.user .said-text')).toContainText('Draft my response to review comment WJ1.03:')
+    await row('JS1.03').getByRole('button', { name: 'Draft with Claude' }).click()
+    await expect(page.locator('.said.user .said-text')).toContainText('Draft my response to review comment JS1.03:')
     await expect(page.locator('.said.user .said-text')).toContainText('only when I agree.')
     // the comment goes along as what the message is about, and the reply is still there to read
-    await expect(page.locator('.chat-items .said.claude').last().locator('pre')).toContainText('comment: WJ1.03')
-    await expect(row('WJ1.03').getByLabel('Response to WJ1.03')).toBeVisible()
+    await expect(page.locator('.chat-items .said.claude').last().locator('pre')).toContainText('comment: JS1.03')
+    await expect(row('JS1.03').getByLabel('Response to JS1.03')).toBeVisible()
     await shot(running, '30-reply-beside-assistant')
   })
 
@@ -249,7 +249,7 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await open()
     await makeDoc()
     await page.locator('.reply-facts .reply-auto input').uncheck()
-    answer('WJ1.02', 'Held back for now.')
+    answer('JS1.02', 'Held back for now.')
     await expect(banner()).toContainText('The Doc is behind your answers.')
     await expect(status()).toHaveText('Behind your answers')
     await page.waitForTimeout(4000) // longer than an automatic update takes to start
@@ -269,10 +269,10 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await page.getByRole('button', { name: 'Share…' }).click()
     const dialog = page.locator('.dialog')
     await expect(dialog.locator('.access')).toContainText('lead@example.org') // from Google: the owner
-    await dialog.locator('.suggestions button', { hasText: 'Willem Jespers' }).click()
+    await dialog.locator('.suggestions button', { hasText: 'John Smith' }).click()
     await dialog.locator('#share-emails').fill('second@example.org nobody')
     await dialog.locator('#share-emails').press('Enter')
-    await expect(dialog.locator('.chip')).toHaveText(['wj@example.org', 'second@example.org'])
+    await expect(dialog.locator('.chip')).toHaveText(['js@example.org', 'second@example.org'])
     await expect(dialog.locator('.dialog-error')).toContainText('nobody is not an email address')
     await expect(dialog.locator('#share-emails')).toHaveValue('nobody')
     expect(googleState(running).perms).toEqual([])
@@ -284,12 +284,12 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await expect(dialog).toHaveCount(0)
 
     expect(googleState(running).perms.map((p) => [p.file, p.emailAddress, p.role, p.message, p.notify])).toEqual([
-      [id, 'wj@example.org', 'reader', 'Here are my answers.', 'true'],
+      [id, 'js@example.org', 'reader', 'Here are my answers.', 'true'],
       [id, 'second@example.org', 'reader', 'Here are my answers.', 'true'],
     ])
-    await expect(facts()).toContainText('Shared with wj@example.org (can view), second@example.org (can view).')
+    await expect(facts()).toContainText('Shared with js@example.org (can view), second@example.org (can view).')
     await expect(page.locator('.status-notice')).toContainText('Shared with 2 people.')
-    expect(Object.keys(published(paper).shared ?? {}).sort()).toEqual(['WJ', 'second@example.org'])
+    expect(Object.keys(published(paper).shared ?? {}).sort()).toEqual(['JS', 'second@example.org'])
     // next time, the dialog lists them and no longer suggests the one already there
     await page.getByRole('button', { name: 'Share…' }).click()
     await expect(dialog.locator('.access-row')).toHaveCount(3)
@@ -302,7 +302,7 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await open()
     await makeDoc()
     googleControl(running, { fail: 'expired' })
-    answer('WJ1.02', 'Answered while signed out.')
+    answer('JS1.02', 'Answered while signed out.')
     await expect(banner()).toContainText('Your Google sign-in has expired', { timeout: 30_000 })
     await expect(status()).toHaveText('Sign in to Google to update the Doc')
     await expect(page.locator('.status-reply')).toHaveAttribute('data-tone', 'failed')
@@ -320,7 +320,7 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await open('out')
     await expect(page.locator('.reply-start')).toContainText('Sign in to Google to keep the reply in a Google Doc.')
     await page.getByRole('button', { name: 'Sign in to Google' }).click()
-    await expect(page.locator('.reply-start')).toContainText('No Google Doc for WJ1 yet', { timeout: 30_000 })
+    await expect(page.locator('.reply-start')).toContainText('No Google Doc for JS1 yet', { timeout: 30_000 })
     await expect(page.locator('.status-notice')).toContainText('Signed in to Google as lead@example.org.')
     await makeDoc()
     expect(docText()).toContain('Cut, as suggested.')
@@ -330,7 +330,7 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await open()
     const first = await makeDoc()
     googleControl(running, { trash: [first] })
-    answer('WJ1.02', 'Written after the Doc was binned.')
+    answer('JS1.02', 'Written after the Doc was binned.')
     await expect(banner()).toContainText('was deleted in Drive', { timeout: 30_000 })
     expect(googleDocs(running)).toEqual([])
     await banner().locator('button', { hasText: 'Make a new Doc' }).click()
@@ -346,7 +346,7 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await open()
     await makeDoc()
     googleControl(running, { fail: 'offline' })
-    answer('WJ1.02', 'Written while offline.')
+    answer('JS1.02', 'Written while offline.')
     await expect(banner()).toContainText('Google could not be reached', { timeout: 30_000 })
     await expect(status()).toContainText('Could not reach Google')
     googleControl(running, {})
@@ -361,7 +361,7 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await open('in', true)
     await expect(facts()).toContainText('No diff yet. Without one the reviewer cannot see where each change was made.')
     await page.getByRole('radio', { name: 'Diff' }).click()
-    await expect(page.locator('.reply-start')).toContainText('No diff for WJ1 yet.')
+    await expect(page.locator('.reply-start')).toContainText('No diff for JS1 yet.')
     await page.locator('.reply-start').getByRole('button', { name: 'Build the diff' }).click()
     await expect(facts()).toContainText('Building the diff…')
     await expect(facts()).toContainText('Diff built', { timeout: 400_000 })
@@ -370,14 +370,14 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     // the PDF is in the round's folder and the ledger knows where each comment is in it;
     // the paper's own rendered files (a tracked manuscript.tex among them) are as they were
     expect(gitStatus(paper).split('\n').map((l) => l.trim().split(/\s+/)[1]).sort()).toEqual([
-      'reviews/2026-10-02_jespers/comments.json',
-      'reviews/2026-10-02_jespers/comments.md',
-      'reviews/2026-10-02_jespers/diff.pdf',
+      'reviews/2026-10-02_smith/comments.json',
+      'reviews/2026-10-02_smith/comments.md',
+      'reviews/2026-10-02_smith/diff.pdf',
     ])
-    expect((ledgerEntry(paper, 'WJ1.03').diff as { page: number }).page).toBeGreaterThan(0)
+    expect((ledgerEntry(paper, 'JS1.03').diff as { page: number }).page).toBeGreaterThan(0)
     // the version the reviewer read was rendered with the paper's own settings (its citation is resolved),
     // so the diff shows the edits and not a difference in how the two versions were rendered
-    const read = JSON.parse(readFileSync(path.join(paper, 'reviews/2026-10-02_jespers/comments.json'), 'utf8')).round.sent
+    const read = JSON.parse(readFileSync(path.join(paper, 'reviews/2026-10-02_smith/comments.json'), 'utf8')).round.sent
     const old = readFileSync(path.join(paper, '.scriptorium/tex', read, 'manuscript.tex'), 'utf8')
     expect(old).toContain('held on every library')
     expect(old).not.toContain('@smith2020')
@@ -389,13 +389,13 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
     await page.getByRole('radio', { name: 'Write' }).click()
     await makeDoc()
     const files = Object.values(googleState(running).files)
-    expect(files.filter((f) => f.mimeType === 'application/pdf').map((f) => f.name)).toEqual(['A paper for testing – diff for WJ1.pdf'])
+    expect(files.filter((f) => f.mimeType === 'application/pdf').map((f) => f.name)).toEqual(['A paper for testing – diff for JS1.pdf'])
     expect(docText()).toContain('the diff PDF')
     expect(docText()).toMatch(/diff p\.\s\d+, l\.\s\d+/) // pandoc ties "p." to its number with a no-break space
     await expect(facts()).toContainText('linked from the Doc.')
 
     // a status changes: the diff's margin colours are old, and updating it is quick (nothing is rendered again)
-    execFileSync('scriptorium', ['ledger', 'set', 'WJ1.03', '--status', 'applied', '--response', 'Counted.'], { cwd: paper })
+    execFileSync('scriptorium', ['ledger', 'set', 'JS1.03', '--status', 'applied', '--response', 'Counted.'], { cwd: paper })
     await expect(facts()).toContainText('Statuses have changed since the diff was built')
     const uploads = googleState(running).uploads
     await facts().getByRole('button', { name: 'Update the diff' }).click()
@@ -407,10 +407,10 @@ test.describe('the reply to a round, kept in a Google Doc', () => {
 
   test('a round that records no version read says why it has no diff', async () => {
     await open()
-    await expect(facts()).toContainText('No diff can be built: WJ1 does not record which version the reviewer read.')
+    await expect(facts()).toContainText('No diff can be built: JS1 does not record which version the reviewer read.')
     await expect(facts().getByRole('button', { name: /diff/ })).toHaveCount(0)
     await page.getByRole('radio', { name: 'Diff' }).click()
-    await expect(page.locator('.reply-start')).toContainText('scriptorium diff WJ1 --since COMMIT')
+    await expect(page.locator('.reply-start')).toContainText('scriptorium diff JS1 --since COMMIT')
   })
 
   test('the Doc opens in the browser, and the paper stays one click away', async () => {

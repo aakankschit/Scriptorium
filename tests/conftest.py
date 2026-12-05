@@ -88,9 +88,9 @@ def e2e_env(kernel_python: str) -> dict:
 AUTHORS = """\
 author:
   - name: Lead Author
-  - name: Willem Jespers
-    email: wj@example.org
-  - name: David L. Mobley
+  - name: John Smith
+    email: js@example.org
+  - name: Jane Doe
   - name: Pat Coauthor
 """
 INTRO = "# Introduction {#sec-intro}\n\nAdaptive selection recovers more top compounds than legacy selection.\n" \

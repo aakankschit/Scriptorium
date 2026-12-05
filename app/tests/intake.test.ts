@@ -7,15 +7,15 @@ import {
 
 const inspected: ReviewInspect = {
   source: 'pdf', files: ['/tmp/returned.pdf'], pages: 5, annotations: 3, comments: 3, suggestions: 0,
-  authors: ['Willem Jespers'], diff_pdf: false, commit: '1234567890', dirty: false, commit_known: true,
-  sent: { id: '2026-11-15', to: ['WJ'] },
-  coauthors: [{ initials: 'WJ', name: 'Willem Jespers', email: null }, { initials: 'DM', name: 'David L. Mobley', email: 'dm@example.org' }],
-  suggested: { from_initials: 'WJ', reviewer: 'Willem Jespers', initials: 'WJ', round: 1, prefix: 'WJ1', folder: '2026-11-28_jespers', received: '2026-11-28', exists: false },
+  authors: ['John Smith'], diff_pdf: false, commit: '1234567890', dirty: false, commit_known: true,
+  sent: { id: '2026-11-15', to: ['JS'] },
+  coauthors: [{ initials: 'JS', name: 'John Smith', email: null }, { initials: 'JD', name: 'Jane Doe', email: 'jd@example.org' }],
+  suggested: { from_initials: 'JS', reviewer: 'John Smith', initials: 'JS', round: 1, prefix: 'JS1', folder: '2026-11-28_smith', received: '2026-11-28', exists: false },
 }
 
 const prior: ReviewRound = {
-  prefix: 'DM2', reviewer: 'David L. Mobley', round: 2, received: '2026-11-28', source: 'docx',
-  folder: '2026-11-28_mobley', total: 1, counts: { open: 1 }, open: 1,
+  prefix: 'JD2', reviewer: 'Jane Doe', round: 2, received: '2026-11-28', source: 'docx',
+  folder: '2026-11-28_doe', total: 1, counts: { open: 1 }, open: 1,
 }
 
 describe('review paths', () => {
@@ -24,7 +24,7 @@ describe('review paths', () => {
       '/tmp/a copy.pdf', '/tmp/comments, revised.docx', '/tmp/supplement.docx',
     ])
     expect(splitReviewPaths(', , \n ')).toEqual([])
-    expect(splitReviewPaths("/tmp/Jespers's PDF.pdf")).toEqual(["/tmp/Jespers's PDF.pdf"])
+    expect(splitReviewPaths("/tmp/Smith's PDF.pdf")).toEqual(["/tmp/Smith's PDF.pdf"])
   })
 
   it('round-trips paths from the native chooser and preserves hyphens and backslashes', () => {
@@ -36,14 +36,14 @@ describe('review paths', () => {
 
 describe('review fields', () => {
   it('starts with the detected reviewer and fills both fields when a coauthor is selected', () => {
-    expect(reviewFields(inspected, {})).toEqual({ coauthor: 'WJ', reviewer: 'Willem Jespers', initials: 'WJ', round: '' })
-    const edits = editReviewFields(inspected, {}, 'coauthor', 'DM')
+    expect(reviewFields(inspected, {})).toEqual({ coauthor: 'JS', reviewer: 'John Smith', initials: 'JS', round: '' })
+    const edits = editReviewFields(inspected, {}, 'coauthor', 'JD')
     const fields = reviewFields(inspected, edits)
-    expect(fields).toEqual({ coauthor: 'DM', reviewer: 'David L. Mobley', initials: 'DM', round: '' })
+    expect(fields).toEqual({ coauthor: 'JD', reviewer: 'Jane Doe', initials: 'JD', round: '' })
     const target = reviewTarget(inspected, fields, [prior])
-    expect(target).toMatchObject({ prefix: 'DM3', folder: '2026-11-28_mobley-r3', exists: false, valid: true })
+    expect(target).toMatchObject({ prefix: 'JD3', folder: '2026-11-28_doe-r3', exists: false, valid: true })
     expect(reviewIntakePayload(inspected, fields, target.round, false)).toEqual({
-      paths: inspected.files, from_: 'DM', reviewer: 'David L. Mobley', initials: 'DM', round: 3, force: false,
+      paths: inspected.files, from_: 'JD', reviewer: 'Jane Doe', initials: 'JD', round: 3, force: false,
     })
   })
 
@@ -60,12 +60,12 @@ describe('review fields', () => {
   })
 
   it('uses the existing folder when the intended prefix is already in the ledger', () => {
-    const fields = { coauthor: 'DM', reviewer: 'David Mobley', initials: 'DM', round: '2' }
+    const fields = { coauthor: 'JD', reviewer: 'Jane Doe', initials: 'JD', round: '2' }
     expect(reviewTarget(inspected, fields, [{ ...prior, folder: 'earlier-round' }])).toMatchObject({
-      prefix: 'DM2', folder: 'earlier-round', exists: true,
+      prefix: 'JD2', folder: 'earlier-round', exists: true,
     })
     const imported = { ...inspected, suggested: { ...inspected.suggested, exists: true } }
-    expect(reviewTarget(imported, reviewFields(imported, {}), [])).toMatchObject({ prefix: 'WJ1', exists: true })
+    expect(reviewTarget(imported, reviewFields(imported, {}), [])).toMatchObject({ prefix: 'JS1', exists: true })
   })
 })
 
@@ -76,7 +76,7 @@ describe('review summaries', () => {
     expect(inspectionSummary({ ...inspected, source: 'docx', files: ['ms.docx', 'SI.docx'], pages: null, comments: 1, suggestions: 2 })).toBe(
       'Word · 2 files · 1 comment · 2 suggestions',
     )
-    expect(inspectionVersion(inspected)).toBe('Matched draft 1234567 sent to WJ.')
+    expect(inspectionVersion(inspected)).toBe('Matched draft 1234567 sent to JS.')
     expect(inspectionVersion({ ...inspected, commit: null })).toMatch(/No send stamp found .+ against your current files/)
     expect(inspectionVersion({ ...inspected, commit_known: false })).toContain('missing from this paper’s history')
     expect(inspectionVersion({ ...inspected, dirty: true })).toContain('against your current files')
@@ -84,12 +84,12 @@ describe('review summaries', () => {
 
   it('formats an import notice with the number placed and the outstanding checks', () => {
     const imported: ReviewIntakeResult = {
-      prefix: 'WJ1', folder: '2026-11-28_jespers', reviewer: 'Willem Jespers', initials: 'WJ', round: 1,
+      prefix: 'JS1', folder: '2026-11-28_smith', reviewer: 'John Smith', initials: 'JS', round: 1,
       source: 'pdf', total: 3, anchored: 3, needs_review: 0, duplicates: 0, diff_pdf: false, sent: null, output: '',
     }
-    expect(intakeNotice(imported)).toBe('Imported 3 comments as WJ1 (3 anchored).')
+    expect(intakeNotice(imported)).toBe('Imported 3 comments as JS1 (3 anchored).')
     expect(intakeNotice({ ...imported, anchored: 1, needs_review: 1, duplicates: 1 })).toBe(
-      'Imported 3 comments as WJ1 (1 anchored, 1 need a location check, 1 duplicate).',
+      'Imported 3 comments as JS1 (1 anchored, 1 need a location check, 1 duplicate).',
     )
   })
 })

@@ -61,7 +61,7 @@ def text(path: Path | bytes) -> str:
 class Reviewer:
     """Open a .docx, mark it up as a coauthor would, save it under a new name."""
 
-    def __init__(self, src: Path | bytes, author: str = "Willem Jespers", date: str = "2026-11-07T09:30:00Z"):
+    def __init__(self, src: Path | bytes, author: str = "John Smith", date: str = "2026-11-07T09:30:00Z"):
         raw = src if isinstance(src, bytes) else Path(src).read_bytes()
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             self.parts = {i.filename: z.read(i.filename) for i in z.infolist()}

@@ -37,11 +37,11 @@ def edit_and_commit(repo: Path, old: str, new: str, path: str = "sections/_intro
 
 def test_a_send_is_stamped_kept_tagged_and_committed(paper, fake_tex, capsys):
     head = git(paper, "rev-parse", "HEAD")
-    assert send("--to", "wj,DM", "-m", "first full draft") == 0
+    assert send("--to", "js,JD", "-m", "first full draft") == 0
     out = capsys.readouterr().out
     (s,) = registry(paper)
-    assert (s["id"], s["tag"], s["commit"], s["to"]) == (TODAY, f"sent/{TODAY}", head, ["WJ", "DM"])
-    assert s["names"] == {"WJ": "Willem Jespers", "DM": "David L. Mobley"} and s["note"] == "first full draft"
+    assert (s["id"], s["tag"], s["commit"], s["to"]) == (TODAY, f"sent/{TODAY}", head, ["JS", "JD"])
+    assert s["names"] == {"JS": "John Smith", "JD": "Jane Doe"} and s["note"] == "first full draft"
     assert s["diffs"] == {} and "the first version they get" in out
 
     folder = paper / "reviews" / s["dir"]
@@ -51,65 +51,65 @@ def test_a_send_is_stamped_kept_tagged_and_committed(paper, fake_tex, capsys):
     doc = pymupdf.open(folder / s["pdf"])
     assert doc.page_count == 2 and s["documents"]["manuscript"]["pages"] == [1, 1] \
         and s["documents"]["SI"]["pages"] == [2, 2]
-    stamp = f"scriptorium build {head[:10]} {TODAY} for WJ, DM"
+    stamp = f"scriptorium build {head[:10]} {TODAY} for JS, JD"
     assert all(stamp in p.get_text() for p in doc), "every page carries the stamp"
     assert [t[1] for t in doc.get_toc() if t[0] == 1] == ["Manuscript", "Supporting Information"]
     assert "Adaptive selection" in (folder / "manuscript.tex").read_text()
 
-    assert "Willem Jespers" in git(paper, "tag", "-l", "--format=%(contents)", f"sent/{TODAY}")
+    assert "John Smith" in git(paper, "tag", "-l", "--format=%(contents)", f"sent/{TODAY}")
     assert git(paper, "rev-parse", f"sent/{TODAY}^{{commit}}") == head
-    assert git(paper, "log", "-1", "--format=%s") == f"Send {TODAY} to WJ, DM"
+    assert git(paper, "log", "-1", "--format=%s") == f"Send {TODAY} to JS, JD"
     assert git(paper, "status", "--porcelain") == "", "the record is committed; nothing else is touched"
 
 
 def test_each_recipient_is_diffed_against_the_version_they_last_had(paper, fake_tex, capsys):
-    assert send("--to", "WJ,DM") == 0
+    assert send("--to", "JS,JD") == 0
     first = registry(paper)[0]
     edit_and_commit(paper, "more top compounds", "many more top compounds")
-    assert send("--to", "WJ") == 0
+    assert send("--to", "JS") == 0
     second = registry(paper)[1]
     assert second["id"] == f"{TODAY}-2" and second["tag"] == f"sent/{TODAY}-2"
-    assert set(second["diffs"]) == {"WJ"} and second["diffs"]["WJ"]["since"] == first["id"]
+    assert set(second["diffs"]) == {"JS"} and second["diffs"]["JS"]["since"] == first["id"]
     assert len(fake_tex) == 2, "one latexdiff per document"
     assert {b["old_path"] for b in fake_tex} == {paper / "reviews" / first["dir"] / f"{s}.tex" for s in ("manuscript", "SI")}
     assert "many more" in fake_tex[0]["new"] and "many more" not in fake_tex[0]["old"]
-    assert (paper / "reviews" / second["dir"] / f"my-paper-{TODAY}-2-diff-for-WJ.pdf").exists()
+    assert (paper / "reviews" / second["dir"] / f"my-paper-{TODAY}-2-diff-for-JS.pdf").exists()
 
     fake_tex.clear()
     edit_and_commit(paper, "random sample", "small random sample", "sections/si/_extra.qmd")
-    assert send("--to", "WJ,DM,XY") == 0
+    assert send("--to", "JS,JD,XY") == 0
     out = capsys.readouterr().out
     third = registry(paper)[2]
-    assert {k: v["since"] for k, v in third["diffs"].items()} == {"WJ": second["id"], "DM": first["id"]}
+    assert {k: v["since"] for k, v in third["diffs"].items()} == {"JS": second["id"], "JD": first["id"]}
     assert "XY (Xavier Young): the first version they get" in out
-    assert len(fake_tex) == 4, "WJ and DM last had different versions: a diff each, per document"
-    si_for_dm = next(b for b in fake_tex if b["name"] == "diff-SI" and first["dir"] in b["old_path"].as_posix())
-    assert "small random" in si_for_dm["new"] and "small random" not in si_for_dm["old"]
-    pdf = pymupdf.open(paper / "reviews" / third["dir"] / third["diffs"]["DM"]["pdf"])
+    assert len(fake_tex) == 4, "JS and JD last had different versions: a diff each, per document"
+    si_for_jd = next(b for b in fake_tex if b["name"] == "diff-SI" and first["dir"] in b["old_path"].as_posix())
+    assert "small random" in si_for_jd["new"] and "small random" not in si_for_jd["old"]
+    pdf = pymupdf.open(paper / "reviews" / third["dir"] / third["diffs"]["JD"]["pdf"])
     assert pdf.page_count == 2 and "the version you last read" in pdf[0].get_text()
 
 
 def test_recipients_who_last_had_the_same_version_share_one_diff(paper, fake_tex):
-    assert send("--to", "WJ,DM") == 0
+    assert send("--to", "JS,JD") == 0
     edit_and_commit(paper, "more top", "more of the top")
-    assert send("--to", "WJ,DM") == 0
+    assert send("--to", "JS,JD") == 0
     s = registry(paper)[1]
     assert len(fake_tex) == 2, "built once for both"
     folder = paper / "reviews" / s["dir"]
-    a, b = (folder / s["diffs"][i]["pdf"] for i in ("WJ", "DM"))
+    a, b = (folder / s["diffs"][i]["pdf"] for i in ("JS", "JD"))
     assert a.read_bytes() == b.read_bytes() and a != b
 
 
 def test_sending_the_same_commit_again_needs_no_diff(paper, fake_tex, capsys):
-    assert send("--to", "WJ") == 0
-    assert send("--to", "WJ") == 0
+    assert send("--to", "JS") == 0
+    assert send("--to", "JS") == 0
     assert registry(paper)[1]["diffs"] == {} and fake_tex == []
     assert "already has this text" in capsys.readouterr().out
 
 
 def test_uncommitted_text_is_refused_but_the_ledger_is_not_text(paper, fake_tex, capsys):
     (paper / "sections" / "_intro.qmd").write_text(INTRO + "An unsaved thought.\n")
-    assert send("--to", "WJ") == 1
+    assert send("--to", "JS") == 1
     assert "sections/_intro.qmd" in capsys.readouterr().out
     git(paper, "checkout", "--", "sections/_intro.qmd")
 
@@ -117,7 +117,7 @@ def test_uncommitted_text_is_refused_but_the_ledger_is_not_text(paper, fake_tex,
     (paper / "manuscript.qmd").write_text((paper / "manuscript.qmd").read_text()
                                           + "\n{{< include sections/_new.qmd >}}\n")
     git(paper, "commit", "-qam", "include a file git does not have")
-    assert send("--to", "WJ") == 1
+    assert send("--to", "JS") == 1
     assert "sections/_new.qmd (not committed)" in capsys.readouterr().out
     git(paper, "add", "sections/_new.qmd")
     git(paper, "commit", "-qm", "add it")
@@ -127,12 +127,12 @@ def test_uncommitted_text_is_refused_but_the_ledger_is_not_text(paper, fake_tex,
     git(paper, "add", "reviews")
     git(paper, "commit", "-qm", "ledger")
     (paper / "reviews" / "notes.md").write_text("ledger work, edited\n")
-    assert send("--to", "WJ") == 0, "edits under reviews/ are not the text"
+    assert send("--to", "JS") == 0, "edits under reviews/ are not the text"
 
 
 def test_allow_dirty_stamps_it_and_skips_the_tag(paper, fake_tex, capsys):
     (paper / "sections" / "_intro.qmd").write_text(INTRO + "Draft line.\n")
-    assert send("--to", "WJ", "--allow-dirty", "--no-commit") == 0
+    assert send("--to", "JS", "--allow-dirty", "--no-commit") == 0
     s = registry(paper)[0]
     assert s["dirty"] and s["tag"] is None and git(paper, "tag", "-l") == ""
     assert "+dirty" in pymupdf.open(paper / "reviews" / s["dir"] / s["pdf"])[0].get_text()
@@ -140,26 +140,26 @@ def test_allow_dirty_stamps_it_and_skips_the_tag(paper, fake_tex, capsys):
 
 
 def test_dry_run_changes_nothing(paper, fake_tex, capsys):
-    assert send("--to", "WJ", "--dry-run") == 0
+    assert send("--to", "JS", "--dry-run") == 0
     assert "dry run: would write" in capsys.readouterr().out
     assert not (paper / "reviews").exists() and git(paper, "tag", "-l") == "" and fake_tex == []
 
 
 def test_a_failed_diff_leaves_no_half_send(paper, fake_tex, monkeypatch):
-    assert send("--to", "WJ") == 0
+    assert send("--to", "JS") == 0
     edit_and_commit(paper, "more top", "more of the top")
 
     def broken(*a, **k):
         raise SystemExit("the diff did not compile")
     monkeypatch.setattr(texdiff, "build", broken)
     with pytest.raises(SystemExit, match="did not compile"):
-        send("--to", "WJ")
+        send("--to", "JS")
     assert len(registry(paper)) == 1 and git(paper, "tag", "-l") == f"sent/{TODAY}"
     assert len(list((paper / "reviews" / "sent").iterdir())) == 1
 
 
 def test_baselines_resolve_from_sends_tags_commits_the_cache_and_old_flat_files(paper, fake_tex, monkeypatch):
-    assert send("--to", "WJ") == 0
+    assert send("--to", "JS") == 0
     s = registry(paper)[0]
     cfg = {"repo": str(paper), "work_dir": ".scriptorium"}
     docs = [paper / "manuscript.qmd", paper / "SI.qmd"]
@@ -198,20 +198,20 @@ def test_baselines_resolve_from_sends_tags_commits_the_cache_and_old_flat_files(
 
 
 def test_diff_for_a_coauthor_uses_their_last_send(paper, fake_tex, capsys):
-    assert send("--to", "WJ") == 0
+    assert send("--to", "JS") == 0
     edit_and_commit(paper, "more top", "more of the top")
-    assert review.main(["diff", "--for", "wj"]) == 0
+    assert review.main(["diff", "--for", "js"]) == 0
     out = capsys.readouterr().out
-    assert "kept when it was sent" in out and "diff-for-WJ.pdf" in out
-    pdf = pymupdf.open(paper / "_output" / "diff-for-WJ.pdf")
-    assert pdf.page_count == 2 and "the version WJ last read" in pdf[0].get_text()
+    assert "kept when it was sent" in out and "diff-for-JS.pdf" in out
+    pdf = pymupdf.open(paper / "_output" / "diff-for-JS.pdf")
+    assert pdf.page_count == 2 and "the version JS last read" in pdf[0].get_text()
     head = git(paper, "rev-parse", "HEAD")
     assert (paper / ".scriptorium" / "tex" / head / "SI.tex").exists(), "a clean render is cached as a baseline"
 
     assert review.main(["diff", "--since", f"sent/{TODAY}", "-o", "x.pdf"]) == 0
     assert (paper / "x.pdf").exists()
-    assert review.main(["diff", "--for", "DM"]) == 1
-    assert "nothing has been sent to DM" in capsys.readouterr().err
+    assert review.main(["diff", "--for", "JD"]) == 1
+    assert "nothing has been sent to JD" in capsys.readouterr().err
     assert review.main(["diff", "--since", "HEAD"]) == 0
     assert "nothing has changed since" in capsys.readouterr().out
     assert review.main(["diff"]) == 1
@@ -230,85 +230,85 @@ def annotate(pdf: Path, out: Path, phrase: str, note: str, author: str = "") -> 
 
 
 def test_status_and_intake_from_a_coauthor(paper, fake_tex, capsys):
-    assert send("--to", "WJ,DM", "-m", "first full draft") == 0
+    assert send("--to", "JS,JD", "-m", "first full draft") == 0
     s1 = registry(paper)[0]
     copy = paper / "reviews" / s1["dir"] / s1["pdf"]
-    annotate(copy, paper / "wj.pdf", "recovery window widens", "Which window?")
+    annotate(copy, paper / "js.pdf", "recovery window widens", "Which window?")
     capsys.readouterr()
-    assert review.main(["intake", str(paper / "wj.pdf"), "--from", "WJ", "--no-crops"]) == 0
+    assert review.main(["intake", str(paper / "js.pdf"), "--from", "JS", "--no-crops"]) == 0
     out = capsys.readouterr().out
-    assert f"stamped build {s1['short']}" in out and f"sent {s1['id']} to WJ, DM" in out
+    assert f"stamped build {s1['short']}" in out and f"sent {s1['id']} to JS, JD" in out
     rnd = json.loads(next((paper / "reviews").glob("*/comments.json")).read_text())
-    assert (rnd["round"]["prefix"], rnd["round"]["reviewer"]) == ("WJ1", "Willem Jespers")
+    assert (rnd["round"]["prefix"], rnd["round"]["reviewer"]) == ("JS1", "John Smith")
     assert rnd["comments"][0]["anchor"]["file"] == "sections/_intro.qmd"
     git(paper, "add", "-A")
-    git(paper, "commit", "-qm", "WJ1 intake")
+    git(paper, "commit", "-qm", "JS1 intake")
 
     edit_and_commit(paper, "more top", "more of the top")
-    assert send("--to", "WJ") == 0
+    assert send("--to", "JS") == 0
     capsys.readouterr()
     assert sends.main(["status"]) == 0
     out = capsys.readouterr().out
     rows = {line.split()[0]: line for line in out.splitlines() if line.startswith("  ") and line.split()[0] in
-            ("WJ", "DM", "PC", "XY", "LA")}
-    assert "first full draft" in out and "diffs for WJ" in out
-    assert re.search(r"WJ\s+Willem Jespers\s+WJ1: 1 of 1 open\s+not back", rows["WJ"]), rows["WJ"]
-    assert re.search(r"DM\s+David L\. Mobley\s+not back\s+-", rows["DM"]), rows["DM"]
+            ("JS", "JD", "PC", "XY", "LA")}
+    assert "first full draft" in out and "diffs for JS" in out
+    assert re.search(r"JS\s+John Smith\s+JS1: 1 of 1 open\s+not back", rows["JS"]), rows["JS"]
+    assert re.search(r"JD\s+Jane Doe\s+not back\s+-", rows["JD"]), rows["JD"]
     assert "never sent" in rows["PC"] and "never sent" in rows["XY"]
     assert "LA" not in rows, "the lead author is not a recipient"
 
     st = json.loads((capsys.readouterr(), sends.main(["status", "--json"]), capsys.readouterr().out)[2])
-    assert st["grid"]["WJ"][s1["id"]]["rounds"][0]["round"] == "WJ1"
-    assert st["people"]["WJ"]["email"] == "wj@example.org"
+    assert st["grid"]["JS"][s1["id"]]["rounds"][0]["round"] == "JS1"
+    assert st["people"]["JS"]["email"] == "js@example.org"
 
 
 def test_round_send_prefers_the_send_to_that_reviewer():
-    a = {"id": "2026-01-01", "commit": "a" * 40, "date": "2026-01-01", "to": ["DM"]}
-    b = {"id": "2026-01-02", "commit": "a" * 40, "date": "2026-01-02", "to": ["WJ"]}
-    c = {"id": "2026-02-01", "commit": "a" * 40, "date": "2026-02-01", "to": ["WJ"]}
-    rnd = {"sent": "aaaaaaa", "initials": "WJ", "received": "2026-01-20"}
+    a = {"id": "2026-01-01", "commit": "a" * 40, "date": "2026-01-01", "to": ["JD"]}
+    b = {"id": "2026-01-02", "commit": "a" * 40, "date": "2026-01-02", "to": ["JS"]}
+    c = {"id": "2026-02-01", "commit": "a" * 40, "date": "2026-02-01", "to": ["JS"]}
+    rnd = {"sent": "aaaaaaa", "initials": "JS", "received": "2026-01-20"}
     assert sends.round_send(rnd, [a, b, c])["id"] == "2026-01-02"
-    assert sends.round_send({**rnd, "initials": "DM"}, [a, b, c])["id"] == "2026-01-01"
+    assert sends.round_send({**rnd, "initials": "JD"}, [a, b, c])["id"] == "2026-01-01"
     assert sends.round_send({**rnd, "sent": "bbbbbbb"}, [a, b, c]) is None
-    assert sends.round_send({"initials": "WJ"}, [a]) is None
+    assert sends.round_send({"initials": "JS"}, [a]) is None
     assert sends.round_send({**rnd, "send_id": c["id"]}, [a, b, c]) is c
 
 
 def test_recipients_and_people(paper):
-    assert sends.parse_recipients(["wj, DM", "XY wj"]) == ["WJ", "DM", "XY"]
-    for bad in (["Willem"], ["W1"], [""]):
+    assert sends.parse_recipients(["js, JD", "XY js"]) == ["JS", "JD", "XY"]
+    for bad in (["Smith"], ["W1"], [""]):
         with pytest.raises(SystemExit):
             sends.parse_recipients(bad)
     from scriptorium import config
     people = sends.coauthors(config.load(), paper, paper / "manuscript.qmd")
-    assert people["WJ"] == {"name": "Willem Jespers", "email": "wj@example.org", "author": 2}
+    assert people["JS"] == {"name": "John Smith", "email": "js@example.org", "author": 2}
     assert people["XY"]["name"] == "Xavier Young" and people["LA"]["author"] == 1
     assert sends.paper_slug(paper) == "my-paper"
 
 
 def test_send_window_preview_and_receipt(paper, fake_tex):
     from scriptorium import server
-    assert send("--to", "WJ,DM") == 0
+    assert send("--to", "JS,JD") == 0
     first = registry(paper)[0]
     edit_and_commit(paper, "more top compounds", "many more top compounds")
-    request = {"recipients": [{"initials": "DM", "diff": False}, {"initials": "WJ", "diff": True}],
+    request = {"recipients": [{"initials": "JD", "diff": False}, {"initials": "JS", "diff": True}],
                "formats": ["pdf"], "share": False, "note": "Revised figures"}
     plan = server.sends_preview(request)
     assert [r["since"] for r in plan["recipients"]] == [None, first["id"]]
     assert plan["recipients"][1]["tag"] == first["tag"]
     assert len(registry(paper)) == 1
     receipt = server.sends_run({**request, "allow_dirty": False, "token": plan["token"]})
-    assert receipt["entry"]["to"] == ["DM", "WJ"]
-    assert list(receipt["entry"]["diffs"]) == ["WJ"]
+    assert receipt["entry"]["to"] == ["JD", "JS"]
+    assert list(receipt["entry"]["diffs"]) == ["JS"]
     assert Path(receipt["folder"], receipt["entry"]["pdf"]).is_file()
     assert git(paper, "rev-parse", "HEAD") == receipt["record_commit"]
-    person = next(p for p in server.sends_status({})["people"] if p["initials"] == "WJ")
+    person = next(p for p in server.sends_status({})["people"] if p["initials"] == "JS")
     assert person["last"]["note"] == "Revised figures" and person["rounds"] == []
 
 
 def test_send_window_dirty_stamp_and_stale_preview(paper, fake_tex):
     from scriptorium import server
-    request = {"recipients": [{"initials": "WJ", "diff": True}], "formats": ["pdf"], "share": False, "note": ""}
+    request = {"recipients": [{"initials": "JS", "diff": True}], "formats": ["pdf"], "share": False, "note": ""}
     source = paper / "sections/_intro.qmd"
     source.write_text(INTRO + "Edit one.")
     plan = server.sends_preview(request)
@@ -338,16 +338,16 @@ def test_send_window_add_coauthor_and_sign_in_gate(paper, monkeypatch):
 
 def test_who_has_what_uses_recorded_round_and_includes_ledger_only_coauthors(paper, fake_tex):
     from scriptorium import server
-    assert send("--to", "WJ") == 0
+    assert send("--to", "JS") == 0
     sent = registry(paper)[0]
-    for ini, name, sid in [("WJ", "Willem Jespers", sent["id"]), ("AR", "Anne Ross", None)]:
+    for ini, name, sid in [("JS", "John Smith", sent["id"]), ("AR", "Anne Ross", None)]:
         rd = paper / "reviews" / f"round-{ini}"
         rd.mkdir()
         (rd / "comments.json").write_text(json.dumps({"schema": 2, "round": {
             "prefix": ini + "1", "reviewer": name, "received": TODAY, "send_id": sid, "source": "pdf",
             "initials": ini, "round": 1}, "comments": []}))
     people = {p["initials"]: p for p in server.sends_status({})["people"]}
-    assert people["WJ"]["rounds"][0]["round"] == "WJ1"
-    assert people["WJ"]["last"]["tag"] == sent["tag"]
+    assert people["JS"]["rounds"][0]["round"] == "JS1"
+    assert people["JS"]["last"]["tag"] == sent["tag"]
     assert people["AR"]["name"] == "Anne Ross"
     assert people["AR"]["last"] is None and people["AR"]["unmatched"][0]["round"] == "AR1"

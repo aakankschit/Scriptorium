@@ -66,19 +66,19 @@ scriptorium fig run sections/_results.qmd fig-x     # preview one figure cell in
 scriptorium fig diff old.png .scriptorium/preview/fig-x.png
 scriptorium fig check                               # after a render: refs, images, renumbering, sizes
 
-scriptorium send --to WJ,DM -m "first full draft"  # stamp, tag and record a version (commit first)
-scriptorium send --to WJ,DM --formats docx,gdoc --share   # also as Word, and a Google Doc each, shared
+scriptorium send --to JS,JD -m "first full draft"  # stamp, tag and record a version (commit first)
+scriptorium send --to JS,JD --formats docx,gdoc --share   # also as Word, and a Google Doc each, shared
 scriptorium status                                  # who has which version, whose comments are back
-scriptorium diff --for WJ                           # every change since WJ last read it
-scriptorium intake "$HOME/Downloads/annotated.pdf" --from WJ
-scriptorium intake "$HOME/Downloads/manuscript.docx" "$HOME/Downloads/SI.docx" --from WJ   # Word comments and tracked changes
-scriptorium intake --gdoc --from WJ                 # the comments on the Google Docs sent to WJ
+scriptorium diff --for JS                           # every change since JS last read it
+scriptorium intake "$HOME/Downloads/annotated.pdf" --from JS
+scriptorium intake "$HOME/Downloads/manuscript.docx" "$HOME/Downloads/SI.docx" --from JS   # Word comments and tracked changes
+scriptorium intake --gdoc --from JS                 # the comments on the Google Docs sent to JS
 scriptorium ledger list --open
-scriptorium ledger set WJ1.03 --status applied --response "Now gives the unit."
-scriptorium respond WJ1                             # response.md/.docx, diff.pdf with IDs, replied.pdf
-scriptorium reply-pdf WJ1                           # just the answered PDF for a PDF round
-scriptorium publish WJ1 --share                     # the table as a Google Doc, shared with WJ
-scriptorium ledger letter WJ1                       # the same replies as a letter (letter.md)
+scriptorium ledger set JS1.03 --status applied --response "Now gives the unit."
+scriptorium respond JS1                             # response.md/.docx, diff.pdf with IDs, replied.pdf
+scriptorium reply-pdf JS1                           # just the answered PDF for a PDF round
+scriptorium publish JS1 --share                     # the table as a Google Doc, shared with JS
+scriptorium ledger letter JS1                       # the same replies as a letter (letter.md)
 ```
 
 Setting the paper as a journal sets it (`formats`, `render --format`, `export`, `journal`) has a page of its own: [Journal formats](journal-formats.md). History and versions (`scriptorium history status|versions|diff|save|push|undo|restore|comment`) are covered in [History and versions](history.md).
@@ -89,11 +89,11 @@ Use **Review › Send a Version…** to preview and prepare copies, then **Revie
 
 ![Who Has What showing the version sent to each coauthor](images/who-has-what.webp)
 
-`scriptorium send --to WJ,DM` renders the manuscript and the SI from the current commit (it refuses uncommitted edits) and joins them into one PDF, stamped on every page with the commit it was built from. Everything it makes goes in `reviews/sent/<date>_<commit>/`:
+`scriptorium send --to JS,JD` renders the manuscript and the SI from the current commit (it refuses uncommitted edits) and joins them into one PDF, stamped on every page with the commit it was built from. Everything it makes goes in `reviews/sent/<date>_<commit>/`:
 
 - the PDF, named `<paper>-<date>.pdf` so each version is distinct in a coauthor's downloads folder;
 - each document's `.tex`, which every later diff is built against;
-- for each recipient who had an earlier version, `<paper>-<date>-diff-for-WJ.pdf`, with every change since *their* last version, manuscript and SI.
+- for each recipient who had an earlier version, `<paper>-<date>-diff-for-JS.pdf`, with every change since *their* last version, manuscript and SI.
 
 `--formats docx,gdoc` adds copies to comment on, for coauthors who would rather work in Word or Google Docs (the PDF is always made too):
 
@@ -109,17 +109,17 @@ Coauthors are known by the initials their comment IDs use. Their names come from
 name = "Xavier Young"
 ```
 
-`scriptorium diff --for WJ` (or `--since 2026-11-05`, a tag or a commit) builds the same kind of diff on demand, into `_output/`. `scriptorium status` shows each coauthor against each send: not sent, sent and not back, or the round their comments became and how many are still open.
+`scriptorium diff --for JS` (or `--since 2026-11-05`, a tag or a commit) builds the same kind of diff on demand, into `_output/`. `scriptorium status` shows each coauthor against each send: not sent, sent and not back, or the round their comments became and how many are still open.
 
 ### Taking comments in
 
 Choose **Review › Import Review…** and select PDF, Word or Google Docs. Opening it from a coauthor’s row in **Who Has What** selects that reviewer for you.
 
-`scriptorium intake` makes a round of numbered comments (`WJ1.01`, ...) from whatever came back, each anchored to the source line it is about, at the commit the coauthor read:
+`scriptorium intake` makes a round of numbered comments (`JS1.01`, ...) from whatever came back, each anchored to the source line it is about, at the commit the coauthor read:
 
 - **An annotated PDF**: highlights with their notes, sticky notes, strike-outs, carets, reply threads; a crop of each.
-- **Word files** sent back (`manuscript.docx SI.docx`): each comment with the words it marks and its replies, and the tracked changes grouped into one *suggestion* per sentence, the sentence as sent and as they would have it (`scriptorium ledger show WJ1.04` shows both).
-- **Google Docs** (`--gdoc --from WJ`, or the Docs' links): their comments with replies, and their suggested edits (read from the Doc's Word export). Your own comments in their Doc are left out.
+- **Word files** sent back (`manuscript.docx SI.docx`): each comment with the words it marks and its replies, and the tracked changes grouped into one *suggestion* per sentence, the sentence as sent and as they would have it (`scriptorium ledger show JS1.04` shows both).
+- **Google Docs** (`--gdoc --from JS`, or the Docs' links): their comments with replies, and their suggested edits (read from the Doc's Word export). Your own comments in their Doc are left out.
 
 Word and Google copies have no pages, so the table's *p.* column is blank for them. Each comment is anchored within its own document (manuscript or SI). Rounds from before Phase 5 load as they are; `scriptorium ledger migrate` rewrites them in the current ledger format.
 
@@ -129,7 +129,7 @@ Choose **Review › Show Reply**, enter your responses and select **Export reply
 
 ![Export reply showing the response files for a review round](images/export-reply.webp)
 
-`scriptorium respond WJ1` writes the reply package into the round's folder:
+`scriptorium respond JS1` writes the reply package into the round's folder:
 
 - `response.md` and `response.docx` (landscape, ruled): one row per comment, in document order, with its ID, the page in the version they read, the section, their comment and the passage it is on, your response, its status, and where the change is now (`diff p. 5, l. 12`);
 - `diff.pdf`: every change since the version they read, manuscript and SI, with each comment's ID in the right margin beside its passage, red while open and green once resolved;
@@ -139,7 +139,7 @@ Run it again after changing replies: if the text has not changed since, the diff
 
 ### Publishing to Google Docs
 
-`scriptorium publish WJ1` runs `respond`, then uploads the diff PDF and the table (converted to a Google Doc that links the diff) into a Drive folder made for the paper. The Doc's ID is kept in the ledger, so each later publish replaces its text in place: same link, earlier versions in Google's version history. The ledger stays the record; nothing is read back from the Doc. `--share` gives the reviewer access as a commenter (their email comes from `_authors.yml` or `[coauthors.WJ] email = ...`) and Google emails them the link; `--dry-run` shows what would be uploaded and shared.
+`scriptorium publish JS1` runs `respond`, then uploads the diff PDF and the table (converted to a Google Doc that links the diff) into a Drive folder made for the paper. The Doc's ID is kept in the ledger, so each later publish replaces its text in place: same link, earlier versions in Google's version history. The ledger stays the record; nothing is read back from the Doc. `--share` gives the reviewer access as a commenter (their email comes from `_authors.yml` or `[coauthors.JS] email = ...`) and Google emails them the link; `--dry-run` shows what would be uploaded and shared.
 
 It needs Scriptorium installed with its `[google]` part (Google's own `google-api-python-client` and `google-auth-oauthlib`), and a Google OAuth client of your own, made once:
 

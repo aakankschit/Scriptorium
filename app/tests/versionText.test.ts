@@ -19,7 +19,7 @@ describe('how long ago', () => {
 
 describe('a draft title for a version', () => {
   it('names the comments it holds, at most four', () => {
-    expect(draftSummary(['a.qmd'], ['WJ3.08', 'DM2.19'])).toBe('Revise for WJ3.08, DM2.19')
+    expect(draftSummary(['a.qmd'], ['JS3.08', 'JD2.19'])).toBe('Revise for JS3.08, JD2.19')
     expect(draftSummary([], ['A1.01', 'A1.02', 'A1.03', 'A1.04', 'A1.05', 'A1.06'])).toBe('Revise for A1.01, A1.02, A1.03, A1.04 and 2 more')
   })
   it('else names the files, by their names', () => {

@@ -46,7 +46,7 @@ def test_the_reader_gets_comments_replies_and_one_suggestion_per_sentence(tmp_pa
     assert sg[0]["suggestion"] == {"old": P1, "new": "Adaptive selection recovers more of the top compounds "
                                                       "(2.3 times as many) than selection."}
     assert sg[1]["suggestion"] == {"old": P2, "new": "The advantage grows as the recovery window grows wider."}
-    assert sg[0]["comment"].startswith("(suggested) Adaptive") and sg[0]["author"] == "Willem Jespers"
+    assert sg[0]["comment"].startswith("(suggested) Adaptive") and sg[0]["author"] == "John Smith"
 
 
 def test_a_comment_on_a_point_is_about_its_sentence(tmp_path):
@@ -58,7 +58,7 @@ def test_a_comment_on_a_point_is_about_its_sentence(tmp_path):
     wordkit.ET.SubElement(ref, wordkit.q(wordkit.W, "commentReference"), {wordkit.q(wordkit.W, "id"): "7"})
     parent.insert(at, ref)
     c = wordkit.ET.SubElement(r.comments, wordkit.q(wordkit.W, "comment"), {wordkit.q(wordkit.W, "id"): "7",
-                                                                             wordkit.q(wordkit.W, "author"): "WJ"})
+                                                                             wordkit.q(wordkit.W, "author"): "JS"})
     wordkit.ET.SubElement(wordkit.ET.SubElement(wordkit.ET.SubElement(c, wordkit.q(wordkit.W, "p")),
                                                 wordkit.q(wordkit.W, "r")), wordkit.q(wordkit.W, "t")).text = "Cite?"
     r.save(tmp_path / "b.docx")
@@ -80,69 +80,69 @@ def sent_docx(repo, stem: str) -> "Path":  # noqa: F821
 
 
 def test_word_copies_go_out_stamped_and_come_back_as_a_round(paper, diffs, capsys):
-    assert send("--to", "WJ", "--formats", "docx") == 0
+    assert send("--to", "JS", "--formats", "docx") == 0
     s = registry(paper)[0]
     assert s["formats"] == ["pdf", "docx"] and s["documents"]["SI"]["docx"] == f"my-paper-{TODAY}-SI.docx"
     ms, si = sent_docx(paper, "manuscript"), sent_docx(paper, "SI")
-    assert wordfile.read_stamp(ms) == {"build": s["short"], "send": s["id"], "document": "manuscript", "for": "WJ"}
+    assert wordfile.read_stamp(ms) == {"build": s["short"], "send": s["id"], "document": "manuscript", "for": "JS"}
     assert ms.name in s["sha256"], "the Word copies are part of the send's record"
 
     edit_and_commit(paper, "The advantage grows", "The advantage clearly grows")   # text moves on after sending
     (wordkit.Reviewer(ms).comment("recovery window widens", "Which window?")
-     .replace("more top", "more of the top").save(paper / "wj-manuscript.docx"))
-    wordkit.Reviewer(si).comment("random sample", "How random?").save(paper / "wj-si.docx")
+     .replace("more top", "more of the top").save(paper / "js-manuscript.docx"))
+    wordkit.Reviewer(si).comment("random sample", "How random?").save(paper / "js-si.docx")
     capsys.readouterr()
     # SI given first: the round still runs manuscript first
-    assert review.main(["intake", str(paper / "wj-si.docx"), str(paper / "wj-manuscript.docx"), "--from", "WJ"]) == 0
+    assert review.main(["intake", str(paper / "js-si.docx"), str(paper / "js-manuscript.docx"), "--from", "JS"]) == 0
     out = capsys.readouterr().out
     assert f"stamped build {s['short']}: anchoring against the text the coauthor read" in out
-    assert "1 suggested edits" in out and f"sent {s['id']} to WJ" in out
+    assert "1 suggested edits" in out and f"sent {s['id']} to JS" in out
 
-    rd = round_dir(paper, "WJ1")
+    rd = round_dir(paper, "JS1")
     data = ledger.load(rd)
     r = data["round"]
     assert (data["schema"], r["source"], r["send_id"], r["sent"]) == (2, "docx", s["id"], s["short"])
     assert [f["file"] for f in r["files"]] == ["manuscript.docx", "SI.docx"] and (rd / "SI.docx").exists()
     got = [(c["id"], c["type"], c["document"], c["anchor"]["file"], c["anchor"]["line"], c["page"])
            for c in data["comments"]]
-    assert got == [("WJ1.01", "Suggestion", "manuscript", "sections/_intro.qmd", 3, None),
-                   ("WJ1.02", "Comment", "manuscript", "sections/_intro.qmd", 4, None),
-                   ("WJ1.03", "Comment", "SI", "sections/si/_extra.qmd", 3, None)]
+    assert got == [("JS1.01", "Suggestion", "manuscript", "sections/_intro.qmd", 3, None),
+                   ("JS1.02", "Comment", "manuscript", "sections/_intro.qmd", 4, None),
+                   ("JS1.03", "Comment", "SI", "sections/si/_extra.qmd", 3, None)]
     c2 = data["comments"][1]
     assert c2["current"]["state"] == "edited", "anchored as sent, then carried to the edited sentence"
     assert data["comments"][0]["suggestion"]["new"].startswith("Adaptive selection recovers more of the top")
     assert not any("needs_review" in c["flags"] for c in data["comments"])
 
-    assert ledger.main(["show", "WJ1.01"]) == 0
+    assert ledger.main(["show", "JS1.01"]) == 0
     assert "suggested: “Adaptive selection recovers more top" in capsys.readouterr().out
-    assert respond.main(["respond", "WJ1", "--no-docx", "--no-diff"]) == 0
+    assert respond.main(["respond", "JS1", "--no-docx", "--no-diff"]) == 0
     rows = table_rows((rd / "response.md").read_text(encoding="utf-8"))
     assert [r[1] for r in rows] == ["-", "-", "-"], "no pages in a Word copy"
     assert rows[2][2] == "SI: Extra methods"
-    assert not (rd / "replied.pdf").exists() and review.main(["reply-pdf", "WJ1"]) == 1
+    assert not (rd / "replied.pdf").exists() and review.main(["reply-pdf", "JS1"]) == 1
 
 
 def test_a_word_file_without_a_stamp_is_matched_by_its_name_or_the_working_tree(paper, fake_tex, capsys, tmp_path):
-    assert send("--to", "WJ", "--formats", "docx") == 0
+    assert send("--to", "JS", "--formats", "docx") == 0
     ms = sent_docx(paper, "manuscript")
     plain = tmp_path / ms.name
     wordkit.Reviewer(wordkit.make(plain, wordkit.text(ms).splitlines())).comment(
         "recovery window", "Which?").save(plain)
     capsys.readouterr()
-    assert review.main(["intake", str(plain), "--from", "WJ"]) == 0
+    assert review.main(["intake", str(plain), "--from", "JS"]) == 0
     assert "stamped build" in capsys.readouterr().out, "the file's name names the send"
     other = wordkit.Reviewer(wordkit.make(tmp_path / "notes.docx", wordkit.text(ms).splitlines())).comment(
         "recovery window", "Which?").save(tmp_path / "notes.docx")
-    assert review.main(["intake", str(other), "--from", "DM"]) == 0
+    assert review.main(["intake", str(other), "--from", "JD"]) == 0
     assert "no Scriptorium stamp" in capsys.readouterr().out
 
 
 def test_old_ledgers_upgrade_on_load_and_migrate_writes_them(paper, fake_tex, capsys):
-    assert send("--to", "WJ") == 0
+    assert send("--to", "JS") == 0
     s = registry(paper)[0]
-    annotate(paper / "reviews" / s["dir"] / s["pdf"], paper / "wj.pdf", "recovery window widens", "Which window?")
-    assert review.main(["intake", str(paper / "wj.pdf"), "--from", "WJ", "--no-crops"]) == 0
-    rd = round_dir(paper, "WJ1")
+    annotate(paper / "reviews" / s["dir"] / s["pdf"], paper / "js.pdf", "recovery window widens", "Which window?")
+    assert review.main(["intake", str(paper / "js.pdf"), "--from", "JS", "--no-crops"]) == 0
+    rd = round_dir(paper, "JS1")
     raw = json.loads((rd / "comments.json").read_text())
     assert raw["schema"] == 2 and raw["round"]["source"] == "pdf" and raw["round"]["send_id"] == s["id"]
     assert raw["comments"][0]["source_ref"] == raw["comments"][0]["xref"]
@@ -156,14 +156,14 @@ def test_old_ledgers_upgrade_on_load_and_migrate_writes_them(paper, fake_tex, ca
     assert (up["schema"], up["round"]["source"], up["comments"][0]["source_ref"]) == (2, "pdf", raw["comments"][0]["xref"])
     capsys.readouterr()
     assert ledger.main(["migrate"]) == 0
-    assert f"WJ1: schema 1 -> 2, came back on {s['id']}" in capsys.readouterr().out
+    assert f"JS1: schema 1 -> 2, came back on {s['id']}" in capsys.readouterr().out
     assert json.loads((rd / "comments.json").read_text())["round"]["send_id"] == s["id"]
     assert ledger.main(["migrate"]) == 0 and "0 round(s) rewritten" in capsys.readouterr().out
 
 
 def test_send_refuses_unknown_formats_and_share_without_gdoc(paper, fake_tex, capsys):
-    assert send("--to", "WJ", "--formats", "pdf,odt") == 1
-    assert send("--to", "WJ", "--share") == 1
+    assert send("--to", "JS", "--formats", "pdf,odt") == 1
+    assert send("--to", "JS", "--share") == 1
     assert "add gdoc to --formats" in capsys.readouterr().out
     assert not (paper / "reviews" / "sends.json").exists()
     git(paper, "status")

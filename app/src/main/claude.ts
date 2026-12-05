@@ -540,7 +540,7 @@ export class ClaudeSession implements ChatSession {
         ),
         tool(
           'show_comment',
-          'Select a review comment by its ID (e.g. DM2.42): its card opens beside the text and the editor goes to the sentence it is about.',
+          'Select a review comment by its ID (e.g. JD2.42): its card opens beside the text and the editor goes to the sentence it is about.',
           { id: z.string().describe('The comment ID, as the ledger has it') },
           call('show_comment'),
         ),

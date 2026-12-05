@@ -224,8 +224,8 @@ test.describe('Versions: saved when asked, named, pushed, compared and restored'
   test('a passage changed for one comment and then another is shown layer by layer', async () => {
     const paper = paperWithIdentity({ reviews: true })
     edit(paper, 'sections/_results.qmd', 'every library', 'each of the libraries')
-    // two recorded changes: WJ1.03's, then WJ1.01's over the same words
-    const ledger = path.join(paper, 'reviews/2026-10-02_jespers/comments.json')
+    // two recorded changes: JS1.03's, then JS1.01's over the same words
+    const ledger = path.join(paper, 'reviews/2026-10-02_smith/comments.json')
     const data = JSON.parse(readFileSync(ledger, 'utf8'))
     const record = (id: string, old: string, now: string, at: string): Record<string, unknown> => ({
       id,
@@ -239,8 +239,8 @@ test.describe('Versions: saved when asked, named, pushed, compared and restored'
       turn: null,
     })
     for (const c of data.comments) {
-      if (c.id === 'WJ1.03') Object.assign(c, { status: 'applied', response: 'Named the libraries.', changes: [record('r1', 'every library', 'all six libraries', '2026-11-14T10:00:00Z')] })
-      if (c.id === 'WJ1.01') c.changes = [record('r2', 'all six libraries', 'each of the libraries', '2026-11-14T11:00:00Z')]
+      if (c.id === 'JS1.03') Object.assign(c, { status: 'applied', response: 'Named the libraries.', changes: [record('r1', 'every library', 'all six libraries', '2026-11-14T10:00:00Z')] })
+      if (c.id === 'JS1.01') c.changes = [record('r2', 'all six libraries', 'each of the libraries', '2026-11-14T11:00:00Z')]
     }
     writeFileSync(ledger, JSON.stringify(data, null, 1) + '\n')
 
@@ -248,19 +248,19 @@ test.describe('Versions: saved when asked, named, pushed, compared and restored'
     page = running.page
     await expect(page.locator('.round-row')).toBeVisible({ timeout: 60_000 })
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
-    // the words WJ1.01's change put in are marked in the text, with its ID
-    await expect(page.locator('.cm-change-chip')).toHaveText('WJ1.01')
+    // the words JS1.01's change put in are marked in the text, with its ID
+    await expect(page.locator('.cm-change-chip')).toHaveText('JS1.01')
     await page.locator('.cm-change-chip').click()
     const layers = page.getByRole('dialog', { name: 'This passage, layer by layer' })
     await expect(layers.locator('.layer')).toHaveCount(3)
     await expect(layers.locator('.layer').nth(0)).toContainText('Before any change')
     await expect(layers.locator('.layer').nth(0).locator('mark')).toHaveText('every library')
-    await expect(layers.locator('.layer').nth(1)).toContainText('WJ1.03')
-    await expect(layers.locator('.layer').nth(2)).toContainText('WJ1.01 · now')
+    await expect(layers.locator('.layer').nth(1)).toContainText('JS1.03')
+    await expect(layers.locator('.layer').nth(2)).toContainText('JS1.01 · now')
     await page.waitForTimeout(300) // the window draws what it has before it is captured
     await shot(running, '79-versions-layers')
 
-    // Put back: WJ1.03's words return in place of WJ1.01's, as an edit in the editor
+    // Put back: JS1.03's words return in place of JS1.01's, as an edit in the editor
     await layers.locator('.layer').nth(1).getByRole('button', { name: 'Put back' }).click()
     await expect(layers).toBeHidden()
     await expect(page.locator('.cm-content')).toContainText('held on all six libraries in the panel')

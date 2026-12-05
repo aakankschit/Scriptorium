@@ -6,7 +6,7 @@ earlier versions in its history).
     scriptorium google status                               who is signed in
     scriptorium google check     make a test Doc, replace its text, read it back, bin it
     scriptorium google logout
-    scriptorium publish WJ3 [--share [WJ,DM]] [--role commenter] [-m MESSAGE] [--dry-run]
+    scriptorium publish JS3 [--share [JS,JD]] [--role commenter] [-m MESSAGE] [--dry-run]
     scriptorium publish 2026-11-05 [...]   the combined table for everyone who read that send
 
 publish runs `scriptorium respond` first, so the table is current, then puts the
@@ -636,7 +636,7 @@ def gdoc_items(doc, comments: list[dict], author: str | None = None) -> list[dic
 
 
 def fetch_for_intake(a, srcs: list[str]) -> dict:
-    """For `intake --gdoc --from WJ` or `intake <Doc links>`: the Docs `send` made,
+    """For `intake --gdoc --from JS` or `intake <Doc links>`: the Docs `send` made,
     each exported as Word (its text, and suggested edits as tracked changes), with
     its comments from Drive."""
     from . import wordfile
@@ -766,9 +766,9 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     raw = argparse.RawDescriptionHelpFormatter
     p = sub.add_parser("publish", help="the response table as a Google Doc, updated in place, with the diff PDF",
                        description=__doc__, formatter_class=raw)
-    p.add_argument("what", help="a round (WJ3), or a send (2026-11-05) for everyone who commented on it")
+    p.add_argument("what", help="a round (JS3), or a send (2026-11-05) for everyone who commented on it")
     p.add_argument("--share", nargs="?", const="", metavar="INITIALS",
-                   help="share with the reviewer (or these initials, e.g. WJ,DM); Google emails them")
+                   help="share with the reviewer (or these initials, e.g. JS,JD); Google emails them")
     p.add_argument("--role", default="commenter", choices=ROLES, help="their access (default: commenter)")
     p.add_argument("-m", "--message", help="the text of Google's sharing email")
     p.add_argument("--no-diff", action="store_true", help="no diff PDF (Now at gives source lines)")

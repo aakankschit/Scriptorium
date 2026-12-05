@@ -3,7 +3,7 @@
 ## Context
 
 The manuscript-kit plugin (`~/Desktop/manuscript-kit`, 5 commits, v0.1.0) already does the hard part of review rounds:
-- reads annotated PDFs into a ledger of numbered comments (`WJ3.01`) tied to `.qmd` lines;
+- reads annotated PDFs into a ledger of numbered comments (`JS3.01`) tied to `.qmd` lines;
 - builds latexdiff PDFs with comment IDs in the margin;
 - writes response letters;
 - runs figure code cells.
@@ -128,7 +128,7 @@ The template is derived from `~/.claude/skills/manuscript-init/template/`, with 
 
 ## Review lifecycle
 
-1. **`scriptorium send --to WJ,DM [--formats pdf,docx,gdoc] [--share]`**
+1. **`scriptorium send --to JS,JD [--formats pdf,docx,gdoc] [--share]`**
    - Refuses a dirty tree, ignoring `reviews/`. This reuses `kit.py review-build`.
    - Renders the stamped manuscript PDF and SI PDF, plus the `.tex`.
    - Optionally renders a stamped `.docx` (stamp in the document properties) and uploads it as a Google Doc.
@@ -136,19 +136,19 @@ The template is derived from `~/.claude/skills/manuscript-init/template/`, with 
    - Writes `reviews/sent/<date>_<sha>/` and appends to `reviews/sends.json` (commit, tag, recipients, file sha256s, gdoc IDs).
    - For each recipient who has read an earlier version, also builds `diff-for-<initials>.pdf` against *their* last version.
    - Sharing on Drive happens only with an explicit `--share`.
-   - Coauthors annotate the clean PDF, which avoids the diff-artifact comments seen in the DM2 round.
-2. **`scriptorium intake <annotated.pdf | reply.docx | gdoc-url> --from WJ`**
+   - Coauthors annotate the clean PDF, which avoids the diff-artifact comments seen in the JD2 round.
+2. **`scriptorium intake <annotated.pdf | reply.docx | gdoc-url> --from JS`**
    - Each source adapter returns a `RawComment` with: quote, comment, author, created, replies, insert/delete hint, optional page and rect.
    - Everything then goes through the existing pipeline: IDs, fuzzy anchoring, carry-forward, duplicates, crops when a page exists.
    - The baseline comes from the PDF stamp, the docx property, or the gdoc ID recorded in `sends.json`.
 3. **Triage and walk** (Claude plugin, unchanged): the triager, comment-reader, drafter and review-walk skill write to the ledger.
-4. **`scriptorium respond WJ3`**
+4. **`scriptorium respond JS3`**
    - Builds the diff against that round's baseline, with margin IDs, manuscript and SI.
    - Writes `response.md`, a **comment/response table**: `| ID | Their p. | Section | Comment (quote) | Response | Status | Now at |`. The existing narrative letter stays available.
    - Writes `response.docx` via `quarto pandoc`.
    - Writes `replied.pdf` for PDF rounds.
    - Also writes `reviews/responses-<send>.md`, combining every coauthor who reviewed the same send.
-5. **`scriptorium publish WJ3 --gdocs [--share]`**
+5. **`scriptorium publish JS3 --gdocs [--share]`**
    - Converts the HTML or docx into a Google Doc using Drive upload-with-conversion.
    - Stores the doc ID in the round, so later publishes update the same Doc in place.
    - Uploads the diff PDF next to the Doc and links it from the Doc.
@@ -169,7 +169,7 @@ The template is derived from `~/.claude/skills/manuscript-init/template/`, with 
 | `send` | `kit.py review-build` + new send registry |
 | `intake` | `review.py intake` + docx/gdoc adapters |
 | `ledger summary\|list\|show\|set\|link\|anchor\|groups\|view\|locate` | `ledger.py`, `review.py locate` |
-| `diff [--since REF \| --for WJ \| --round WJ3]` | `review.py diff` (no longer needs a round) |
+| `diff [--since REF \| --for JS \| --round JS3]` | `review.py diff` (no longer needs a round) |
 | `respond` | `ledger.py letter` + `review.py reply-pdf` + table/docx |
 | `publish`, `google login` | new |
 | `status` | new |
@@ -190,7 +190,7 @@ Each phase is one commit or PR, and I'll check in with you between phases.
    - Done when a fresh scaffold passes doctor and renders a PDF that includes the example figure cell.
 3. **Sends and per-coauthor diffs.** *(done: branch `phase-3-sends`)*
    - `sends.py`, tags, `diff --since/--for`, SI included in diffs, `status`.
-   - As built: one review PDF per send (manuscript, then SI, bookmarked), stamped by PyMuPDF after rendering rather than through Quarto's `-H`, which replaced each paper's own `include-in-header`. The record is committed; the tag points at the text sent. "Same version" means the same text outside `reviews/`, since recording a send is itself a commit. Renders of clean commits are cached in `.scriptorium/tex/` as baselines. `intake --from WJ` takes the name from `_authors.yml` or `[coauthors]`. `--formats docx,gdoc` and `--share` move to Phases 4 and 5, beside the intake and publish code they serve.
+   - As built: one review PDF per send (manuscript, then SI, bookmarked), stamped by PyMuPDF after rendering rather than through Quarto's `-H`, which replaced each paper's own `include-in-header`. The record is committed; the tag points at the text sent. "Same version" means the same text outside `reviews/`, since recording a send is itself a commit. Renders of clean commits are cached in `.scriptorium/tex/` as baselines. `intake --from JS` takes the name from `_authors.yml` or `[coauthors]`. `--formats docx,gdoc` and `--share` move to Phases 4 and 5, beside the intake and publish code they serve.
 4. **Responses and Google publish.** *(done: branch `phase-4-respond`; `scriptorium google check` passed on a real account on 2026-11-08: a Doc made from Word, updated in place with the same ID and link, its text replaced)*
    - Comment/response table, combined send table, docx output.
    - `publish/gdocs.py` with `google login` and in-place updates.
@@ -199,7 +199,7 @@ Each phase is one commit or PR, and I'll check in with you between phases.
    - `sources/docx.py`: `word/comments.xml` with `commentRangeStart/End` gives the quote; `w:ins`/`w:del` become insert/delete comments.
    - `sources/gdoc.py`: Drive `comments.list` with `quotedFileContent`. Suggested edits through the Docs API come later, as a stretch goal.
    - Ledger schema 2 plus the migrator.
-   - As built: `wordfile.py` (flat, like the rest) reads Word comments with their ranges, replies (`commentsExtended.xml` threads) and done state, and tracked changes (`w:ins`, `w:del`, moves). Tracked changes are grouped per author and sentence into one *Suggestion* comment carrying `suggestion: {old, new}`, not one comment per insertion or deletion: Word records every keystroke, and a coauthor means a sentence. `send --formats docx` renders each document with `quarto render --to docx` and stamps it in custom document properties (`scriptorium-build/-send/-document`); an unstamped file is matched by its name, else anchored against the working tree. `send --formats gdoc` uploads each document as a Google Doc for each coauthor (their own copy, like a PDF, so intake needs no guessing at Google display names), plus their diff PDF; `--share` makes them commenters with one email listing every link, and checks every email before rendering. `intake --gdoc --from WJ` (or the Docs' links) reads comments from Drive's `comments.list` and places each in the Doc's Word export by its quoted text; suggested edits come from that export's tracked changes, so no Docs API is needed. Your own top-level comments in their Doc are skipped. Each Word or Google comment is anchored within its own document's source files. Intake is one pipeline for every source (`open_round`, `number`, `record`, `report`). Schema 2: rounds gain `source`, `send_id`, `files`; comments gain `source_ref` (and `document`, `suggestion`); `page`, `rect`, `crop` are null without pages. Schema 1 upgrades on load; `ledger migrate` writes it out with `send_id` from the registry. Not yet seen against real Google: whether Drive's Word export carries suggestions as tracked changes, and Drive's 10 MB export cap (an export-link fallback is in place, untested).
+   - As built: `wordfile.py` (flat, like the rest) reads Word comments with their ranges, replies (`commentsExtended.xml` threads) and done state, and tracked changes (`w:ins`, `w:del`, moves). Tracked changes are grouped per author and sentence into one *Suggestion* comment carrying `suggestion: {old, new}`, not one comment per insertion or deletion: Word records every keystroke, and a coauthor means a sentence. `send --formats docx` renders each document with `quarto render --to docx` and stamps it in custom document properties (`scriptorium-build/-send/-document`); an unstamped file is matched by its name, else anchored against the working tree. `send --formats gdoc` uploads each document as a Google Doc for each coauthor (their own copy, like a PDF, so intake needs no guessing at Google display names), plus their diff PDF; `--share` makes them commenters with one email listing every link, and checks every email before rendering. `intake --gdoc --from JS` (or the Docs' links) reads comments from Drive's `comments.list` and places each in the Doc's Word export by its quoted text; suggested edits come from that export's tracked changes, so no Docs API is needed. Your own top-level comments in their Doc are skipped. Each Word or Google comment is anchored within its own document's source files. Intake is one pipeline for every source (`open_round`, `number`, `record`, `report`). Schema 2: rounds gain `source`, `send_id`, `files`; comments gain `source_ref` (and `document`, `suggestion`); `page`, `rect`, `crop` are null without pages. Schema 1 upgrades on load; `ledger migrate` writes it out with `send_id` from the registry. Not yet seen against real Google: whether Drive's Word export carries suggestions as tracked changes, and Drive's 10 MB export cap (an export-link fallback is in place, untested).
 6. **Plugin.** *(done: branch `phase-6-plugin`)*
    - Point the skills, agents and pane at the `scriptorium` CLI. A SessionStart hook checks that the CLI is installed.
    - New skills: `send-round` and `respond`.
@@ -255,9 +255,9 @@ Each phase is one commit or PR, and I'll check in with you between phases.
 Found while explaining the system, left until the pilot shows what matters:
 
 - `respond` and `diff` use each comment's line as last saved; only intake and `scriptorium locate` refresh it. After edits without `locate`, *Now at* can be stale and a margin ID can sit beside the wrong sentence. Run `locate` first in both (the `respond` and `review-walk` skills already do).
-- Pilot (TACTICS-ROCS, 2026-11-08): `scriptorium locate` skips closed comments unless given `--all`, so an applied comment's *Now at* is never refreshed; and *Now at* for an anchor whose sentence is `gone` shows the old (possibly deleted) file and line, where it should say removed (WJ3.13, on the deleted Limitations section).
-- Pilot: rounds from before Scriptorium have no exact baseline when the draft sent was never committed. DM2 records the last commit (3 August) as `sent`, a guess made at intake, and a diff from it would be headed "the version reviewed". Such rounds need their baseline marked approximate (and the legend to say "since <commit>"), or no diff.
+- Pilot (TACTICS-ROCS, 2026-11-08): `scriptorium locate` skips closed comments unless given `--all`, so an applied comment's *Now at* is never refreshed; and *Now at* for an anchor whose sentence is `gone` shows the old (possibly deleted) file and line, where it should say removed (JS3.13, on the deleted Limitations section).
+- Pilot: rounds from before Scriptorium have no exact baseline when the draft sent was never committed. JD2 records the last commit (3 August) as `sent`, a guess made at intake, and a diff from it would be headed "the version reviewed". Such rounds need their baseline marked approximate (and the legend to say "since <commit>"), or no diff.
 - Google rounds: answer in the coauthor's own Doc, a reply under each comment (resolving the applied ones), the Google counterpart of `replied.pdf`. The comment IDs are already in the ledger (`source_ref`).
-- Pilot, fixed: `/comments` drew no pane for a PDF round with page crops (every DM2 comment). The render hook unpacked the crop size as `const [w, h]`, and that `h` hid JSX's factory, so drawing the crop threw `h is not a function`. Renamed; the pane test now covers a comment with a crop (its fake paper moved from `/home/me/paper` to `/Users/me/paper`, as the engine treats `/home/...` on macOS as a network mount and won't draw an image from it).
+- Pilot, fixed: `/comments` drew no pane for a PDF round with page crops (every JD2 comment). The render hook unpacked the crop size as `const [w, h]`, and that `h` hid JSX's factory, so drawing the crop threw `h is not a function`. Renamed; the pane test now covers a comment with a crop (its fake paper moved from `/home/me/paper` to `/Users/me/paper`, as the engine treats `/home/...` on macOS as a network mount and won't draw an image from it).
 - Pilot: below 110 columns (fullscreen) the pane is a short box above the prompt, so it shows the selected comment and cuts off the list under it. Ask for more `rows`, or put the list first when the pane is inline (`placement` on the Pane props).
 - Pilot, fixed: after `f` sent a comment to Claude, the keyboard went back to the prompt, so the next `f` was typed to Claude as a message. The pane's hotkeys only work while it has the keyboard (ctrl+x tab, or a click; Esc gives it back). The pane now says so when it lacks the keyboard, and `f` no longer waits on Claude: a fix pressed while Claude works is queued and starts when Claude is free.

@@ -27,7 +27,7 @@ def client(paper):
 SENTENCE = "The advantage grows as the recovery window widens."
 
 
-def review_pdf(path: Path, *, annotated: bool = True, stamp: str | None = None, author: str = "Willem Jespers") -> Path:
+def review_pdf(path: Path, *, annotated: bool = True, stamp: str | None = None, author: str = "John Smith") -> Path:
     with pymupdf.open() as doc:
         page = doc.new_page()
         page.insert_text((72, 72), SENTENCE)
@@ -42,7 +42,7 @@ def review_pdf(path: Path, *, annotated: bool = True, stamp: str | None = None, 
 
 
 def test_inspect_a_stamped_pdf_finds_its_send_and_recipient(paper, fake_tex, client, tmp_path):
-    assert send("--to", "WJ") == 0
+    assert send("--to", "JS") == 0
     sent = registry(paper)[0]
     original = paper / "reviews" / sent["dir"] / sent["pdf"]
     returned = tmp_path / "annotated.pdf"
@@ -54,23 +54,23 @@ def test_inspect_a_stamped_pdf_finds_its_send_and_recipient(paper, fake_tex, cli
     assert (result["pages"], result["annotations"], result["comments"], result["suggestions"]) == (2, 1, 1, 0)
     assert result["authors"] == ["Other account"] and not result["diff_pdf"]
     assert (result["commit"], result["commit_known"], result["dirty"]) == (sent["short"], True, False)
-    assert result["sent"] == {"id": sent["id"], "to": ["WJ"]}
-    assert {"initials": "WJ", "name": "Willem Jespers", "email": "wj@example.org"} in result["coauthors"]
+    assert result["sent"] == {"id": sent["id"], "to": ["JS"]}
+    assert {"initials": "JS", "name": "John Smith", "email": "js@example.org"} in result["coauthors"]
     suggested = result["suggested"]
     assert (suggested["from_initials"], suggested["reviewer"], suggested["round"], suggested["prefix"]) == (
-        "WJ", "Willem Jespers", 1, "WJ1")
+        "JS", "John Smith", 1, "JS1")
     assert not suggested["exists"] and not (paper / "reviews" / suggested["folder"]).exists()
     assert git(paper, "status", "--porcelain") == before
 
 
 def test_inspect_an_unstamped_pdf_infers_a_coauthor_by_name(client, tmp_path):
-    pdf = review_pdf(tmp_path / "returned.pdf", author="Jespers")
+    pdf = review_pdf(tmp_path / "returned.pdf", author="Smith")
     result = client.result("review.inspect", paths=[str(pdf)])
     assert result["commit"] is None and result["sent"] is None and not result["commit_known"] and not result["dirty"]
-    assert result["authors"] == ["Jespers"]
+    assert result["authors"] == ["Smith"]
     assert result["suggested"] == {
-        "from_initials": "WJ", "reviewer": "Willem Jespers", "initials": "WJ", "round": 1, "prefix": "WJ1",
-        "folder": "2026-11-28_jespers", "received": "2026-11-28", "exists": False,
+        "from_initials": "JS", "reviewer": "John Smith", "initials": "JS", "round": 1, "prefix": "JS1",
+        "folder": "2026-11-28_smith", "received": "2026-11-28", "exists": False,
     }
 
 
@@ -103,7 +103,7 @@ def test_rpc_rejects_missing_mixed_or_multiple_pdf_sources(method, client, tmp_p
 
 
 def test_inspect_and_import_word_files_returned_from_a_send(client, paper, fake_tex, tmp_path):
-    assert send("--to", "WJ", "--formats", "docx") == 0
+    assert send("--to", "JS", "--formats", "docx") == 0
     sent = registry(paper)[0]
     manuscript = wordkit.Reviewer(sent_docx(paper, "manuscript")).comment("recovery window", "Which window?").replace(
         "widens", "grows wider").save(tmp_path / "annotated.docx")
@@ -111,10 +111,10 @@ def test_inspect_and_import_word_files_returned_from_a_send(client, paper, fake_
     paths = [str(si), str(manuscript)]
     result = client.result("review.inspect", paths=paths)
     assert result["source"] == "docx" and result["pages"] is None and not result["diff_pdf"]
-    assert (result["annotations"], result["comments"], result["suggestions"], result["authors"]) == (3, 2, 1, ["Willem Jespers"])
+    assert (result["annotations"], result["comments"], result["suggestions"], result["authors"]) == (3, 2, 1, ["John Smith"])
     assert (result["commit"], result["commit_known"], result["dirty"]) == (sent["short"], True, False)
-    assert result["sent"] == {"id": sent["id"], "to": ["WJ"]}
-    assert result["suggested"]["prefix"] == "WJ1" and result["suggested"]["received"] == "2026-11-07"
+    assert result["sent"] == {"id": sent["id"], "to": ["JS"]}
+    assert result["suggested"]["prefix"] == "JS1" and result["suggested"]["received"] == "2026-11-07"
     assert client.result("ledger.rounds") == []
 
     imported = client.result("review.intake", paths=paths)
@@ -147,15 +147,15 @@ def test_intake_requires_force_to_rebuild_the_existing_round(client, paper, tmp_
     pdf = review_pdf(tmp_path / "annotated.pdf")
     paths = [str(pdf)]
     first = client.result("review.intake", paths=paths)
-    client.result("ledger.set", id="WJ1.01", status="deferred", response="Response already drafted.")
+    client.result("ledger.set", id="JS1.01", status="deferred", response="Response already drafted.")
     ledger = paper / "reviews" / first["folder"] / "comments.json"
     before = ledger.read_bytes()
     info = client.result("review.inspect", paths=paths)["suggested"]
-    assert info["exists"] and info["prefix"] == "WJ1" and info["folder"] == first["folder"]
+    assert info["exists"] and info["prefix"] == "JS1" and info["folder"] == first["folder"]
     assert "exists" in client.call("review.intake", paths=paths)["error"]["message"]
     assert ledger.read_bytes() == before
 
     assert client.call("review.intake", paths=paths, force="false")["error"]["message"] == "error: force must be a boolean"
     rebuilt = client.result("review.intake", paths=paths, force=True)
-    assert rebuilt["prefix"] == "WJ1" and rebuilt["folder"] == first["folder"]
+    assert rebuilt["prefix"] == "JS1" and rebuilt["folder"] == first["folder"]
     assert ledger.read_bytes() != before and len(client.result("ledger.rounds")) == 1

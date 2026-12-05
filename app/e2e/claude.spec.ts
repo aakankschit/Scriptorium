@@ -240,22 +240,22 @@ test.describe('Claude in the window', () => {
     // with the assistant's pane put away, a card's button brings it back
     await page.getByRole('button', { name: 'Hide the assistant', exact: true }).click()
     await expect(page.locator('.assistant')).toBeHidden()
-    await page.locator('.comment-row', { hasText: 'WJ1.03' }).click()
-    const card = page.locator('.margin .card[data-comment="WJ1.03"]')
+    await page.locator('.comment-row', { hasText: 'JS1.03' }).click()
+    const card = page.locator('.margin .card[data-comment="JS1.03"]')
     await card.getByRole('button', { name: 'Fix with Claude' }).click()
     await expect(page.locator('.assistant')).toBeVisible()
     await expect(page.locator('.dock-tabs button.on')).toHaveText('Paper') // and the paper stays where it was
-    await expect(page.locator('.said.user .said-text')).toHaveText('Use the scriptorium:review-walk skill for WJ1.03.')
-    await expect(claude().last().locator('pre')).toContainText('comment: WJ1.03')
+    await expect(page.locator('.said.user .said-text')).toHaveText('Use the scriptorium:review-walk skill for JS1.03.')
+    await expect(claude().last().locator('pre')).toContainText('comment: JS1.03')
 
-    await page.locator('.comment-row', { hasText: 'WJ1.01' }).click()
-    await page.locator('.margin .card[data-comment="WJ1.01"]').getByRole('button', { name: 'Ask Claude' }).click()
-    await expect(page.locator('.chat-context')).toContainText('WJ1.01')
+    await page.locator('.comment-row', { hasText: 'JS1.01' }).click()
+    await page.locator('.margin .card[data-comment="JS1.01"]').getByRole('button', { name: 'Ask Claude' }).click()
+    await expect(page.locator('.chat-context')).toContainText('JS1.01')
     await expect(box()).toBeFocused()
     await page.keyboard.type('What is he asking for?')
     await page.keyboard.press('Enter')
     await expect(claude().last()).toContainText('You said: What is he asking for?')
-    await expect(claude().last().locator('pre')).toContainText('comment: WJ1.01')
+    await expect(claude().last().locator('pre')).toContainText('comment: JS1.01')
   })
 
   test('a turn can be stopped; a message sent meanwhile waits, and is dropped with it', async () => {

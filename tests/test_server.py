@@ -198,8 +198,8 @@ WIDENS = "The advantage grows as the recovery window widens."
 
 
 def comment(seq: int, line: int, text: str, **fields) -> dict:
-    return {"id": f"WJ1.{seq:02d}", "seq": seq, "page": 1, "type": "Highlight", "source_ref": None,
-            "author": "Willem Jespers", "created": "2026-10-04T08:41", "comment": f"Comment {seq}",
+    return {"id": f"JS1.{seq:02d}", "seq": seq, "page": 1, "type": "Highlight", "source_ref": None,
+            "author": "John Smith", "created": "2026-10-04T08:41", "comment": f"Comment {seq}",
             "quote": text[:20], "quote_kind": "highlight", "context": text, "replies": [],
             "rect": None, "crop": None, "crop_size": None,
             "anchor": {"file": "sections/_intro.qmd", "line": line, "text": text, "score": 100.0, "method": "fuzzy",
@@ -213,13 +213,13 @@ def comment(seq: int, line: int, text: str, **fields) -> dict:
 def ledger(paper) -> Path:
     """A round of three comments on the paper's introduction: two open, one applied
     to a sentence that has since been deleted."""
-    rd = paper / "reviews" / "2026-10-02_jespers"
+    rd = paper / "reviews" / "2026-10-02_smith"
     (rd / "crops").mkdir(parents=True)
-    (rd / "crops" / "WJ1.01.png").write_bytes(b"png")
+    (rd / "crops" / "JS1.01.png").write_bytes(b"png")
     data = {"schema": 2,
-            "round": {"prefix": "WJ1", "reviewer": "Willem Jespers", "round": 1, "received": "2026-10-02",
+            "round": {"prefix": "JS1", "reviewer": "John Smith", "round": 1, "received": "2026-10-02",
                       "source": "pdf", "send_id": None, "pdf": "annotated.pdf", "pages": 3, "pdf_sha256": "0" * 64},
-            "comments": [comment(1, 3, SENTENCE, crop="crops/WJ1.01.png", crop_size=[1440, 276]),
+            "comments": [comment(1, 3, SENTENCE, crop="crops/JS1.01.png", crop_size=[1440, 276]),
                          comment(2, 4, WIDENS),
                          comment(3, 9, "A limitations paragraph that was later removed entirely.", status="applied",
                                  response="Removed.")]}
@@ -229,8 +229,8 @@ def ledger(paper) -> Path:
 
 def test_ledger_rounds_counts_open_comments(client, ledger):
     assert client.result("ledger.rounds") == [{
-        "prefix": "WJ1", "reviewer": "Willem Jespers", "round": 1, "received": "2026-10-02", "source": "pdf",
-        "folder": "2026-10-02_jespers", "total": 3, "counts": {"open": 2, "applied": 1}, "open": 2}]
+        "prefix": "JS1", "reviewer": "John Smith", "round": 1, "received": "2026-10-02", "source": "pdf",
+        "folder": "2026-10-02_smith", "total": 3, "counts": {"open": 2, "applied": 1}, "open": 2}]
 
 
 def test_no_reviews_folder_means_no_rounds(client):
@@ -241,34 +241,34 @@ def test_no_reviews_folder_means_no_rounds(client):
 
 def test_ledger_comments_carry_round_place_and_crop(client, ledger):
     first, second, third = client.result("ledger.comments")
-    assert (first["id"], first["round"], first["reviewer"], first["open"]) == ("WJ1.01", "WJ1", "Willem Jespers", True)
+    assert (first["id"], first["round"], first["reviewer"], first["open"]) == ("JS1.01", "JS1", "John Smith", True)
     assert first["where"] == {"file": "sections/_intro.qmd", "line": 3, "state": "same"}
     assert first["anchor"] == {"file": "sections/_intro.qmd", "line": 3, "text": SENTENCE}
-    assert first["crop"] == "reviews/2026-10-02_jespers/crops/WJ1.01.png"
+    assert first["crop"] == "reviews/2026-10-02_smith/crops/JS1.01.png"
     assert second["crop"] is None
     assert (third["status"], third["open"], third["response"]) == ("applied", False, "Removed.")
     assert "candidates" not in first["anchor"] and "rect" not in first
-    assert client.result("ledger.comments", round="WJ1")[0]["id"] == "WJ1.01"
-    assert client.result("ledger.comments", round="DM2") == []
+    assert client.result("ledger.comments", round="JS1")[0]["id"] == "JS1.01"
+    assert client.result("ledger.comments", round="JD2") == []
 
 
 def test_relocate_follows_unsaved_text_and_writes_nothing(client, ledger, paper):
     before = (ledger / "comments.json").read_bytes()
     on_disk = client.result("ledger.relocate")
-    assert on_disk["WJ1.01"] == {"file": "sections/_intro.qmd", "line": 3, "state": "same"}
-    assert on_disk["WJ1.02"] == {"file": "sections/_intro.qmd", "line": 4, "state": "same"}
-    assert on_disk["WJ1.03"]["state"] == "gone"
+    assert on_disk["JS1.01"] == {"file": "sections/_intro.qmd", "line": 3, "state": "same"}
+    assert on_disk["JS1.02"] == {"file": "sections/_intro.qmd", "line": 4, "state": "same"}
+    assert on_disk["JS1.03"]["state"] == "gone"
 
     # in the editor, not saved: two new lines above, the second sentence reworded, the first cut
     draft = "# Introduction {#sec-intro}\n\nA new opening sentence.\n\nThe advantage grows as the top-N window widens.\n"
     live = client.result("ledger.relocate", buffers={r"sections\_intro.qmd": draft})
-    assert live["WJ1.02"] == {"file": "sections/_intro.qmd", "line": 5, "state": "edited"}
-    assert live["WJ1.01"]["state"] == "gone"
+    assert live["JS1.02"] == {"file": "sections/_intro.qmd", "line": 5, "state": "edited"}
+    assert live["JS1.01"]["state"] == "gone"
 
     # a sentence moved to another file is found there
     moved = client.result("ledger.relocate", buffers={"sections/_intro.qmd": "# Introduction\n",
                                                       "sections/si/_extra.qmd": f"# Extra\n\n{SENTENCE}\n"})
-    assert moved["WJ1.01"] == {"file": "sections/si/_extra.qmd", "line": 3, "state": "moved"}
+    assert moved["JS1.01"] == {"file": "sections/si/_extra.qmd", "line": 3, "state": "moved"}
 
     assert (ledger / "comments.json").read_bytes() == before
     assert (paper / "sections" / "_intro.qmd").read_text() == \
@@ -277,56 +277,56 @@ def test_relocate_follows_unsaved_text_and_writes_nothing(client, ledger, paper)
 
 
 def test_ledger_set_saves_the_round_and_its_view(client, ledger):
-    done = client.result("ledger.set", id="WJ1.02", status="applied", response="Reworded as suggested.")
+    done = client.result("ledger.set", id="JS1.02", status="applied", response="Reworded as suggested.")
     assert (done["status"], done["open"], done["response"]) == ("applied", False, "Reworded as suggested.")
     saved = json.loads((ledger / "comments.json").read_text())["comments"][1]
     assert (saved["status"], saved["response"]) == ("applied", "Reworded as suggested.")
     assert saved["updated"]
     view = (ledger / "comments.md").read_text(encoding="utf-8")
-    assert "| WJ1.02 |" in view and "**applied**" in view and "Reworded as suggested." in view
+    assert "| JS1.02 |" in view and "**applied**" in view and "Reworded as suggested." in view
     assert client.result("ledger.rounds")[0]["open"] == 1
 
     # a response can be emptied, and a status reopened
-    again = client.result("ledger.set", id="wj1.02", status="open", response="")
+    again = client.result("ledger.set", id="js1.02", status="open", response="")
     assert (again["status"], again["response"], again["open"]) == ("open", "", True)
 
 
 def test_ledger_set_refuses_what_the_cli_refuses(client, ledger):
     before = (ledger / "comments.json").read_bytes()
-    bad = client.call("ledger.set", id="WJ1.02", status="finished")
+    bad = client.call("ledger.set", id="JS1.02", status="finished")
     assert bad["error"]["code"] == server.COMMAND_ERROR and "status must be one of" in bad["error"]["message"]
-    assert "no comment WJ9.99" in client.call("ledger.set", id="WJ9.99", status="applied")["error"]["message"]
+    assert "no comment JS9.99" in client.call("ledger.set", id="JS9.99", status="applied")["error"]["message"]
     assert "id is needed" in client.call("ledger.set", status="applied")["error"]["message"]
     assert (ledger / "comments.json").read_bytes() == before
 
 
 def test_ledger_anchor_pins_a_comment_to_a_line(client, ledger):
-    pinned = client.result("ledger.anchor", id="WJ1.03", file=r"sections\_intro.qmd", line=4)
+    pinned = client.result("ledger.anchor", id="JS1.03", file=r"sections\_intro.qmd", line=4)
     assert pinned["where"] == {"file": "sections/_intro.qmd", "line": 4, "state": "same"}
     assert pinned["anchor"]["text"] == WIDENS
-    assert "does not exist" in client.call("ledger.anchor", id="WJ1.03", file="sections/_intro.qmd", line=99)["error"]["message"]
+    assert "does not exist" in client.call("ledger.anchor", id="JS1.03", file="sections/_intro.qmd", line=99)["error"]["message"]
 
 
 def test_ledger_locate_writes_the_new_places(client, ledger, paper):
     (paper / "sections" / "_intro.qmd").write_text(f"# Introduction\n\nA new opening sentence.\n{SENTENCE}\n{WIDENS}\n")
     moved = client.result("ledger.locate")
-    assert {m["id"]: (m["to"]["line"], m["state"]) for m in moved} == {"WJ1.01": (4, "moved"), "WJ1.02": (5, "moved")}
+    assert {m["id"]: (m["to"]["line"], m["state"]) for m in moved} == {"JS1.01": (4, "moved"), "JS1.02": (5, "moved")}
     comments = {c["id"]: c for c in client.result("ledger.comments")}
-    assert comments["WJ1.01"]["where"]["line"] == 4
-    assert comments["WJ1.03"]["where"]["state"] == "same"   # closed: left alone
-    assert [m["id"] for m in client.result("ledger.locate", all=True)] == ["WJ1.03"]
-    assert {c["id"]: c for c in client.result("ledger.comments")}["WJ1.03"]["where"]["state"] == "gone"
+    assert comments["JS1.01"]["where"]["line"] == 4
+    assert comments["JS1.03"]["where"]["state"] == "same"   # closed: left alone
+    assert [m["id"] for m in client.result("ledger.locate", all=True)] == ["JS1.03"]
+    assert {c["id"]: c for c in client.result("ledger.comments")}["JS1.03"]["where"]["state"] == "gone"
 
 
 def test_the_cli_set_and_anchor_still_print_what_they_did(ledger, paper):
     run = lambda *args: subprocess.run([sys.executable, "-m", "scriptorium", "ledger", *args], cwd=paper,  # noqa: E731
                                        capture_output=True, encoding="utf-8")
-    assert run("set", "WJ1.01", "--status", "declined", "--kind", "wording").stdout.strip() == "WJ1.01: declined · wording"
-    assert run("anchor", "WJ1.03", "--file", "sections/_intro.qmd", "--line", "3").stdout.strip() == \
-        "WJ1.03 → sections/_intro.qmd:3"
+    assert run("set", "JS1.01", "--status", "declined", "--kind", "wording").stdout.strip() == "JS1.01: declined · wording"
+    assert run("anchor", "JS1.03", "--file", "sections/_intro.qmd", "--line", "3").stdout.strip() == \
+        "JS1.03 → sections/_intro.qmd:3"
     assert "0 anchor(s) changed" in subprocess.run([sys.executable, "-m", "scriptorium", "locate"], cwd=paper,
                                                    capture_output=True, text=True).stdout
-    bad = run("set", "WJ1.01", "--proposal", "{not json")
+    bad = run("set", "JS1.01", "--proposal", "{not json")
     assert bad.returncode != 0 and "--proposal takes JSON" in bad.stderr
 
 
