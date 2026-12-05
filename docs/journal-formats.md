@@ -24,6 +24,12 @@ Any other journal is one you add yourself (below). In the manuscript's front mat
 
 ## Built-in journals
 
+Digital Discovery and JCTC number headings automatically. JCIM and Journal of Cheminformatics use unnumbered headings. When rendering any of these journals, Scriptorium removes typed section numbers such as `1.1` from subsection titles and uses the journal's style for `@sec-…` references.
+
+In Supporting Information, layouts with automatic numbering also replace typed labels such as `S1.` or `S1.2` with the layout's own number. Unnumbered SI layouts keep these labels.
+
+The preprint follows the paper's own PDF settings. If a heading has both a typed number and automatic numbering, the app's render notes and `scriptorium doctor` identify the clash. Remove the typed numbers or set `number-sections: false` for the paper's PDF.
+
 ### JCTC and JCIM
 
 Typeset with the `achemso` class from your own LaTeX, in three layouts: `journal` (two columns), `submission` (the class's manuscript, one column and double spaced, which `export` sends), and `template`.

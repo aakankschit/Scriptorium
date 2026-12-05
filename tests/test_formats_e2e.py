@@ -60,7 +60,7 @@ affiliations:
 """
 
 INTRODUCTION = """\
-# Introduction {#sec-introduction}
+# 1 Introduction {#sec-introduction}
 
 Make-on-demand libraries now list billions of molecules [@solberg2021; @baek2022].
 Scoring every one of them is out of reach, an old problem [@okafor2019], with a noise σ of 0.5 kcal/mol.
@@ -144,7 +144,8 @@ def journal_paper(kernel_python, tmp_path_factory) -> Path:
     (paper / "_authors.yml").write_text(AUTHORS)
     (paper / "sections" / "_introduction.qmd").write_text(INTRODUCTION)
     results = paper / "sections" / "_results.qmd"
-    results.write_text(results.read_text() + WIDE_FIGURE)
+    results.write_text(results.read_text().replace("# Results {#sec-results}", "# 3. Results {#sec-results}")
+                       + WIDE_FIGURE)
     refs = paper / "references.bib"
     refs.write_text(refs.read_text() + ENTRIES)
     root = paper / "manuscript.qmd"

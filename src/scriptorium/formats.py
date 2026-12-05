@@ -1196,9 +1196,6 @@ def prepare(folder: Path | str, format: str, cfg: dict | None = None, layout: st
     `_extensions/scriptorium/`, which holds its own .gitignore, so a paper prepared in
     place still has nothing new to commit."""
     cfg = kitconfig.load(strict=False) if cfg is None else cfg
-    fmt = find(cfg, format, layout)
-    if for_pdf:
-        fmt = repair_format(cfg, fmt)
     folder = Path(folder).expanduser().resolve()
     repo, docs = paper_documents(cfg)
     if not folder.is_dir():
@@ -1211,10 +1208,19 @@ def prepare(folder: Path | str, format: str, cfg: dict | None = None, layout: st
                           "tex_args": ["--to", "latex"],
                           "output": (out_dir / rel.with_suffix(".pdf")).relative_to(folder).as_posix(),
                           "tex_output": (out_dir / rel.with_suffix(".tex")).relative_to(folder).as_posix()})
-    result = {"format": fmt["id"], "journal": fmt["journal"], "layout": fmt["layout"], "to": "pdf",
+    result = {"format": PREPRINT, "journal": None, "layout": None, "to": "pdf",
               "folder": str(folder), "documents": documents, "written": [], "notes": [], "missing": []}
-    if fmt["id"] == PREPRINT:
+    if format.strip() == PREPRINT:
+        from .headings import preprint_heading_note
+        for entry in documents:
+            note = preprint_heading_note(folder, folder / entry["path"], si=entry["role"] == "si")
+            entry["notes"] = [note] if note else []
+            result["notes"].extend(entry["notes"])
         return result
+    fmt = find(cfg, format, layout)
+    if for_pdf:
+        fmt = repair_format(cfg, fmt)
+    result.update(format=fmt["id"], journal=fmt["journal"], layout=fmt["layout"])
     if fmt.get("problem") or fmt.get("fetch_template"):
         raise SystemExit(cannot_render(fmt))
 
@@ -1484,6 +1490,8 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
         if bibs:
             meta["scriptorium"]["bibliography"] = [path.removesuffix(".bib") for path in bibs]
         meta["number-sections"] = bool(spec.get("number_sections", True))
+        if role == "si":
+            meta["scriptorium"]["document-role"] = "si"
         glyphs = glyph_lines(folder, here)
         if literal_doi:
             glyphs.append(DOI_HEADER)

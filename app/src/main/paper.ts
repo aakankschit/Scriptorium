@@ -349,7 +349,7 @@ export class PaperSession {
   private async prepareStyle(job: RenderJob): Promise<PreparedStyle> {
     const prepared = await this.backend.call<PreparedFormat>('format.prepare', { folder: this.shadow, format: job.style })
     const doc = prepared.documents.find((d) => d.path === job.doc)
-    if (!doc || doc.own) return { own: true, notes: prepared.notes }
+    if (!doc || doc.own) return { own: true, notes: doc?.notes ?? prepared.notes }
     return { args: doc.args, output: path.join(this.shadow, doc.output), keep: path.join(this.keptFolder(job), path.basename(doc.output)), notes: prepared.notes }
   }
 
