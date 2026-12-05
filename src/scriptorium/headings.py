@@ -51,7 +51,7 @@ def _headings(doc: Path, parents: tuple[Path, ...] = ()):
             yield len(heading[1]), heading[2]
 
 
-def preprint_heading_note(folder: Path, doc: Path) -> str | None:
+def preprint_heading_note(folder: Path, doc: Path, *, si: bool = False) -> str | None:
     if not _pdf_numbers_sections(folder, doc):
         return None
     section = 0
@@ -64,8 +64,10 @@ def preprint_heading_note(folder: Path, doc: Path) -> str | None:
         if level == 1:
             section += 1
         # Match the prefix recognized by the journal filter in shared/early.lua.
-        prefix = re.match(r"([0-9]+(?:\.[0-9]+)*)(\.?)\s+\S", title)
-        if prefix and prefix[1].count(".") + 1 == level and (level > 1 or prefix[2] or prefix[1] == str(section)):
+        si_label = si and title.startswith("S")
+        prefix = re.match(r"([0-9]+(?:\.[0-9]+)*)(\.?)\s+\S", title[1:] if si_label else title)
+        if (prefix and prefix[1].count(".") + 1 == level
+                and (si_label or level > 1 or prefix[2] or prefix[1] == str(section))):
             return (f"“{title}” in {doc.name} will have two section numbers in the paper's own PDF. "
                     "Remove the typed section numbers or turn off automatic numbering "
                     "for the paper's own PDF with `number-sections: false`.")

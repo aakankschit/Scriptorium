@@ -1213,7 +1213,7 @@ def prepare(folder: Path | str, format: str, cfg: dict | None = None, layout: st
     if format.strip() == PREPRINT:
         from .headings import preprint_heading_note
         for entry in documents:
-            note = preprint_heading_note(folder, folder / entry["path"])
+            note = preprint_heading_note(folder, folder / entry["path"], si=entry["role"] == "si")
             entry["notes"] = [note] if note else []
             result["notes"].extend(entry["notes"])
         return result
@@ -1490,6 +1490,8 @@ def _write_prepared(result: dict, fmt: dict, prof: dict, folder: Path, documents
         if bibs:
             meta["scriptorium"]["bibliography"] = [path.removesuffix(".bib") for path in bibs]
         meta["number-sections"] = bool(spec.get("number_sections", True))
+        if role == "si":
+            meta["scriptorium"]["document-role"] = "si"
         glyphs = glyph_lines(folder, here)
         if literal_doi:
             glyphs.append(DOI_HEADER)

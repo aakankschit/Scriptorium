@@ -243,8 +243,8 @@ def test_prepare_puts_the_extension_and_its_settings_in_the_folder(paper):
     beside = meta_of(paper / si["args"][-1])
     assert beside["scriptorium-acs"] == {"journal": "jctcce", "manuscript": "suppinfo", "layout": "traditional",
                                          "single-spaced": True}, "the SI is never in two columns"
-    assert beside["scriptorium"] == {"two-column": False, "si": True, "plain-cite": "cite", "column-cm": 8.46,
-                                     "bibliography": [f"{made}/references"]}
+    assert beside["scriptorium"] == {"two-column": False, "si": True, "document-role": "si", "plain-cite": "cite",
+                                     "column-cm": 8.46, "bibliography": [f"{made}/references"]}
     assert (ext / "early.lua").is_file() and (ext / "late.lua").is_file() and (ext / "glyphs.tex").is_file()
 
     safe = (paper / made / "references.bib").read_text()
@@ -286,10 +286,17 @@ def test_prepare_carries_the_papers_own_glyphs(paper):
                                "\\newunicodechar{℃}{\\textcelsius}  % added by the author\n"}]
 
 
-def test_journal_heading_prefixes():
+def filtered_headings(source: str, numbered: bool = False) -> list:
     pandoc = respond.pandoc_cmd()
     if not pandoc:
         pytest.skip("needs Quarto or pandoc")
+    args = ["--number-sections"] if numbered else []
+    result = subprocess.run([*pandoc, *args, "--lua-filter", str(formats.SHARED / "early.lua"), "-t", "json"],
+                            input=source, text=True, capture_output=True, check=True)
+    return [block["c"] for block in json.loads(result.stdout)["blocks"]]
+
+
+def test_journal_heading_prefixes():
     source = """\
 # 1 *Introduction* {#sec-intro}
 ## 1.1 Sampling
@@ -304,9 +311,7 @@ def test_journal_heading_prefixes():
 ## 1.2no-space
 ## 1.2
 """
-    result = subprocess.run([*pandoc, "--lua-filter", str(formats.SHARED / "early.lua"), "-t", "json"],
-                            input=source, capture_output=True, text=True, check=True)
-    headings = [block["c"] for block in json.loads(result.stdout)["blocks"]]
+    headings = filtered_headings(source)
     assert headings[0] == [1, ["sec-intro", [], []], [{"t": "Emph", "c": [{"t": "Str", "c": "Introduction"}]}]]
     assert ["".join(word.get("c", " ") for word in words) for _, _, words in headings[1:]] == [
         "Sampling", "Analysis", "Results", "Methods", "2026 update", "3D structures", "3 materials",
@@ -320,6 +325,18 @@ def test_prepare_for_the_preprint_writes_nothing(paper):
     assert [d["args"] for d in res["documents"]] == [["--to", "pdf"], ["--to", "pdf"]]
     assert all(d["own"] for d in res["documents"])
     assert res["documents"][0]["output"] == "_output/manuscript.pdf"
+
+
+@pytest.mark.parametrize(("role", "numbered"), [("si", True), ("si", False), ("manuscript", True)])
+def test_s_labels_are_only_removed_from_automatically_numbered_si(role, numbered):
+    headings = ["# S1 Methods", "## S1.1 SMILES strings", "## S1.2. S-adenosyl compounds", "# S2. Results",
+                "# S3. Appendix {.unnumbered}", "# S2.3 Wrong level", "## S1.3no-space", "# SMILES strings"]
+    source = f"---\nscriptorium:\n  document-role: {role}\n---\n" + "\n".join(headings)
+    titles = ["".join(word.get("c", " ") for word in words) for _, _, words in filtered_headings(source, numbered)]
+    expected = [line.split(" ", 1)[1].removesuffix(" {.unnumbered}") for line in headings]
+    if role == "si" and numbered:
+        expected[:4] = ["Methods", "SMILES strings", "S-adenosyl compounds", "Results"]
+    assert titles == expected
 
 
 def test_preprint_warns_only_for_a_numbered_document_with_typed_numbers(paper):
@@ -343,6 +360,19 @@ def test_preprint_warns_only_for_a_numbered_document_with_typed_numbers(paper):
     root.write_text("{{< include sections/_intro.qmd >}}\n")
     intro.write_text("# 2026 update\n## 3D structures\n# 1.1 Wrong depth\n## 1.2 Aside {.unnumbered}\n"
                      "```python\n## 1.3 A Python comment\n```\n<!--\n## 1.4 Hidden\n-->\n")
+    assert formats.prepare(paper, "preprint")["notes"] == []
+
+
+def test_preprint_warns_about_s_labels_only_in_the_configured_si(paper):
+    (paper / "_quarto.yml").write_text("number-sections: true\n")
+    (paper / "scriptorium.toml").write_text('root = "manuscript.qmd"\nsi = "appendix.qmd"\n')
+    for name in ("manuscript.qmd", "appendix.qmd"):
+        (paper / name).write_text("# SMILES strings\n## S-adenosyl compounds\n## S1.2. Reagents\n")
+    prepared = formats.prepare(paper, "preprint")
+    note, = prepared["notes"]
+    assert "S1.2. Reagents" in note and "appendix.qmd" in note
+    assert [doc["notes"] for doc in prepared["documents"]] == [[], [note]]
+    (paper / "appendix.qmd").write_text("# SMILES strings\n## S-adenosyl compounds\n")
     assert formats.prepare(paper, "preprint")["notes"] == []
 
 
@@ -1042,7 +1072,7 @@ def test_prepare_for_the_rsc_style_layout(paper, monkeypatch):
     assert sorted(p.name for p in (ext / "prepared").iterdir()) == ["dd-journal-si.yml", "dd-journal.yml",
                                                                     "references.bib"]
     beside = meta_of(paper / si["args"][-1])
-    assert beside["scriptorium"] == {"two-column": False, "plain-cite": "cite", "column-cm": 8.3,
+    assert beside["scriptorium"] == {"two-column": False, "document-role": "si", "plain-cite": "cite", "column-cm": 8.3,
                                      "bibliography": [f"{made}/references"]}, "the SI is never in two columns"
     assert beside["scriptorium-rsc"] == {"style": RSC_STYLE, "fonts": ALL_FACES, "si": True}
     assert beside["geometry"] == ["a4paper", "margin=2.5cm"]

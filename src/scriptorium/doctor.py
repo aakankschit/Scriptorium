@@ -409,7 +409,7 @@ def run_checks(cfg: dict, rep: Report, python: bool = True) -> Report:
         from .headings import preprint_heading_note
         from .sends import documents
         for doc in documents(cfg, repo, root):
-            if note := preprint_heading_note(repo, doc):
+            if note := preprint_heading_note(repo, doc, si=doc != root):
                 rep.note(note)
     wrong = journal_problem(cfg)
     if wrong:   # (a journal that is here is not a finding)

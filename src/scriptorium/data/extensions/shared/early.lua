@@ -20,6 +20,7 @@ local bibliographies = {}
 local before_bibliography = ""
 local placed = false
 local numbered = true
+local numbered_si = false
 local headings = {}   -- a heading's identifier -> what the heading says
 
 local function text_of(value)
@@ -77,11 +78,13 @@ local function prepare_heading(header)
   local words = header.content
   if #words >= 3 and words[1].t == "Str" and words[2].t == "Space" then
     local prefix, trailing_dot = words[1].text:gsub("%.$", "")
+    local si_label = numbered_si and not header.classes:includes("unnumbered") and prefix:match("^S(%d.*)$")
+    prefix = si_label or prefix
     local parts, depth = prefix:gsub("%d+", "#")
     -- One component per heading level. A lone integer could also be part
     -- of the title ("2026 update"), so require the actual section ordinal.
     if depth == header.level and parts == "#" .. string.rep(".#", depth - 1)
-        and (depth > 1 or trailing_dot == 1 or prefix == tostring(section)) then
+        and (si_label or depth > 1 or trailing_dot == 1 or prefix == tostring(section)) then
       words:remove(1)
       words:remove(1)
       header.content = words
@@ -175,6 +178,7 @@ return {
       read_bibliographies(meta)
       -- `number-sections` reaches pandoc as an option of the writer, not as metadata
       numbered = PANDOC_WRITER_OPTIONS.number_sections ~= false
+      numbered_si = numbered and text_of(wanted["document-role"]) == "si"
     end
   },
   { Header = prepare_heading },
