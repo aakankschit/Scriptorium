@@ -361,11 +361,14 @@ def widen_tables(docx: Path) -> None:
     os.replace(tmp, docx)
 
 
+WORD_NEEDS_QUARTO = "Word needs Quarto or pandoc on PATH."
+
+
 def to_docx(md: Path, out: Path, work: Path) -> Path | None:
     """`md` as a Word document at `out`; None (with a note) when there is no pandoc."""
     cmd = pandoc_cmd()
     if not cmd:
-        print("  no response.docx: Word output needs Quarto (or pandoc) on PATH")
+        print(f"  {out.name} was not written. {WORD_NEEDS_QUARTO}")
         return None
     ref = work / REFERENCE_DOCX
     if not ref.exists():
@@ -374,7 +377,7 @@ def to_docx(md: Path, out: Path, work: Path) -> Path | None:
         r = subprocess.run([*cmd, "-o", str(raw), "--print-default-data-file", "reference.docx"],
                            capture_output=True, text=True)
         if r.returncode != 0:
-            print(f"  no response.docx: pandoc failed: {r.stderr.strip()[:300]}")
+            print(f"  no {out.name}: pandoc failed: {r.stderr.strip()[:300]}")
             return None
         patch_reference(raw, ref)
     tmp = out.with_name(out.name + ".tmp.docx")

@@ -801,7 +801,8 @@ def reply_export(p: dict) -> dict:
     if out.get("missing"):
         problems.append("These comments could not be found in the annotated PDF: " + ", ".join(out["missing"]))
     if any(not group.get("docx") for group in groups):
-        problems.append("Word export failed. Check Quarto in Setup, then export again.")
+        problems.append("Word export failed. Check Quarto in Setup, then export again."
+                        if respond.pandoc_cmd() else respond.WORD_NEEDS_QUARTO)
     if target.kind == "round" and target.rounds[0][1]["round"].get("source", "pdf") == "pdf" and not out["replied"]:
         problems.append("The original annotated PDF is missing. Restore it to the round folder to export the reply PDF.")
     return {"files": files, "problems": problems}

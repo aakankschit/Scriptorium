@@ -269,5 +269,10 @@ def test_desktop_export_includes_tables_and_annotated_pdf(paper, diffs):
     result = server.reply_export({"round": "WJ1"})
     outputs = [Path(name) for name in result["files"]]
     assert all(file.is_file() for file in outputs)
-    assert {file.name for file in outputs} == {"replied.pdf", "response.docx", "response.md",
-                                               f"responses-{TODAY}.docx", f"responses-{TODAY}.md"}
+    expected = {"replied.pdf", "response.md", f"responses-{TODAY}.md"}
+    if respond.pandoc_cmd():
+        expected.update({"response.docx", f"responses-{TODAY}.docx"})
+        assert result["problems"] == []
+    else:
+        assert result["problems"] == ["Word needs Quarto or pandoc on PATH."]
+    assert {file.name for file in outputs} == expected
