@@ -41,18 +41,18 @@ describe('Turns', () => {
     const b = backend()
     const turns = new Turns()
     const said: ChatEvent[] = []
-    await turns.begin(1, b, 'gemini', { comment: 'WJ3.08', prompt: 'fix' })
+    await turns.begin(1, b, 'gemini', { comment: 'JS3.08', prompt: 'fix' })
     await turns.end(1, b, (e) => said.push(e))
     const kept = b.calls.find((c) => c.method === 'changes.record_turn')
-    expect(kept?.params).toMatchObject({ comment: 'WJ3.08', before: 'c1', after: 'c2', by: 'gemini' })
-    expect(said[0]).toMatchObject({ type: 'turn', turn: { comment: 'WJ3.08', recorded: 2 } })
+    expect(kept?.params).toMatchObject({ comment: 'JS3.08', before: 'c1', after: 'c2', by: 'gemini' })
+    expect(said[0]).toMatchObject({ type: 'turn', turn: { comment: 'JS3.08', recorded: 2 } })
   })
 
   it('says nothing when the turn changed no file, and ends a turn once', async () => {
     const b = backend([])
     const turns = new Turns()
     const said: ChatEvent[] = []
-    await turns.begin(1, b, 'claude', { comment: 'WJ3.08', prompt: 'explain' })
+    await turns.begin(1, b, 'claude', { comment: 'JS3.08', prompt: 'explain' })
     await turns.end(1, b, (e) => said.push(e))
     await turns.end(1, b, (e) => said.push(e)) // the result, and then the process going away
     expect(said).toEqual([])

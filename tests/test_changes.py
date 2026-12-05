@@ -198,14 +198,14 @@ def entry(prefix: str, n: int, line: int, text: str, **fields) -> dict:
 
 @pytest.fixture
 def rounds(paper) -> Path:
-    """WJ's third round and DM's second, both on the results section."""
+    """JS's third round and JD's second, both on the results section."""
     (paper / "sections" / "_results.qmd").write_text(BEFORE, encoding="utf-8", newline="\n")
     (paper / "manuscript.qmd").write_text("---\ntitle: T\n---\n\n{{< include sections/_intro.qmd >}}\n\n"
                                           "{{< include sections/_results.qmd >}}\n", encoding="utf-8", newline="\n")
     reviews = paper / "reviews"
     for folder, prefix, who, comments in (
-            ("2026-10-20_jespers", "WJ3", "Willem Jespers", [entry("WJ3", 8, 3, WELL), entry("WJ3", 11, 5, OUTRO)]),
-            ("2026-10-28_mobley", "DM2", "David L. Mobley", [entry("DM2", 19, 3, WELL), entry("DM2", 7, 1, INTRO)])):
+            ("2026-10-20_smith", "JS3", "John Smith", [entry("JS3", 8, 3, WELL), entry("JS3", 11, 5, OUTRO)]),
+            ("2026-10-28_doe", "JD2", "Jane Doe", [entry("JD2", 19, 3, WELL), entry("JD2", 7, 1, INTRO)])):
         rd = reviews / folder
         rd.mkdir(parents=True)
         (rd / "comments.json").write_text(json.dumps({
@@ -231,7 +231,7 @@ def edit_for(reviews: Path, paper: Path, cid: str, new_text: str, by: str = "han
 
 
 def test_existing_windows_change_paths_work_with_either_buffer_spelling(paper, rounds):
-    cid = "WJ3.08"
+    cid = "JS3.08"
     file, old_file = "sections/_results.qmd", r"sections\_results.qmd"
     changes.record_edit(rounds, cid, file, BEFORE, AFTER, by="hand", turn="t1")
     rd, data, c = changes.L.locate_id(rounds, cid)
@@ -249,91 +249,91 @@ def test_existing_windows_change_paths_work_with_either_buffer_spelling(paper, r
 
 
 def test_a_recorded_change_is_kept_in_the_ledger_once(paper, rounds):
-    made = edit_for(rounds, paper, "WJ3.08", AFTER)
+    made = edit_for(rounds, paper, "JS3.08", AFTER)
     assert [(r["old"], r["new"], r["by"], r["file"]) for r in made] == [
         ("well", "with an RMSE of 1.1 kcal/mol (n = 42)", "hand", "sections/_results.qmd")]
-    assert changes.record_edit(rounds, "WJ3.08", "sections/_results.qmd", BEFORE, AFTER, by="hand") == [], "not twice"
-    kept = json.loads((rounds / "2026-10-20_jespers" / "comments.json").read_text())["comments"][0]["changes"]
+    assert changes.record_edit(rounds, "JS3.08", "sections/_results.qmd", BEFORE, AFTER, by="hand") == [], "not twice"
+    kept = json.loads((rounds / "2026-10-20_smith" / "comments.json").read_text())["comments"][0]["changes"]
     assert len(kept) == 1 and kept[0]["id"] == made[0]["id"] and kept[0]["at"].endswith("Z")
 
 
 def test_a_change_replaced_for_another_comment_says_which(paper, rounds):
-    edit_for(rounds, paper, "WJ3.08", AFTER)
-    assert changes.states(rounds)["WJ3.08"]["state"] == "stands"
-    edit_for(rounds, paper, "DM2.19", page(INTRO, TABLE, OUTRO), by="claude")
+    edit_for(rounds, paper, "JS3.08", AFTER)
+    assert changes.states(rounds)["JS3.08"]["state"] == "stands"
+    edit_for(rounds, paper, "JD2.19", page(INTRO, TABLE, OUTRO), by="claude")
     st = changes.states(rounds)
-    assert (st["WJ3.08"]["state"], st["WJ3.08"]["by"]) == ("edited", ["DM2.19"])
-    assert st["WJ3.08"]["records"][0]["replaced_by"] == "DM2.19"
-    assert (st["DM2.19"]["state"], st["DM2.19"]["by"]) == ("stands", [])
-    assert changes.note("WJ3.08", st["WJ3.08"]) == "This passage was revised again later, in response to comment DM2.19."
-    assert changes.note("DM2.19", st["DM2.19"]) == ""
+    assert (st["JS3.08"]["state"], st["JS3.08"]["by"]) == ("edited", ["JD2.19"])
+    assert st["JS3.08"]["records"][0]["replaced_by"] == "JD2.19"
+    assert (st["JD2.19"]["state"], st["JD2.19"]["by"]) == ("stands", [])
+    assert changes.note("JS3.08", st["JS3.08"]) == "This passage was revised again later, in response to comment JD2.19."
+    assert changes.note("JD2.19", st["JD2.19"]) == ""
 
 
 def test_text_not_yet_saved_is_read_instead_of_the_file(paper, rounds):
-    edit_for(rounds, paper, "WJ3.08", AFTER)
+    edit_for(rounds, paper, "JS3.08", AFTER)
     unsaved = {"sections/_results.qmd": page(INTRO, TABLE, OUTRO)}
-    assert changes.states(rounds, unsaved)["WJ3.08"]["state"] == "edited"
-    assert changes.states(rounds)["WJ3.08"]["state"] == "stands"
+    assert changes.states(rounds, unsaved)["JS3.08"]["state"] == "edited"
+    assert changes.states(rounds)["JS3.08"]["state"] == "stands"
 
 
 def test_a_comments_own_second_change_is_not_an_overwrite(paper, rounds):
-    edit_for(rounds, paper, "WJ3.08", AFTER)
-    edit_for(rounds, paper, "WJ3.08", AFTER.replace("1.1", "1.3"))
-    st = changes.states(rounds)["WJ3.08"]
+    edit_for(rounds, paper, "JS3.08", AFTER)
+    edit_for(rounds, paper, "JS3.08", AFTER.replace("1.1", "1.3"))
+    st = changes.states(rounds)["JS3.08"]
     assert st["state"] == "stands" and st["by"] == []
     assert sorted(r["state"] for r in st["records"]) == ["revised", "stands"]
 
 
 def test_an_edit_by_hand_that_no_comment_owns_still_shows(paper, rounds):
-    edit_for(rounds, paper, "WJ3.08", AFTER)
+    edit_for(rounds, paper, "JS3.08", AFTER)
     results(paper, page(INTRO, TABLE, OUTRO))
-    st = changes.states(rounds)["WJ3.08"]
+    st = changes.states(rounds)["JS3.08"]
     assert (st["state"], st["by"]) == ("edited", [])
-    assert changes.note("WJ3.08", st) == "This passage was revised again later."
+    assert changes.note("JS3.08", st) == "This passage was revised again later."
 
 
 def test_an_edit_about_to_be_made_names_the_comments_whose_changes_it_rewrites(paper, rounds):
-    edit_for(rounds, paper, "WJ3.08", AFTER)
-    (rd, data, c) = changes.L.locate_id(rounds, "WJ3.08")
-    changes.L.set_fields(rounds, "WJ3.08", response="We now state the RMSE and sample size in the text.")
-    hits = changes.touching(rounds, "sections/_results.qmd", AFTER, page(INTRO, TABLE, OUTRO), but="DM2.19")
-    assert [(h["id"], h["response"]) for h in hits] == [("WJ3.08", "We now state the RMSE and sample size in the text.")]
+    edit_for(rounds, paper, "JS3.08", AFTER)
+    (rd, data, c) = changes.L.locate_id(rounds, "JS3.08")
+    changes.L.set_fields(rounds, "JS3.08", response="We now state the RMSE and sample size in the text.")
+    hits = changes.touching(rounds, "sections/_results.qmd", AFTER, page(INTRO, TABLE, OUTRO), but="JD2.19")
+    assert [(h["id"], h["response"]) for h in hits] == [("JS3.08", "We now state the RMSE and sample size in the text.")]
     assert changes.touching(rounds, "sections/_results.qmd", AFTER, AFTER.replace("42 neutral", "42 small neutral")) == []
-    assert changes.touching(rounds, "sections/_results.qmd", AFTER, page(INTRO, TABLE, OUTRO), but="WJ3.08") == [], \
+    assert changes.touching(rounds, "sections/_results.qmd", AFTER, page(INTRO, TABLE, OUTRO), but="JS3.08") == [], \
         "an edit for the same comment is not a warning"
     inside = AFTER.replace("an RMSE of 1.1", "an overall RMSE of 1.1")
-    assert [h["id"] for h in changes.touching(rounds, "sections/_results.qmd", AFTER, inside)] == ["WJ3.08"], \
+    assert [h["id"] for h in changes.touching(rounds, "sections/_results.qmd", AFTER, inside)] == ["JS3.08"], \
         "words put into the middle of the change"
     assert changes.touching(rounds, "sections/_other.qmd", AFTER, page(INTRO, TABLE, OUTRO)) == []
 
 
 def test_overlaps_list_what_was_replaced_what_stands_together_and_what_triage_linked(paper, rounds):
-    edit_for(rounds, paper, "WJ3.08", AFTER)
-    edit_for(rounds, paper, "DM2.19", page(INTRO, TABLE, OUTRO))
+    edit_for(rounds, paper, "JS3.08", AFTER)
+    edit_for(rounds, paper, "JD2.19", page(INTRO, TABLE, OUTRO))
     # Two comments whose changes both stand in the last paragraph.
-    edit_for(rounds, paper, "WJ3.11", page(INTRO, TABLE, OUTRO.replace("is meant", "is always meant")))
-    edit_for(rounds, paper, "DM2.07", page(INTRO, TABLE, OUTRO.replace("is meant", "is always meant").replace("from gas", "from the gas")))
+    edit_for(rounds, paper, "JS3.11", page(INTRO, TABLE, OUTRO.replace("is meant", "is always meant")))
+    edit_for(rounds, paper, "JD2.07", page(INTRO, TABLE, OUTRO.replace("is meant", "is always meant").replace("from gas", "from the gas")))
     found = changes.overlaps(rounds)
     assert [(o["kind"], o["comments"], o["replaced"], o["by"], o["line"]) for o in found] == [
-        ("replaced", ["WJ3.08", "DM2.19"], "WJ3.08", "DM2.19", 3),
-        ("together", ["DM2.07", "WJ3.11"], None, None, 5)]
-    assert [o["kind"] for o in changes.overlaps(rounds, "WJ3")] == ["replaced", "together"]
+        ("replaced", ["JS3.08", "JD2.19"], "JS3.08", "JD2.19", 3),
+        ("together", ["JD2.07", "JS3.11"], None, None, 5)]
+    assert [o["kind"] for o in changes.overlaps(rounds, "JS3")] == ["replaced", "together"]
 
-    rd, data, c = changes.L.locate_id(rounds, "WJ3.11")
-    c["links"] = {"conflicts": ["DM2.19"]}
+    rd, data, c = changes.L.locate_id(rounds, "JS3.11")
+    c["links"] = {"conflicts": ["JD2.19"]}
     changes.L.save(rd, data)
     kinds = [(o["kind"], o["comments"]) for o in changes.overlaps(rounds)]
-    assert ("conflict", ["DM2.19", "WJ3.11"]) in kinds and len(kinds) == 3
+    assert ("conflict", ["JD2.19", "JS3.11"]) in kinds and len(kinds) == 3
 
 
 def test_recorded_changes_can_be_dropped_one_by_one_or_by_turn(paper, rounds):
-    one = edit_for(rounds, paper, "WJ3.08", AFTER)[0]
+    one = edit_for(rounds, paper, "JS3.08", AFTER)[0]
     old = results(paper)
     new = page(INTRO, RMSE, OUTRO.replace("is meant", "is always meant"))
     results(paper, new)
-    changes.record_edit(rounds, "WJ3.11", "sections/_results.qmd", old, new, by="claude", turn="t1")
-    assert changes.forget(rounds, turn="t1") == 1 and "WJ3.11" not in changes.states(rounds)
-    assert changes.forget(rounds, cid="WJ3.08", record=one["id"]) == 1 and changes.states(rounds) == {}
+    changes.record_edit(rounds, "JS3.11", "sections/_results.qmd", old, new, by="claude", turn="t1")
+    assert changes.forget(rounds, turn="t1") == 1 and "JS3.11" not in changes.states(rounds)
+    assert changes.forget(rounds, cid="JS3.08", record=one["id"]) == 1 and changes.states(rounds) == {}
     assert changes.forget(rounds, turn="t1") == 0
 
 
@@ -347,41 +347,41 @@ from test_server import Client  # noqa: E402
 
 def test_changes_made_by_hand_are_offered_until_they_are_tied_to_a_comment(paper, rounds):
     changes.ensure_baseline(paper)
-    assert changes.candidates(paper, rounds, "WJ3.08") == []
+    assert changes.candidates(paper, rounds, "JS3.08") == []
     results(paper, page(INTRO, RMSE, OUTRO.replace("is meant", "is always meant")))
-    first, second = changes.candidates(paper, rounds, "WJ3.08")
+    first, second = changes.candidates(paper, rounds, "JS3.08")
     assert (first["old"], first["new"], first["near"], first["line"]) == ("well", "with an RMSE of 1.1 kcal/mol (n = 42)", True, 3)
     assert (second["old"], second["new"], second["near"]) == ("", "always", False)
 
-    out = changes.attribute(paper, rounds, "WJ3.08", [first["key"]])
+    out = changes.attribute(paper, rounds, "JS3.08", [first["key"]])
     assert len(out["added"]) == 1 and out["left"] == 1 and out["added"][0]["by"] == "hand"
-    assert [c["new"] for c in changes.candidates(paper, rounds, "WJ3.11")] == ["always"], "the other is still on offer"
-    assert changes.states(rounds)["WJ3.08"]["state"] == "stands"
+    assert [c["new"] for c in changes.candidates(paper, rounds, "JS3.11")] == ["always"], "the other is still on offer"
+    assert changes.states(rounds)["JS3.08"]["state"] == "stands"
 
 
 def test_a_change_made_on_top_of_another_names_the_words_it_replaced(paper, rounds):
-    """The baseline has "well"; WJ3.08 made it the RMSE; then by hand it became "closely (Table 2)".
-    What is offered for the second change replaces the RMSE, not "well", so WJ3.08 is seen as replaced."""
+    """The baseline has "well"; JS3.08 made it the RMSE; then by hand it became "closely (Table 2)".
+    What is offered for the second change replaces the RMSE, not "well", so JS3.08 is seen as replaced."""
     changes.ensure_baseline(paper)
     results(paper, page(INTRO, RMSE, OUTRO.replace("is meant", "is always meant")))
-    rmse = changes.candidates(paper, rounds, "WJ3.08")[0]
-    changes.attribute(paper, rounds, "WJ3.08", [rmse["key"]])   # "always" is left, so the baseline stays
+    rmse = changes.candidates(paper, rounds, "JS3.08")[0]
+    changes.attribute(paper, rounds, "JS3.08", [rmse["key"]])   # "always" is left, so the baseline stays
     results(paper, page(INTRO, TABLE, OUTRO.replace("is meant", "is always meant")))
-    offered = changes.candidates(paper, rounds, "DM2.19")
+    offered = changes.candidates(paper, rounds, "JD2.19")
     table = next(c for c in offered if c["new"] == "closely (Table 2)")
     assert table["old"] == "with an RMSE of 1.1 kcal/mol (n = 42)"
-    changes.attribute(paper, rounds, "DM2.19", [table["key"]])
+    changes.attribute(paper, rounds, "JD2.19", [table["key"]])
     st = changes.states(rounds)
-    assert (st["WJ3.08"]["state"], st["WJ3.08"]["by"]) == ("edited", ["DM2.19"])
-    assert st["DM2.19"]["state"] == "stands"
+    assert (st["JS3.08"]["state"], st["JS3.08"]["by"]) == ("edited", ["JD2.19"])
+    assert st["JD2.19"]["state"] == "stands"
 
 
 def test_when_nothing_is_left_the_baseline_moves_to_now(paper, rounds):
     changes.ensure_baseline(paper)
     was = changes.baseline(paper)
     results(paper, AFTER)
-    only_one = only(changes.candidates(paper, rounds, "WJ3.08"))
-    assert changes.attribute(paper, rounds, "WJ3.08", [only_one["key"]])["left"] == 0
+    only_one = only(changes.candidates(paper, rounds, "JS3.08"))
+    assert changes.attribute(paper, rounds, "JS3.08", [only_one["key"]])["left"] == 0
     assert changes.baseline(paper) != was
     assert changes.candidates(paper, rounds) == []
     results(paper, page(INTRO, TABLE, OUTRO))
@@ -390,7 +390,7 @@ def test_when_nothing_is_left_the_baseline_moves_to_now(paper, rounds):
 
 def test_the_ledger_and_files_that_are_not_text_are_never_offered(paper, rounds):
     changes.ensure_baseline(paper)
-    changes.L.set_fields(rounds, "WJ3.08", response="A response.")
+    changes.L.set_fields(rounds, "JS3.08", response="A response.")
     (paper / "references.bib").write_text("@article{new2026, title = {Fetched from Zotero}}\n",
                                           encoding="utf-8", newline="\n")
     (paper / "figure.png").write_bytes(b"\x89PNG\x00\x01")
@@ -403,10 +403,10 @@ def test_what_a_turn_changed_is_recorded_for_its_comment_and_is_not_offered_agai
     before = history.checkpoint(paper, kind="turn-before", meta={"turn": "t1"})
     results(paper, AFTER)
     after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t1"})
-    made = changes.record_turn(paper, rounds, "WJ3.08", before["id"], after["id"], by="claude", turn="t1")
+    made = changes.record_turn(paper, rounds, "JS3.08", before["id"], after["id"], by="claude", turn="t1")
     assert [(r["old"], r["new"], r["by"], r["turn"]) for r in made] == [("well", "with an RMSE of 1.1 kcal/mol (n = 42)", "claude", "t1")]
     assert changes.candidates(paper, rounds) == [], "the record accounts for it"
-    assert changes.record_turn(paper, rounds, "WJ3.08", before["id"], after["id"], by="claude", turn="t1") == []
+    assert changes.record_turn(paper, rounds, "JS3.08", before["id"], after["id"], by="claude", turn="t1") == []
 
 
 def test_the_server_records_a_turn_and_takes_it_back(paper, rounds):
@@ -415,25 +415,25 @@ def test_the_server_records_a_turn_and_takes_it_back(paper, rounds):
         assert c.result("changes.begin")["ok"] is True
         status = c.result("history.status")
         assert status["ok"] and status["branch"] == "main" and "sections/_results.qmd" in [f["path"] for f in status["changed"]]
-        before = c.result("history.checkpoint", kind="turn-before", meta={"turn": "t1", "comment": "WJ3.08"})
+        before = c.result("history.checkpoint", kind="turn-before", meta={"turn": "t1", "comment": "JS3.08"})
         results(paper, AFTER)
         (paper / "sections" / "_new.qmd").write_text("A file the turn made.\n", encoding="utf-8", newline="\n")
-        c.result("ledger.set", id="WJ3.08", response="Done.")
-        after = c.result("history.checkpoint", kind="turn-after", meta={"turn": "t1", "comment": "WJ3.08"})
+        c.result("ledger.set", id="JS3.08", response="Done.")
+        after = c.result("history.checkpoint", kind="turn-after", meta={"turn": "t1", "comment": "JS3.08"})
         files = c.result("history.changed", a=before["id"], b=after["id"])
         assert [(f["path"], f["state"]) for f in files] == [("sections/_new.qmd", "added"), ("sections/_results.qmd", "modified")], \
             "the ledger is not listed: it is never rolled back"
         turn = c.result("history.turns")[0]
         assert (turn["turn"], turn["before"], turn["after"], len(turn["files"])) == ("t1", before["id"], after["id"], 2)
 
-        kept = c.result("changes.record_turn", comment="WJ3.08", before=before["id"], after=after["id"], by="claude", turn="t1")
+        kept = c.result("changes.record_turn", comment="JS3.08", before=before["id"], after=after["id"], by="claude", turn="t1")
         assert kept["added"] == 2, "the changed sentence, and the sentence of the file the turn made"
         assert sorted(r["new"] for r in kept["comment"]["changes"]) == ["A file the turn made.", "with an RMSE of 1.1 kcal/mol (n = 42)"]
-        assert c.result("changes.states")["WJ3.08"]["state"] == "stands"
+        assert c.result("changes.states")["JS3.08"]["state"] == "stands"
         assert c.result("history.text", rev=before["id"], path="sections/_results.qmd") == {"text": BEFORE}
         assert c.result("history.text", rev=before["id"], path="sections/_new.qmd") == {"text": None}
-        hits = c.result("changes.touching", file="sections/_results.qmd", before=AFTER, after=page(INTRO, TABLE, OUTRO), comment="DM2.19")
-        assert [h["id"] for h in hits] == ["WJ3.08"]
+        hits = c.result("changes.touching", file="sections/_results.qmd", before=AFTER, after=page(INTRO, TABLE, OUTRO), comment="JD2.19")
+        assert [h["id"] for h in hits] == ["JS3.08"]
 
         plan = c.result("history.undo", before=before["id"], after=after["id"], dry_run=True)
         assert plan["reverted"] == ["sections/_new.qmd", "sections/_results.qmd"] and plan["checkpoint"] is None
@@ -442,9 +442,9 @@ def test_the_server_records_a_turn_and_takes_it_back(paper, rounds):
         assert done["reverted"] == plan["reverted"] and done["conflicts"] == [] and done["forgotten"] == 2
         assert results(paper) == BEFORE and not (paper / "sections" / "_new.qmd").exists()
         assert c.result("changes.states") == {}, "the turn's record went with it"
-        entry = next(x for x in c.result("ledger.comments") if x["id"] == "WJ3.08")
+        entry = next(x for x in c.result("ledger.comments") if x["id"] == "JS3.08")
         assert entry["response"] == "Done.", "the response written during the turn stays"
-        assert c.result("changes.note", comment="WJ3.08") == {"note": ""}
+        assert c.result("changes.note", comment="JS3.08") == {"note": ""}
 
         back = c.result("history.restore", rev=done["checkpoint"], paths=["sections/_results.qmd"])
         assert back["restored"] == ["sections/_results.qmd"] and results(paper) == AFTER
@@ -457,13 +457,13 @@ def test_the_server_offers_and_ties_changes_made_by_hand(paper, rounds):
     try:
         c.result("changes.begin")
         results(paper, AFTER)
-        offered = c.result("changes.candidates", comment="WJ3.08")
+        offered = c.result("changes.candidates", comment="JS3.08")
         assert [(o["new"], o["near"]) for o in offered] == [("with an RMSE of 1.1 kcal/mol (n = 42)", True)]
-        tied = c.result("changes.attribute", comment="WJ3.08", keys=[offered[0]["key"]])
+        tied = c.result("changes.attribute", comment="JS3.08", keys=[offered[0]["key"]])
         assert (tied["added"], tied["left"]) == (1, 0) and tied["comment"]["changes"][0]["by"] == "hand"
         results(paper, page(INTRO, TABLE, OUTRO))
-        assert c.result("changes.states")["WJ3.08"]["state"] == "edited"
-        assert c.result("changes.note", comment="WJ3.08") == {"note": "This passage was revised again later."}
+        assert c.result("changes.states")["JS3.08"]["state"] == "edited"
+        assert c.result("changes.note", comment="JS3.08") == {"note": "This passage was revised again later."}
         assert len(c.result("changes.candidates")) == 1
         c.result("changes.dismiss")
         assert c.result("changes.candidates") == []
@@ -493,7 +493,7 @@ def test_a_whole_file_a_turn_wrote_is_not_kept_as_a_comments_change(paper, round
                                                  encoding="utf-8", newline="\n")
     results(paper, AFTER)
     after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t2"})
-    made = changes.record_turn(paper, rounds, "WJ3.08", before["id"], after["id"], by="claude", turn="t2")
+    made = changes.record_turn(paper, rounds, "JS3.08", before["id"], after["id"], by="claude", turn="t2")
     assert [r["file"] for r in made] == ["sections/_results.qmd"]
 
 
@@ -506,37 +506,37 @@ def test_an_undo_that_leaves_a_file_keeps_the_record_of_that_file(paper, rounds)
         intro = paper / "sections" / "_intro.qmd"
         intro.write_text(intro.read_text(encoding="utf-8").replace("widens", "grows wider"), encoding="utf-8", newline="\n")
         after = c.result("history.checkpoint", kind="turn-after", meta={"turn": "t3"})
-        assert c.result("changes.record_turn", comment="WJ3.08", before=before["id"], after=after["id"], by="claude", turn="t3")["added"] == 2
+        assert c.result("changes.record_turn", comment="JS3.08", before=before["id"], after=after["id"], by="claude", turn="t3")["added"] == 2
         results(paper, AFTER.replace("42 neutral", "42 small neutral"))   # the author goes on in one of the two files
         done = c.result("history.undo", before=before["id"], after=after["id"], turn="t3")
         assert (done["reverted"], done["conflicts"], done["forgotten"]) == (["sections/_intro.qmd"], ["sections/_results.qmd"], 1)
-        left = c.result("changes.states")["WJ3.08"]
+        left = c.result("changes.states")["JS3.08"]
         assert [(r["file"], r["state"]) for r in left["records"]] == [("sections/_results.qmd", "stands")]
     finally:
         c.close()
 
 
 def test_a_passage_layer_by_layer_from_before_any_change_to_now(paper, rounds):
-    edit_for(rounds, paper, "WJ3.08", AFTER)
-    edit_for(rounds, paper, "DM2.19", page(INTRO, TABLE, OUTRO), by="claude")
-    for asked in ("WJ3.08", "DM2.19"):   # the same passage, from either comment
+    edit_for(rounds, paper, "JS3.08", AFTER)
+    edit_for(rounds, paper, "JD2.19", page(INTRO, TABLE, OUTRO), by="claude")
+    for asked in ("JS3.08", "JD2.19"):   # the same passage, from either comment
         layers = changes.layers(rounds, asked)
-        assert [layer["comment"] for layer in layers] == [None, "WJ3.08", "DM2.19"]
-        first, wj, dm = layers
+        assert [layer["comment"] for layer in layers] == [None, "JS3.08", "JD2.19"]
+        first, js, jd = layers
         assert first["new"] == "well" and "hydration free energies well" in first["text"]
-        assert wj["new"] == "with an RMSE of 1.1 kcal/mol (n = 42)" and wj["state"] == "edited"
-        assert dm["state"] == "stands" and dm["by"] == "claude" and "closely (Table 2)" in dm["text"]
-        assert dm["line"] == 3
+        assert js["new"] == "with an RMSE of 1.1 kcal/mol (n = 42)" and js["state"] == "edited"
+        assert jd["state"] == "stands" and jd["by"] == "claude" and "closely (Table 2)" in jd["text"]
+        assert jd["line"] == 3
 
 
 def test_layers_follow_the_text_not_yet_saved_and_name_an_unknown_change(paper, rounds):
-    made = edit_for(rounds, paper, "WJ3.08", AFTER)
-    assert [layer["state"] for layer in changes.layers(rounds, "WJ3.08", made[0]["id"])] == [None, "stands"]
+    made = edit_for(rounds, paper, "JS3.08", AFTER)
+    assert [layer["state"] for layer in changes.layers(rounds, "JS3.08", made[0]["id"])] == [None, "stands"]
     unsaved = {"sections/_results.qmd": page(INTRO, TABLE, OUTRO)}
-    assert changes.layers(rounds, "WJ3.08", buffers=unsaved)[-1]["state"] != "stands"
-    assert changes.layers(rounds, "DM2.07") == []
+    assert changes.layers(rounds, "JS3.08", buffers=unsaved)[-1]["state"] != "stands"
+    assert changes.layers(rounds, "JD2.07") == []
     with pytest.raises(SystemExit):
-        changes.layers(rounds, "WJ3.08", "no-such-record")
+        changes.layers(rounds, "JS3.08", "no-such-record")
 
 
 def test_a_plain_history_undo_drops_what_the_last_turn_recorded_for_a_comment(paper, rounds, monkeypatch):
@@ -544,29 +544,29 @@ def test_a_plain_history_undo_drops_what_the_last_turn_recorded_for_a_comment(pa
     records go with its files, as they do when the app undoes it."""
     from scriptorium import cli, history
     monkeypatch.chdir(paper)
-    before = history.checkpoint(paper, kind="turn-before", meta={"turn": "t9", "comment": "WJ3.08"})["id"]
+    before = history.checkpoint(paper, kind="turn-before", meta={"turn": "t9", "comment": "JS3.08"})["id"]
     results(paper, AFTER)
-    after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t9", "comment": "WJ3.08"})["id"]
-    assert changes.record_turn(paper, rounds, "WJ3.08", before, after, by="claude", turn="t9")
+    after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t9", "comment": "JS3.08"})["id"]
+    assert changes.record_turn(paper, rounds, "JS3.08", before, after, by="claude", turn="t9")
     assert cli.main(["history", "undo", "--dry-run"]) == 0
-    assert "WJ3.08" in changes.states(rounds), "a dry run drops nothing"
+    assert "JS3.08" in changes.states(rounds), "a dry run drops nothing"
     assert cli.main(["history", "undo"]) == 0
     assert results(paper) == BEFORE
-    assert "WJ3.08" not in changes.states(rounds)
+    assert "JS3.08" not in changes.states(rounds)
 
 
 def test_a_turn_that_rewrote_another_comments_change_is_found_after_it(paper, rounds):
     """An assistant in Accept edits or Auto edits without asking: the warning comes from the turn's checkpoints."""
     from scriptorium import history
-    edit_for(rounds, paper, "WJ3.08", AFTER)
-    before = history.checkpoint(paper, kind="turn-before", meta={"turn": "t1", "comment": "DM2.19"})["id"]
+    edit_for(rounds, paper, "JS3.08", AFTER)
+    before = history.checkpoint(paper, kind="turn-before", meta={"turn": "t1", "comment": "JD2.19"})["id"]
     results(paper, page(INTRO, TABLE, OUTRO))
     (paper / "sections" / "_intro.qmd").write_text("A new introduction.\n", encoding="utf-8", newline="\n")
-    after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t1", "comment": "DM2.19"})["id"]
-    found = changes.turn_touched(paper, rounds, before, after, but="DM2.19")
+    after = history.checkpoint(paper, kind="turn-after", meta={"turn": "t1", "comment": "JD2.19"})["id"]
+    found = changes.turn_touched(paper, rounds, before, after, but="JD2.19")
     assert [(t["id"], t["file"], t["new"]) for t in found] == [
-        ("WJ3.08", "sections/_results.qmd", "with an RMSE of 1.1 kcal/mol (n = 42)")]
-    assert changes.turn_touched(paper, rounds, before, after, but="WJ3.08") == [], "a comment's own change is not reported"
+        ("JS3.08", "sections/_results.qmd", "with an RMSE of 1.1 kcal/mol (n = 42)")]
+    assert changes.turn_touched(paper, rounds, before, after, but="JS3.08") == [], "a comment's own change is not reported"
     quiet = history.checkpoint(paper, kind="turn-before", meta={"turn": "t2"})["id"]
     results(paper, page(INTRO, TABLE, OUTRO + " More."))
     done = history.checkpoint(paper, kind="turn-after", meta={"turn": "t2"})["id"]

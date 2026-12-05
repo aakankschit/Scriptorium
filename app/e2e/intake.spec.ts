@@ -20,7 +20,7 @@ with pymupdf.open() as doc:
     page.insert_text((72, 72), sentence)
     if note:
         mark = page.add_highlight_annot(page.search_for("Ultralarge libraries"))
-        mark.set_info(title="Willem Jespers", content=note, creationDate="D:20261128100500+00'00'")
+        mark.set_info(title="John Smith", content=note, creationDate="D:20261128100500+00'00'")
         mark.update()
     doc.save(output)
 `, output, sentence, annotated ? NOTE : ''], { cwd: REPO_DIR })
@@ -44,13 +44,13 @@ test('imports an annotated PDF from outside the paper and reveals its live comme
     await dialog.locator('input[name="sourcePath"]').fill(source)
     await expect(dialog.getByText('Annotated PDF · 1 page · 1 comment')).toBeVisible()
     await expect(dialog.getByText('No send stamp found', { exact: false })).toBeVisible()
-    await expect(dialog.locator('select[name="coauthor"]')).toHaveValue('WJ')
-    await expect(dialog.getByText('WJ1 · reviews/2026-11-28_jespers')).toBeVisible()
+    await expect(dialog.locator('select[name="coauthor"]')).toHaveValue('JS')
+    await expect(dialog.getByText('JS1 · reviews/2026-11-28_smith')).toBeVisible()
     await shot(running, 'import-pdf')
     await dialog.getByRole('button', { name: 'Import', exact: true }).click()
 
     await expect(dialog).toHaveCount(0)
-    const round = path.join(paper, 'reviews/2026-11-28_jespers')
+    const round = path.join(paper, 'reviews/2026-11-28_smith')
     expect(readFileSync(path.join(round, 'annotated.pdf'))).toEqual(original)
     const ledger = JSON.parse(readFileSync(path.join(round, 'comments.json'), 'utf8'))
     expect(ledger.comments[0].anchor.file).toBe(INTRO)
@@ -59,15 +59,15 @@ test('imports an annotated PDF from outside the paper and reveals its live comme
     expect(statSync(source).mtimeMs).toBe(modified)
 
     await expect(section).toBeVisible()
-    await expect(page.locator('.round-row')).toContainText('WJ1')
+    await expect(page.locator('.round-row')).toContainText('JS1')
     await expect(page.locator('.tab.active')).toContainText('_introduction.qmd')
-    await expect(page.locator('.margin .card[data-comment="WJ1.01"]')).toContainText(NOTE)
+    await expect(page.locator('.margin .card[data-comment="JS1.01"]')).toContainText(NOTE)
     await expect(page.locator('.cm-comment-selected')).toContainText('Ultralarge libraries')
-    await expect(page.locator('.status-notice')).toContainText('Imported 1 comment as WJ1 (1 anchored).')
+    await expect(page.locator('.status-notice')).toContainText('Imported 1 comment as JS1 (1 anchored).')
 
     await menu(running.app, 'show-reply')
     const response = 'We now define an ultralarge library as one containing at least a billion products.'
-    await page.locator('.reply').getByLabel('Response to WJ1.01').fill(response)
+    await page.locator('.reply').getByLabel('Response to JS1.01').fill(response)
     await page.getByRole('button', { name: 'Export reply…' }).click()
     const exported = page.getByRole('dialog', { name: 'Export reply' })
     for (const file of ['response.docx', 'response.md', 'replied.pdf']) {

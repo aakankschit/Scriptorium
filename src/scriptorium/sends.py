@@ -1,7 +1,7 @@
 """Versions sent to coauthors, and each coauthor's diff against what they last read.
 
-    scriptorium send --to WJ,DM [-m "first full draft"] [--dry-run] [--no-diff]
-    scriptorium send --to WJ,DM --formats pdf,docx,gdoc [--share]
+    scriptorium send --to JS,JD [-m "first full draft"] [--dry-run] [--no-diff]
+    scriptorium send --to JS,JD --formats pdf,docx,gdoc [--share]
     scriptorium status [--json]
 
 `send` renders the manuscript and the SI (when there is one) from a clean commit
@@ -9,7 +9,7 @@ and joins them into one PDF, with the commit stamped in the corner of every page
 It keeps that PDF under reviews/sent/<id>_<commit>/ with each document's .tex,
 records the send in reviews/sends.json, tags the commit `sent/<id>` with the
 recipients, and commits the record. For each recipient who was sent an earlier
-version it also builds `<paper>-<id>-diff-for-WJ.pdf`, every change since the
+version it also builds `<paper>-<id>-diff-for-JS.pdf`, every change since the
 version *they* last read (added text blue, deleted text red in brackets).
 
 `--formats` adds copies to comment on besides the PDF (which is always made: it
@@ -19,7 +19,7 @@ changes in Word. `gdoc`: a Google Doc of each document for each coauthor, their
 own, in the paper's Drive folder, with their diff PDF beside it; `--share`
 shares them with each coauthor as a commenter (who can comment and suggest
 edits), and Google emails them the links. Either comes back through
-`scriptorium intake` (the Word files, or `--gdoc --from WJ`).
+`scriptorium intake` (the Word files, or `--gdoc --from JS`).
 
 The kept .tex files are the baselines of every later diff. They are kept rather
 than rendered again later because a newer Quarto or template reflows text into
@@ -28,7 +28,7 @@ false changes.
 `status` shows each coauthor against each send: not sent, sent and not back, or
 the round their comments became and how many are still open.
 
-Coauthors are known by the initials their comment IDs use (WJ for WJ3.08). Names
+Coauthors are known by the initials their comment IDs use (JS for JS3.08). Names
 come from the authors in _authors.yml, and from `[coauthors.XX]` in
 scriptorium.toml for anyone else.
 """
@@ -56,7 +56,7 @@ from .project import INCLUDE_RE, output_dir, walk_includes
 
 REGISTRY = "sends.json"
 TAG_PREFIX = "sent/"
-INITIALS = re.compile(r"^[A-Z]{1,4}$")  # as comment IDs use them: WJ3.08
+INITIALS = re.compile(r"^[A-Z]{1,4}$")  # as comment IDs use them: JS3.08
 FORMATS = ("pdf", "docx", "gdoc")
 DIFF_LEGEND = ("Changes since {base}, the version {who} read: added text blue, deleted text red in [brackets]. "
                "Line numbers restart on each page.")
@@ -187,11 +187,11 @@ def parse_recipients(values: list[str]) -> list[str]:
                 continue
             ini = part.upper()
             if not INITIALS.match(ini):
-                raise SystemExit(f"--to takes initials, as comment IDs use them (WJ, DM), not {part!r}")
+                raise SystemExit(f"--to takes initials, as comment IDs use them (JS, JD), not {part!r}")
             if ini not in out:
                 out.append(ini)
     if not out:
-        raise SystemExit("--to: whom is this version for? Give initials, e.g. --to WJ,DM")
+        raise SystemExit("--to: whom is this version for? Give initials, e.g. --to JS,JD")
     return out
 
 
@@ -845,7 +845,7 @@ def cmd_status(a) -> int:
     sends = st["sends"]
     rel = os.path.relpath(reviews_dir / REGISTRY)
     if not sends:
-        print(f"nothing sent yet ({rel} has no sends). `scriptorium send --to WJ` sends the first version.")
+        print(f"nothing sent yet ({rel} has no sends). `scriptorium send --to JS` sends the first version.")
     else:
         print(f"sent ({rel}):")
         for s in sends:
@@ -881,7 +881,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     ap.add_argument("--root", help="the root .qmd (default: manuscript.qmd, or the one with includes)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("send", help="stamp, tag and record a version for coauthors, with a diff for each")
-    p.add_argument("--to", action="append", required=True, metavar="WJ,DM",
+    p.add_argument("--to", action="append", required=True, metavar="JS,JD",
                    help="recipients, by the initials their comment IDs use (repeatable)")
     p.add_argument("-m", "--note", help="what this version is, for the tag and `status`")
     p.add_argument("-n", "--dry-run", action="store_true", help="say what would be sent and diffed, then stop")

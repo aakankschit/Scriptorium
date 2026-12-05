@@ -26,8 +26,8 @@ test.describe('review comments beside the text', () => {
   })
 
   test('lists the round and its open comments, and counts them on each file', async () => {
-    await expect(page.locator('.round-row')).toHaveText('WJ1Willem Jespers3 open')
-    await expect(page.locator('.comment-row .comment-row-id')).toHaveText(['WJ1.01', 'WJ1.02', 'WJ1.03'])
+    await expect(page.locator('.round-row')).toHaveText('JS1John Smith3 open')
+    await expect(page.locator('.comment-row .comment-row-id')).toHaveText(['JS1.01', 'JS1.02', 'JS1.03'])
     await expect(page.locator('.file-row', { hasText: '_introduction.qmd' }).locator('.badge')).toHaveText('2')
     await expect(page.locator('.file-row', { hasText: '_results.qmd' }).locator('.badge')).toHaveText('1')
     // the manuscript itself has none
@@ -36,45 +36,45 @@ test.describe('review comments beside the text', () => {
   })
 
   test('a comment opens beside its sentence, with the reviewer’s mark and what links to it', async () => {
-    await row('WJ1.01').click()
+    await row('JS1.01').click()
     await expect(page.locator('.tab.active')).toContainText('_introduction.qmd')
     await expect(page.locator('.statusbar')).toContainText('Ln 4,')
-    const first = card('WJ1.01')
+    const first = card('JS1.01')
     await expect(first).toHaveClass(/selected/)
     await expect(first.locator('.card-text')).toHaveText('Comment number 1 from the reviewer.')
     await expect(first.locator('.card-quote')).toHaveText('Thompson sampling search')
     await expect(first.locator('.card-crop img')).toBeVisible()
-    await expect(first.locator('.card-foot')).toHaveText('Willem Jespers · p. 1 · line 4')
+    await expect(first.locator('.card-foot')).toHaveText('John Smith · p. 1 · line 4')
     // level with the line it is about, which the editor marks
     const line = page.locator('.cm-comment-selected')
     await expect(line).toContainText('Thompson sampling searches over reagents')
     await expect.poll(() => offLine(first)).toBeLessThan(6)
     // the second comment is far down the file: its card is not in view until the text is
-    await expect(card('WJ1.02')).not.toBeInViewport()
+    await expect(card('JS1.02')).not.toBeInViewport()
     await shot(running, '10-comment')
 
     // the crop enlarges, and a linked comment is one click away
     await first.locator('.card-crop').click()
     await expect(page.locator('.lightbox img')).toBeVisible()
     await page.locator('.lightbox').click()
-    await first.locator('.card-links .link', { hasText: 'WJ1.03' }).click()
+    await first.locator('.card-links .link', { hasText: 'JS1.03' }).click()
     await expect(page.locator('.tab.active')).toContainText('_results.qmd')
-    await expect(card('WJ1.03')).toHaveClass(/selected/)
+    await expect(card('JS1.03')).toHaveClass(/selected/)
   })
 
   test('putting the cursor on a commented line selects its card', async () => {
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
-    await expect(card('WJ1.03')).toBeVisible()
-    await expect(card('WJ1.03')).not.toHaveClass(/selected/)
+    await expect(card('JS1.03')).toBeVisible()
+    await expect(card('JS1.03')).not.toHaveClass(/selected/)
     await page.locator('.cm-comment-line').click()
-    await expect(card('WJ1.03')).toHaveClass(/selected/)
-    await card('WJ1.03').locator('.card-close').click()
-    await expect(card('WJ1.03')).not.toHaveClass(/selected/)
+    await expect(card('JS1.03')).toHaveClass(/selected/)
+    await card('JS1.03').locator('.card-close').click()
+    await expect(card('JS1.03')).not.toHaveClass(/selected/)
   })
 
   test('cards follow their sentences while the text is edited, before it is saved', async () => {
-    await row('WJ1.01').click()
-    const first = card('WJ1.01')
+    await row('JS1.01').click()
+    const first = card('JS1.01')
     await expect(first.locator('.card-foot')).toContainText('line 4')
     const before = await top(first)
     // three new lines above the sentence
@@ -94,38 +94,38 @@ test.describe('review comments beside the text', () => {
     await expect(first.locator('.card-foot')).toContainText('line 7')
     await page.keyboard.press('Meta+Shift+K') // delete the line
     await expect(page.locator('.margin-removed')).toContainText('Removed text (1)', { timeout: 10_000 })
-    await expect(page.locator('.margin-removed .card[data-comment="WJ1.01"]')).toBeVisible()
-    await expect(page.locator('.margin-inner .card[data-comment="WJ1.01"]')).toHaveCount(0)
+    await expect(page.locator('.margin-removed .card[data-comment="JS1.01"]')).toBeVisible()
+    await expect(page.locator('.margin-inner .card[data-comment="JS1.01"]')).toHaveCount(0)
     expect(gitStatus(paper)).toBe('')
   })
 
   test('a status and a response are recorded in the ledger', async () => {
-    await row('WJ1.03').click()
-    const third = card('WJ1.03')
+    await row('JS1.03').click()
+    const third = card('JS1.03')
     await third.locator('.card-response').fill('Reworded, and the figure now shows it.')
     await third.locator('.card-text').click() // leaving the box saves it
-    await expect.poll(() => ledgerEntry(paper, 'WJ1.03').response).toBe('Reworded, and the figure now shows it.')
-    expect(ledgerEntry(paper, 'WJ1.03').status).toBe('open')
+    await expect.poll(() => ledgerEntry(paper, 'JS1.03').response).toBe('Reworded, and the figure now shows it.')
+    expect(ledgerEntry(paper, 'JS1.03').status).toBe('open')
 
     await third.locator('.chip-button', { hasText: 'Applied' }).click()
-    await expect.poll(() => ledgerEntry(paper, 'WJ1.03').status).toBe('applied')
+    await expect.poll(() => ledgerEntry(paper, 'JS1.03').status).toBe('applied')
     await expect(page.locator('.round-row')).toContainText('2 open')
     // closed, so the Open list no longer has it
-    await expect(card('WJ1.03')).toHaveCount(0)
-    await expect(row('WJ1.03')).toHaveCount(0)
-    const view = readFileSync(path.join(paper, 'reviews/2026-10-02_jespers/comments.md'), 'utf8')
-    expect(view).toContain('| WJ1.03 |')
+    await expect(card('JS1.03')).toHaveCount(0)
+    await expect(row('JS1.03')).toHaveCount(0)
+    const view = readFileSync(path.join(paper, 'reviews/2026-10-02_smith/comments.md'), 'utf8')
+    expect(view).toContain('| JS1.03 |')
     expect(view).toContain('Reworded, and the figure now shows it.')
 
     // All shows it again, and it can be reopened
     await page.locator('.margin-bar .segmented button', { hasText: 'All' }).click()
-    await expect(card('WJ1.03').locator('.card-status')).toHaveText('applied')
-    await card('WJ1.03').click()
-    await card('WJ1.03').locator('.chip-button', { hasText: 'Reopen' }).click()
-    await expect.poll(() => ledgerEntry(paper, 'WJ1.03').status).toBe('open')
+    await expect(card('JS1.03').locator('.card-status')).toHaveText('applied')
+    await card('JS1.03').click()
+    await card('JS1.03').locator('.chip-button', { hasText: 'Reopen' }).click()
+    await expect.poll(() => ledgerEntry(paper, 'JS1.03').status).toBe('open')
     await expect(page.locator('.round-row')).toContainText('3 open')
-    await card('WJ1.03').locator('select').selectOption('deferred')
-    await expect.poll(() => ledgerEntry(paper, 'WJ1.03').status).toBe('deferred')
+    await card('JS1.03').locator('select').selectOption('deferred')
+    await expect.poll(() => ledgerEntry(paper, 'JS1.03').status).toBe('deferred')
     await shot(running, '11-status')
   })
 
@@ -135,9 +135,9 @@ test.describe('review comments beside the text', () => {
     await page.locator('.margin-bar .segmented button', { hasText: 'All' }).click()
     await expect(page.locator('.margin-removed')).toContainText('Removed text (1)')
     await expect(page.locator('.margin-inner .card')).toHaveCount(2)
-    await expect(row('WJ1.04').locator('.badge')).toHaveText('removed')
-    await row('WJ1.04').click()
-    const gone = page.locator('.margin-removed .card[data-comment="WJ1.04"]')
+    await expect(row('JS1.04').locator('.badge')).toHaveText('removed')
+    await row('JS1.04').click()
+    const gone = page.locator('.margin-removed .card[data-comment="JS1.04"]')
     await expect(gone).toHaveClass(/selected/)
     await expect(gone.locator('.card-response')).toHaveValue('Cut, as suggested.')
     await shot(running, '12-removed')
@@ -145,10 +145,10 @@ test.describe('review comments beside the text', () => {
 
   test('a change to the ledger made outside the app shows up', async () => {
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
-    await expect(card('WJ1.03')).toBeVisible()
-    execFileSync('scriptorium', ['ledger', 'set', 'WJ1.03', '--status', 'declined', '--response', 'Out of scope.'], { cwd: paper })
+    await expect(card('JS1.03')).toBeVisible()
+    execFileSync('scriptorium', ['ledger', 'set', 'JS1.03', '--status', 'declined', '--response', 'Out of scope.'], { cwd: paper })
     await expect(page.locator('.round-row')).toContainText('2 open')
-    await expect(card('WJ1.03')).toHaveCount(0)
+    await expect(card('JS1.03')).toHaveCount(0)
   })
 
   test('recording where comments are now writes their places into the ledger', async () => {
@@ -157,21 +157,21 @@ test.describe('review comments beside the text', () => {
     await page.keyboard.press('Meta+ArrowUp')
     await page.keyboard.type('A new first line.\n')
     await menu(running.app, 'locate-comments')
-    await expect.poll(() => (ledgerEntry(paper, 'WJ1.01').current as { line: number }).line).toBe(5)
-    expect((ledgerEntry(paper, 'WJ1.04').current as { state: string }).state).toBe('gone')
+    await expect.poll(() => (ledgerEntry(paper, 'JS1.01').current as { line: number }).line).toBe(5)
+    expect((ledgerEntry(paper, 'JS1.04').current as { state: string }).state).toBe('gone')
     await expect(page.locator('.status-notice')).toContainText('new places of')
     // the edit was saved first: the ledger describes the files as they are
     expect(readFileSync(path.join(paper, 'sections/_introduction.qmd'), 'utf8')).toMatch(/^A new first line\./)
   })
 
   test('the comments column can be hidden, and the marks go with it', async () => {
-    await row('WJ1.01').click()
+    await row('JS1.01').click()
     await expect(page.locator('.cm-comment-line')).toHaveCount(1)
     await menu(running.app, 'toggle-margin')
     await expect(page.locator('.margin')).toHaveCount(0)
     await expect(page.locator('.cm-comment-line')).toHaveCount(0)
     await menu(running.app, 'toggle-margin')
-    await expect(card('WJ1.01')).toBeVisible()
+    await expect(card('JS1.01')).toBeVisible()
   })
 })
 

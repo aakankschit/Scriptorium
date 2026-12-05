@@ -142,18 +142,18 @@ describe('choosing the assistant, the model and the effort', () => {
   })
 
   it('hands a comment to Claude’s skill, and tells the others the steps', () => {
-    expect(fixMessage('claude', 'DM2.42')).toBe('Use the scriptorium:review-walk skill for DM2.42.')
-    const steps = fixMessage('chatgpt', 'DM2.42')
-    expect(steps).toMatch(/scriptorium ledger show DM2\.42/)
-    expect(steps).toMatch(/scriptorium ledger set DM2\.42 --status applied --response/)
+    expect(fixMessage('claude', 'JD2.42')).toBe('Use the scriptorium:review-walk skill for JD2.42.')
+    const steps = fixMessage('chatgpt', 'JD2.42')
+    expect(steps).toMatch(/scriptorium ledger show JD2\.42/)
+    expect(steps).toMatch(/scriptorium ledger set JD2\.42 --status applied --response/)
     expect(steps).not.toMatch(/skill/)
   })
 
   it('asks for a response to be proposed first, and recorded only on a yes', () => {
-    const asked = draftMessage('DM2.42')
-    expect(asked).toMatch(/^Draft my response to review comment DM2\.42:/)
+    const asked = draftMessage('JD2.42')
+    expect(asked).toMatch(/^Draft my response to review comment JD2\.42:/)
     expect(asked).toMatch(/Show me the wording first/)
-    expect(asked).toMatch(/record it \(scriptorium ledger set DM2\.42 --response "\.\.\."\) only when I agree\.$/)
+    expect(asked).toMatch(/record it \(scriptorium ledger set JD2\.42 --response "\.\.\."\) only when I agree\.$/)
     expect(asked).not.toMatch(/\n/) // one short paragraph: it shows in the chat as the author's message
   })
 })
@@ -215,10 +215,10 @@ describe('what every assistant is started with', () => {
   })
 
   it('lets through, unasked, only commands that plainly read', () => {
-    for (const ok of ['git status', 'git diff --stat HEAD~1', 'git log -5 --oneline', 'scriptorium ledger show DM2.42', "/bin/zsh -lc 'scriptorium ledger list --round DM2'", 'bash -lc "git status"']) {
+    for (const ok of ['git status', 'git diff --stat HEAD~1', 'git log -5 --oneline', 'scriptorium ledger show JD2.42', "/bin/zsh -lc 'scriptorium ledger list --round JD2'", 'bash -lc "git status"']) {
       expect(readOnlyCommand(ok), ok).toBe(true)
     }
-    for (const no of ['git commit -m x', 'git status; rm -rf .', 'git diff > out.txt', 'git diff --output=out.txt', 'scriptorium ledger set DM2.42 --status applied', 'git log && curl example.com', 'git status $(whoami)', "zsh -lc 'git status | tee x'", 'cat paper.qmd', '']) {
+    for (const no of ['git commit -m x', 'git status; rm -rf .', 'git diff > out.txt', 'git diff --output=out.txt', 'scriptorium ledger set JD2.42 --status applied', 'git log && curl example.com', 'git status $(whoami)', "zsh -lc 'git status | tee x'", 'cat paper.qmd', '']) {
       expect(readOnlyCommand(no), no).toBe(false)
     }
     // looking at the figure cells and at the paper's Python is free; running a cell or choosing a Python is asked about
@@ -226,7 +226,7 @@ describe('what every assistant is started with', () => {
       expect(readOnlyCommand(ok), ok).toBe(true)
     }
     // looking at the paper's history is free; taking changes back writes files, and is asked about
-    for (const ok of ['scriptorium history status', 'scriptorium history turns --json', 'scriptorium history changed HEAD', 'scriptorium history show HEAD sections/_results.qmd', 'scriptorium history versions', 'scriptorium history versions sections/_results.qmd --json', 'scriptorium history diff sent/2026-11-05 -- sections/_results.qmd', 'scriptorium history comment WJ3.08', 'scriptorium history remote', 'scriptorium history remote --json']) {
+    for (const ok of ['scriptorium history status', 'scriptorium history turns --json', 'scriptorium history changed HEAD', 'scriptorium history show HEAD sections/_results.qmd', 'scriptorium history versions', 'scriptorium history versions sections/_results.qmd --json', 'scriptorium history diff sent/2026-11-05 -- sections/_results.qmd', 'scriptorium history comment JS3.08', 'scriptorium history remote', 'scriptorium history remote --json']) {
       expect(readOnlyCommand(ok), ok).toBe(true)
     }
     // versions are the author's: saving, naming, pushing and asking the remote are asked about

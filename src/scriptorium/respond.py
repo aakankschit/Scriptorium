@@ -1,9 +1,9 @@
 """Answer a round of comments, or everyone's comments on one send.
 
-    scriptorium respond WJ3 [--no-diff] [--no-docx] [--author NAME] [--rebuild]
+    scriptorium respond JS3 [--no-diff] [--no-docx] [--author NAME] [--rebuild]
     scriptorium respond 2026-11-05     every round that came back on that send, in one table
 
-For a round, respond refreshes the diff PDF (as `scriptorium diff WJ3` does: added
+For a round, respond refreshes the diff PDF (as `scriptorium diff JS3` does: added
 text blue, deleted text red, each comment's ID in the margin coloured by its
 status; when nothing has changed the diff is reused and only the IDs are
 recoloured), then writes beside the round's comments:
@@ -18,7 +18,7 @@ When more than one coauthor's comments came back on the same send, it also write
 document order, with one diff (`responses-<send>-diff.pdf`) carrying all their IDs.
 
 `scriptorium publish` puts a table in a Google Doc. The narrative letter, by
-section, is still `scriptorium ledger letter WJ3` (letter.md).
+section, is still `scriptorium ledger letter JS3` (letter.md).
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ def resolve(ref: str, reviews_dir: Path) -> Target:
         return Target("round", [(rd, data)], sends.round_send(data["round"], registry["sends"]), registry)
     send = sends.find_send(registry["sends"], ref) if re.match(r"^(sent/)?\d{4}-\d{2}-\d{2}", ref) else None
     if send is None:
-        raise SystemExit(f"error: {ref} is neither a round (WJ3) under {reviews_dir}/ nor a send in {sends.REGISTRY}")
+        raise SystemExit(f"error: {ref} is neither a round (JS3) under {reviews_dir}/ nor a send in {sends.REGISTRY}")
     found = rounds_on(send, reviews_dir, registry)
     if not found:
         raise SystemExit(f"error: no comments have come back on the version sent {send['id']} yet")
@@ -527,7 +527,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     ap.add_argument("--root", help="the root .qmd (default: manuscript.qmd, or the one with includes)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("respond", help="the comment/response table, its Word copy, the diff and the replied PDF")
-    p.add_argument("what", help="a round (WJ3), or a send (2026-11-05) for everyone who commented on it")
+    p.add_argument("what", help="a round (JS3), or a send (2026-11-05) for everyone who commented on it")
     p.add_argument("--no-diff", action="store_true", help="leave the diff PDF as it is; Now at gives source lines")
     p.add_argument("--no-docx", action="store_true", help="markdown only")
     p.add_argument("--author", help="the name on the replies in replied.pdf (default: the paper's first author)")

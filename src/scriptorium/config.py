@@ -25,9 +25,9 @@ which match the layout `scriptorium new` scaffolds.
     lib = "code/figlib.py"           # the paper's copy of the figure helpers
     max_cell_seconds = 10            # a figure cell slower than this is flagged
 
-    [coauthors.WJ]                   # people you send versions to, by the initials comment IDs use
-    name = "Willem Jespers"          # (the authors in _authors.yml are found without this)
-    email = "w.jespers@example.org"
+    [coauthors.JS]                   # people you send versions to, by the initials comment IDs use
+    name = "John Smith"          # (the authors in _authors.yml are found without this)
+    email = "js@example.org"
 
     [journal_profile]                # written by `scriptorium init`; overrides the named profile
     ...

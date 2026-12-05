@@ -47,7 +47,7 @@ The Doc is rebuilt from the responses, so edit them here rather than in Google D
 What people say in the Doc's own comments is read from Google and shown in **Write**, under the row each is about (worked out from the words the comment was made on), or at the top when it is about the whole reply.
 
 - Each comment can be replied to, resolved, and reopened from the pane, and **Comment in the Doc** adds one of your own. All of this posts to the Doc at once, where everyone it is shared with can read it.
-- Google gives an app no way to put a comment beside a place in the text. One made here is listed with the Doc's comments, and one about a row starts with the row's ID (`WJ3.04: …`) so its reader knows what it is about.
+- Google gives an app no way to put a comment beside a place in the text. One made here is listed with the Doc's comments, and one about a row starts with the row's ID (`JS3.04: …`) so its reader knows what it is about.
 - Comments are read when the tab is opened, after each update, when the window is come back to, and with the refresh button. The line above the table says how many are open and on which rows.
 - To edit or delete a comment you posted, use **Open in Google Docs**.
 
@@ -68,7 +68,7 @@ What people say in the Doc's own comments is read from Google and shown in **Wri
 - The text is rendered in a copy of the paper in the app's cache, like the preview, so the paper's own `.tex` and PDFs are not rewritten. The PDF itself goes to the round's folder (`reviews/<round>/diff.pdf`).
 - When the Doc is next updated, the diff goes to Drive with it, linked from the top of the table, and whoever has the Doc is given the diff too.
 - The pane says when the diff is behind (the text changed, or statuses changed and its margin colours are old) and offers **Update the diff**. The share dialog warns if the diff is missing or behind.
-- A round whose PDF had no Scriptorium stamp does not record which version was read, and gets no diff here. Run `scriptorium diff WJ3 --since COMMIT` in a terminal to build one from a commit you name.
+- A round whose PDF had no Scriptorium stamp does not record which version was read, and gets no diff here. Run `scriptorium diff JS3 --since COMMIT` in a terminal to build one from a commit you name.
 
 ### Ledger records and Google setup
 

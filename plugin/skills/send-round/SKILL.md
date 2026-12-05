@@ -9,7 +9,7 @@ description: Send a version of the paper to coauthors with Scriptorium. Checks t
 
 ## 1. Who, and how they comment
 
-- **Recipients** by the initials their comment IDs use (`--to WJ,DM`). Names and emails come from `_authors.yml`, or `[coauthors.XX]` in `scriptorium.toml` for anyone else; `scriptorium status` lists who has which version.
+- **Recipients** by the initials their comment IDs use (`--to JS,JD`). Names and emails come from `_authors.yml`, or `[coauthors.XX]` in `scriptorium.toml` for anyone else; `scriptorium status` lists who has which version.
 - **How each comments.** The PDF is always made (annotating it in any PDF viewer works for everyone). Add, if anyone needs it:
   - `--formats docx`: Word copies of the manuscript and SI, for comments and tracked changes in Word;
   - `--formats gdoc`: each coauthor's own Google Doc of each document, in the paper's Drive folder, with their diff PDF beside it. Needs `scriptorium google login` once per computer (the user runs it; it opens their browser).
@@ -25,7 +25,7 @@ description: Send a version of the paper to coauthors with Scriptorium. Checks t
 ## 3. Send
 
 On the user's go-ahead, the same command without `--dry-run`. It renders the paper (a minute or more), then:
-- writes `reviews/sent/<date>_<commit>/`: the stamped PDF, each document's `.tex` (the baseline of every later diff), Word copies, and `<paper>-<date>-diff-for-WJ.pdf` for each coauthor with an earlier version;
+- writes `reviews/sent/<date>_<commit>/`: the stamped PDF, each document's `.tex` (the baseline of every later diff), Word copies, and `<paper>-<date>-diff-for-JS.pdf` for each coauthor with an earlier version;
 - with gdoc, uploads each coauthor's Docs (and shares them with `--share`);
 - records the send in `reviews/sends.json`, tags the commit `sent/<date>`, and commits the record.
 

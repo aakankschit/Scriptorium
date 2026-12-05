@@ -76,18 +76,18 @@ scriptorium formats                              # the journal layouts this pape
 scriptorium render --format [[ journal if journal_family != journal else "JOURNAL" ]]                 # the paper as that journal sets it, outside the tracked files
 scriptorium export --journal [[ journal if journal_family != journal else "JOURNAL" ]] --out DIR      # the files the journal is sent, compiled on their own first
 scriptorium journal                              # every journal there is; `journal add` brings another, `journal use KEY` makes one this paper's
-scriptorium send --to WJ,DM -m "what this is"   # stamp, tag and record a version, with a diff for each
+scriptorium send --to JS,JD -m "what this is"   # stamp, tag and record a version, with a diff for each
 scriptorium status                               # who has which version; whose comments are back
-scriptorium diff --for WJ                        # every change since WJ last read it (manuscript and SI)
-scriptorium intake annotated.pdf --from WJ       # their comments, numbered and anchored
-scriptorium intake manuscript.docx SI.docx --from WJ   # ... from Word (comments, tracked changes)
-scriptorium intake --gdoc --from WJ              # ... from the Google Docs `send --formats gdoc` made
+scriptorium diff --for JS                        # every change since JS last read it (manuscript and SI)
+scriptorium intake annotated.pdf --from JS       # their comments, numbered and anchored
+scriptorium intake manuscript.docx SI.docx --from JS   # ... from Word (comments, tracked changes)
+scriptorium intake --gdoc --from JS              # ... from the Google Docs `send --formats gdoc` made
 scriptorium ledger list --open                   # work through them
-scriptorium respond WJ1                          # response.md/.docx table, diff with IDs, replied PDF
-scriptorium publish WJ1 --share                  # the table as a Google Doc, shared with WJ
+scriptorium respond JS1                          # response.md/.docx table, diff with IDs, replied PDF
+scriptorium publish JS1 --share                  # the table as a Google Doc, shared with JS
 ```
 
-Coauthors are known by the initials their comment IDs use (WJ3.08), taken from the
+Coauthors are known by the initials their comment IDs use (JS3.08), taken from the
 names in `_authors.yml`; anyone else goes under `[coauthors.XX]` in `scriptorium.toml`.
 Never edit `reviews/sends.json` or `reviews/sent/` by hand: they record exactly what
 each person was sent, and every later diff is built against them. The files `respond`

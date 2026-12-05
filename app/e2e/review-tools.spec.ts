@@ -20,12 +20,12 @@ test('import comments from the Docs sent to a coauthor after signing in', async 
     path.join(google, 'manuscript.docx'), sentence], { cwd: REPO_DIR })
   writeFileSync(path.join(google, 'control.json'), JSON.stringify({
     signed_in: false, returned_docs: ['manuscript'],
-    comments: { f1: [{ id: 'c1', author: { displayName: 'Willem Jespers' }, content: 'Define ultralarge.', quotedFileContent: { value: sentence } }] },
+    comments: { f1: [{ id: 'c1', author: { displayName: 'John Smith' }, content: 'Define ultralarge.', quotedFileContent: { value: sentence } }] },
   }))
   mkdirSync(path.join(paper, 'reviews'))
   const commit = git(paper, 'rev-parse', 'HEAD')
-  const send = { id: '2026-10-01', date: '2026-10-01', commit, short: commit.slice(0, 7), to: ['WJ'],
-    gdocs: { WJ: { docs: { manuscript: { id: 'f1', url: 'https://docs.google.com/document/d/f1/edit' } } } } }
+  const send = { id: '2026-10-01', date: '2026-10-01', commit, short: commit.slice(0, 7), to: ['JS'],
+    gdocs: { JS: { docs: { manuscript: { id: 'f1', url: 'https://docs.google.com/document/d/f1/edit' } } } } }
   writeFileSync(path.join(paper, 'reviews/sends.json'), JSON.stringify({ schema: 1, sends: [send] }))
   const running = await launch(paper, data, { google: 'in' })
   try {
@@ -34,14 +34,14 @@ test('import comments from the Docs sent to a coauthor after signing in', async 
     await menu(running.app, 'import-review')
     const dialog = page.getByRole('dialog', { name: 'Import review' })
     await dialog.getByLabel('Source', { exact: true }).selectOption('docs')
-    await dialog.getByLabel('Coauthor').selectOption('WJ')
+    await dialog.getByLabel('Coauthor').selectOption('JS')
     await expect(dialog.getByLabel('Sent version')).toHaveValue('2026-10-01')
     await dialog.getByRole('button', { name: 'Sign in to Google…' }).click()
     const button = dialog.getByRole('button', { name: 'Import', exact: true })
     await expect(button).toBeEnabled()
     await shot(running, 'docs-import')
     await button.click()
-    await expect(page.locator('.margin .card[data-comment="WJ1.01"]')).toContainText('Define ultralarge.')
+    await expect(page.locator('.margin .card[data-comment="JS1.01"]')).toContainText('Define ultralarge.')
     await expect(dialog).toHaveCount(0)
   } finally { await quit(running) }
 })

@@ -2,19 +2,19 @@
 
     scriptorium ledger summary                 counts per round
     scriptorium ledger list [--status open] [--round R] [--json]
-    scriptorium ledger show WJ3.08 [--json]    one comment, with the source line as it reads now
-    scriptorium ledger set WJ3.08 --status applied --response "..." [--resolved-in HEAD]
-    scriptorium ledger link WJ3.08 --related DM2.37 --conflicts DM2.63
-    scriptorium ledger anchor WJ3.08 --file sections/_methods.qmd --line 122
+    scriptorium ledger show JS3.08 [--json]    one comment, with the source line as it reads now
+    scriptorium ledger set JS3.08 --status applied --response "..." [--resolved-in HEAD]
+    scriptorium ledger link JS3.08 --related JD2.37 --conflicts JD2.63
+    scriptorium ledger anchor JS3.08 --file sections/_methods.qmd --line 122
     scriptorium ledger groups [--round R]      open comments grouped by paragraph, in document order
     scriptorium ledger view [--round R]        regenerate each round's comments.md
-    scriptorium ledger letter WJ3 [--out FILE] the point-by-point letter, by section (letter.md)
+    scriptorium ledger letter JS3 [--out FILE] the point-by-point letter, by section (letter.md)
     scriptorium ledger migrate                 rewrite every round in the current schema
 
 Standard library only, so the review pane and any agent can run it cheaply. Each round lives in `<reviews-dir>/<round>/comments.json`;
 `comments.md` beside it is generated from that file and never edited by hand.
 
-Comment IDs are `<initials><round>.<seq>` (`WJ3.08`), assigned once in page
+Comment IDs are `<initials><round>.<seq>` (`JS3.08`), assigned once in page
 (or document) order at intake and never renumbered.
 
 Schema 2 (schema 1 rounds are upgraded as they load; `migrate` writes that out):
@@ -140,7 +140,7 @@ def save(round_dir: Path, data: dict) -> None:
 
 
 def find_round(reviews_dir: Path, ref: str) -> Path | None:
-    """A round's folder, by its prefix (WJ3, any case) or its folder name."""
+    """A round's folder, by its prefix (JS3, any case) or its folder name."""
     for rd in rounds(reviews_dir):
         if ref == rd.name or ref.upper() == load(rd)["round"]["prefix"].upper():
             return rd
@@ -164,7 +164,7 @@ def locate_id(reviews_dir: Path, cid: str):
 
 
 def initials_of(name: str) -> str:
-    """WJ for Willem Jespers, DM for David L. Mobley: the letters comment IDs start with."""
+    """JS for John Smith, JD for Jane Doe: the letters comment IDs start with."""
     parts = [p for p in re.split(r"[\s.]+", name) if p and p[0].isupper()]
     return (parts[0][0] + parts[-1][0]).upper() if len(parts) >= 2 else (name[:2] or "RV").upper()
 

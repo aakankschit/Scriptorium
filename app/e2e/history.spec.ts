@@ -116,43 +116,43 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await open()
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
 
-    // an edit started from WJ1.03's card is recorded as the change made for WJ1.03
-    await editFor('WJ1.03', 'edit sections/_results.qmd: every library => all six libraries')
+    // an edit started from JS1.03's card is recorded as the change made for JS1.03
+    await editFor('JS1.03', 'edit sections/_results.qmd: every library => all six libraries')
     await expect(ask().locator('.touched')).toHaveCount(0)
     await ask().getByRole('button', { name: 'Accept' }).click()
-    await expect(page.locator('.turn-card').last()).toContainText('for WJ1.03')
-    const changed = card('WJ1.03').locator('.card-changed')
+    await expect(page.locator('.turn-card').last()).toContainText('for JS1.03')
+    const changed = card('JS1.03').locator('.card-changed')
     await expect(changed.locator('.standing')).toHaveText('Stands')
     await expect(changed.locator('del')).toHaveText('every library')
     await expect(changed.locator('ins')).toHaveText('all six libraries')
-    expect((ledgerEntry(paper, 'WJ1.03').changes as { by: string }[])[0].by).toBe('claude')
+    expect((ledgerEntry(paper, 'JS1.03').changes as { by: string }[])[0].by).toBe('claude')
 
     // an edit for another comment that would rewrite those words says so before it is made
-    await editFor('WJ1.01', 'edit sections/_results.qmd: all six libraries => each of the libraries')
+    await editFor('JS1.01', 'edit sections/_results.qmd: all six libraries => each of the libraries')
     const warning = ask().locator('.touched')
-    await expect(warning).toContainText('This rewrites text that was changed for WJ1.03')
+    await expect(warning).toContainText('This rewrites text that was changed for JS1.03')
     await expect(warning.locator('ins')).toHaveText('all six libraries')
     await shot(running, '71-history-touched')
     await ask().getByRole('button', { name: 'Accept' }).click() // it informs; the choice is the author's
-    await expect(page.locator('.turn-card').last()).toContainText('for WJ1.01')
+    await expect(page.locator('.turn-card').last()).toContainText('for JS1.01')
     await expect(page.locator('.turn-card').last().locator('.touched')).toHaveCount(0) // said once, on the card that asked
 
-    // now WJ1.03's change is seen as replaced, and the passage is listed among the overlaps
-    await page.locator('.comment-row', { hasText: 'WJ1.03' }).click()
-    await expect(card('WJ1.03').locator('.card-changed .standing')).toHaveText('Edited later for WJ1.01')
-    await expect(card('WJ1.03').locator('.card-head .standing')).toHaveText('Edited later for WJ1.01')
+    // now JS1.03's change is seen as replaced, and the passage is listed among the overlaps
+    await page.locator('.comment-row', { hasText: 'JS1.03' }).click()
+    await expect(card('JS1.03').locator('.card-changed .standing')).toHaveText('Edited later for JS1.01')
+    await expect(card('JS1.03').locator('.card-head .standing')).toHaveText('Edited later for JS1.01')
     const overlap = page.locator('.overlaps .overlap-row')
     await expect(overlap).toHaveCount(1)
-    await expect(overlap).toContainText('WJ1.03 → WJ1.01')
+    await expect(overlap).toContainText('JS1.03 → JS1.01')
     await shot(running, '72-history-replaced')
 
     // the reply's row is flagged, and a sentence naming the other comment can be added to the response
     await page.locator('.dock-tabs button', { hasText: 'Reply' }).click()
-    const row = page.locator('.reply-row[data-row="WJ1.03"]')
-    await expect(row.locator('.reply-flag')).toContainText('Edited later for WJ1.01')
+    const row = page.locator('.reply-row[data-row="JS1.03"]')
+    await expect(row.locator('.reply-flag')).toContainText('Edited later for JS1.01')
     await row.getByRole('button', { name: 'Add a note to the response' }).click()
-    await expect(row.locator('textarea.card-response')).toHaveValue('This passage was revised again later, in response to comment WJ1.01.')
-    expect(ledgerEntry(paper, 'WJ1.03').response).toBe('This passage was revised again later, in response to comment WJ1.01.')
+    await expect(row.locator('textarea.card-response')).toHaveValue('This passage was revised again later, in response to comment JS1.01.')
+    expect(ledgerEntry(paper, 'JS1.03').response).toBe('This passage was revised again later, in response to comment JS1.01.')
     await shot(running, '73-history-reply-flag')
   })
 
@@ -168,13 +168,13 @@ test.describe('History: what a turn changed, and what was changed for each comme
       await send(edit)
       await expect(page.locator('.turn-card').last()).toContainText(`for ${id}`)
     }
-    await madeFor('WJ1.03', 'edit sections/_results.qmd: every library => all six libraries')
+    await madeFor('JS1.03', 'edit sections/_results.qmd: every library => all six libraries')
     await expect(ask()).toHaveCount(0) // made at once: no card to warn on
     await expect(page.locator('.turn-card .touched')).toHaveCount(0)
-    await madeFor('WJ1.01', 'edit sections/_results.qmd: all six libraries => each of the libraries')
+    await madeFor('JS1.01', 'edit sections/_results.qmd: all six libraries => each of the libraries')
     await expect(ask()).toHaveCount(0)
     const warning = page.locator('.turn-card').last().locator('.touched')
-    await expect(warning).toContainText('This turn rewrote text that was changed for WJ1.03')
+    await expect(warning).toContainText('This turn rewrote text that was changed for JS1.03')
     await expect(warning.locator('ins')).toHaveText('all six libraries')
     await shot(running, '80-history-turn-touched')
     // and its Undo puts the other comment's words back
@@ -187,10 +187,10 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await open()
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
     // nothing changed: Applied is Applied, as before
-    await page.locator('.comment-row', { hasText: 'WJ1.01' }).click()
-    await card('WJ1.01').getByRole('button', { name: 'Applied', exact: true }).click()
+    await page.locator('.comment-row', { hasText: 'JS1.01' }).click()
+    await card('JS1.01').getByRole('button', { name: 'Applied', exact: true }).click()
     // (the card leaves the column with it: only open comments are listed)
-    await expect.poll(() => ledgerEntry(paper, 'WJ1.01').status).toBe('applied')
+    await expect.poll(() => ledgerEntry(paper, 'JS1.01').status).toBe('applied')
 
     // a sentence is added by hand and saved
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
@@ -199,21 +199,21 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await page.keyboard.type('\nHand-made sentence about the panel.\n')
     await menu(running.app, 'save')
     await expect.poll(results).toContain('Hand-made sentence')
-    // the section, and the ledger's two files now that WJ1.01 is applied
+    // the section, and the ledger's two files now that JS1.01 is applied
     await expect(page.locator('.statusbar [data-item="changes"]')).toHaveText('3 files changed')
 
-    await page.locator('.comment-row', { hasText: 'WJ1.03' }).click()
-    await card('WJ1.03').getByRole('button', { name: 'Applied', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'What was changed for WJ1.03' })
+    await page.locator('.comment-row', { hasText: 'JS1.03' }).click()
+    await card('JS1.03').getByRole('button', { name: 'Applied', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'What was changed for JS1.03' })
     await expect(dialog.locator('.candidate')).toHaveCount(1)
     await expect(dialog.locator('.candidate ins')).toContainText('Hand-made sentence about the panel.')
-    await expect(card('WJ1.03').locator('.card-status')).toHaveText('open') // not until the choice is made
+    await expect(card('JS1.03').locator('.card-status')).toHaveText('open') // not until the choice is made
     await dialog.locator('.candidate input').check()
     await shot(running, '74-history-applied')
     await dialog.getByRole('button', { name: 'Applied, with 1 Change' }).click()
     await expect(dialog).toBeHidden()
-    await expect.poll(() => ledgerEntry(paper, 'WJ1.03').status).toBe('applied')
-    const entry = ledgerEntry(paper, 'WJ1.03') as { status: string; changes: { by: string; new: string }[] }
+    await expect.poll(() => ledgerEntry(paper, 'JS1.03').status).toBe('applied')
+    const entry = ledgerEntry(paper, 'JS1.03') as { status: string; changes: { by: string; new: string }[] }
     expect(entry.status).toBe('applied')
     expect(entry.changes.map((c) => [c.by, c.new])).toEqual([['hand', 'Hand-made sentence about the panel.']])
   })
@@ -264,12 +264,12 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await page.getByRole('button', { name: 'Save the key' }).click()
     await expect(box()).toBeVisible()
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
-    await editFor('WJ1.03', 'edit sections/_results.qmd: every library => all six libraries')
+    await editFor('JS1.03', 'edit sections/_results.qmd: every library => all six libraries')
     await ask().getByRole('button', { name: 'Accept' }).click()
-    await expect(page.locator('.turn-card').last()).toContainText('for WJ1.03')
-    await editFor('WJ1.01', 'edit sections/_results.qmd: all six libraries => each of the libraries')
+    await expect(page.locator('.turn-card').last()).toContainText('for JS1.03')
+    await editFor('JS1.01', 'edit sections/_results.qmd: all six libraries => each of the libraries')
     await ask().getByRole('button', { name: 'Accept' }).click()
-    await expect(page.locator('.turn-card').last()).toContainText('for WJ1.01')
+    await expect(page.locator('.turn-card').last()).toContainText('for JS1.01')
 
     await page.locator('.dock-tabs button', { hasText: 'Reply' }).click()
     await page.getByRole('button', { name: 'Make the Google Doc' }).click()
@@ -277,10 +277,10 @@ test.describe('History: what a turn changed, and what was changed for each comme
     const doc = (): string => googleDocs(running)[0]?.text ?? ''
     expect(doc()).not.toContain('revised again later')
 
-    const row = page.locator('.reply-row[data-row="WJ1.03"]')
+    const row = page.locator('.reply-row[data-row="JS1.03"]')
     await row.getByRole('button', { name: 'Add a note to the response' }).click()
     // the Doc is rebuilt from the responses a few seconds after one changes
-    await expect.poll(doc, { timeout: 30_000 }).toContain('This passage was revised again later, in response to comment WJ1.01.')
+    await expect.poll(doc, { timeout: 30_000 }).toContain('This passage was revised again later, in response to comment JS1.01.')
     await expect(row.getByRole('button', { name: 'Add a note to the response' })).toHaveCount(0) // said once
   })
 })

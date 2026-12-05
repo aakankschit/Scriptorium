@@ -96,11 +96,11 @@ describe('which comments show where', () => {
       anchor: { file, line, text: 't' }, where: { file, line, state: 'same' }, ...fields,
     }) as ReviewComment
   const comments = [
-    comment('WJ1.01', 'a.qmd', 30),
-    comment('WJ1.02', 'a.qmd', 4),
-    comment('WJ1.03', 'b.qmd', 9, { status: 'applied', open: false }),
-    comment('DM2.04', 'a.qmd', 4),
-    comment('DM2.05', 'gone.qmd', 2),
+    comment('JS1.01', 'a.qmd', 30),
+    comment('JS1.02', 'a.qmd', 4),
+    comment('JS1.03', 'b.qmd', 9, { status: 'applied', open: false }),
+    comment('JD2.04', 'a.qmd', 4),
+    comment('JD2.05', 'gone.qmd', 2),
   ]
   const texts = { 'a.qmd': '', 'b.qmd': '' }
   const open = { round: null, status: 'open' as const }
@@ -108,37 +108,37 @@ describe('which comments show where', () => {
   const ids = (list: { comment: ReviewComment }[]): string[] => list.map((p) => p.comment.id)
 
   it('lists a file\'s comments from the top down, the earlier comment first on a shared line', () => {
-    expect(ids(commentsIn({ comments, places: {}, commentFilter: open }, 'a.qmd'))).toEqual(['WJ1.02', 'DM2.04', 'WJ1.01'])
+    expect(ids(commentsIn({ comments, places: {}, commentFilter: open }, 'a.qmd'))).toEqual(['JS1.02', 'JD2.04', 'JS1.01'])
     expect(commentsIn({ comments, places: {}, commentFilter: open }, null)).toEqual([])
   })
 
   it('goes by where the sentence is now, not where the ledger last had it', () => {
-    const places = { 'WJ1.01': { file: 'b.qmd', line: 2, state: 'moved' as const }, 'WJ1.02': { file: 'a.qmd', line: 50, state: 'edited' as const } }
-    expect(ids(commentsIn({ comments, places, commentFilter: open }, 'a.qmd'))).toEqual(['DM2.04', 'WJ1.02'])
-    expect(ids(commentsIn({ comments, places, commentFilter: all }, 'b.qmd'))).toEqual(['WJ1.01', 'WJ1.03'])
+    const places = { 'JS1.01': { file: 'b.qmd', line: 2, state: 'moved' as const }, 'JS1.02': { file: 'a.qmd', line: 50, state: 'edited' as const } }
+    expect(ids(commentsIn({ comments, places, commentFilter: open }, 'a.qmd'))).toEqual(['JD2.04', 'JS1.02'])
+    expect(ids(commentsIn({ comments, places, commentFilter: all }, 'b.qmd'))).toEqual(['JS1.01', 'JS1.03'])
   })
 
   it('filters by round and by whether a comment is closed', () => {
     expect(ids(commentsIn({ comments, places: {}, commentFilter: open }, 'b.qmd'))).toEqual([])
-    expect(ids(commentsIn({ comments, places: {}, commentFilter: all }, 'b.qmd'))).toEqual(['WJ1.03'])
-    expect(ids(commentsIn({ comments, places: {}, commentFilter: { round: 'DM2', status: 'open' } }, 'a.qmd'))).toEqual(['DM2.04'])
+    expect(ids(commentsIn({ comments, places: {}, commentFilter: all }, 'b.qmd'))).toEqual(['JS1.03'])
+    expect(ids(commentsIn({ comments, places: {}, commentFilter: { round: 'JD2', status: 'open' } }, 'a.qmd'))).toEqual(['JD2.04'])
   })
 
   it('lists comments on text that is gone apart: with their file, or with every file when theirs is gone too', () => {
     const places = {
-      'WJ1.02': { file: 'a.qmd', line: 4, state: 'gone' as const },
-      'DM2.05': { file: 'gone.qmd', line: 2, state: 'gone' as const },
+      'JS1.02': { file: 'a.qmd', line: 4, state: 'gone' as const },
+      'JD2.05': { file: 'gone.qmd', line: 2, state: 'gone' as const },
     }
     const state = { comments, places, commentFilter: open, texts }
-    expect(ids(commentsIn(state, 'a.qmd'))).toEqual(['DM2.04', 'WJ1.01'])
-    expect(removedFrom(state, 'a.qmd').map((c) => c.id)).toEqual(['WJ1.02', 'DM2.05'])
-    expect(removedFrom(state, 'b.qmd').map((c) => c.id)).toEqual(['DM2.05'])
+    expect(ids(commentsIn(state, 'a.qmd'))).toEqual(['JD2.04', 'JS1.01'])
+    expect(removedFrom(state, 'a.qmd').map((c) => c.id)).toEqual(['JS1.02', 'JD2.05'])
+    expect(removedFrom(state, 'b.qmd').map((c) => c.id)).toEqual(['JD2.05'])
     expect(removedFrom(state, null)).toEqual([])
   })
 
   it('knows a ledger file by its path', () => {
-    expect(isLedgerFile('reviews/2026-10-02_jespers/comments.json', 'reviews')).toBe(true)
-    expect(isLedgerFile('reviews/2026-10-02_jespers/comments.md', 'reviews')).toBe(false)
+    expect(isLedgerFile('reviews/2026-10-02_smith/comments.json', 'reviews')).toBe(true)
+    expect(isLedgerFile('reviews/2026-10-02_smith/comments.md', 'reviews')).toBe(false)
     expect(isLedgerFile('reviews/sends.json', 'reviews')).toBe(false)
     expect(isLedgerFile('other/x/comments.json', 'reviews')).toBe(false)
   })
@@ -169,57 +169,57 @@ describe('SyncQueue', () => {
 
   it('runs once after the delay, however often it was asked for meanwhile', async () => {
     const { queue, started, phases, end } = setup()
-    queue.request('DM2')
+    queue.request('JD2')
     await vi.advanceTimersByTimeAsync(600)
-    queue.request('DM2') // another answer: the wait starts again
+    queue.request('JD2') // another answer: the wait starts again
     await vi.advanceTimersByTimeAsync(600)
     expect(started).toEqual([])
-    expect(queue.phase('DM2')).toBe('waiting')
+    expect(queue.phase('JD2')).toBe('waiting')
     await vi.advanceTimersByTimeAsync(400)
-    expect(started).toEqual(['DM2'])
-    expect(queue.phase('DM2')).toBe('running')
-    await end('DM2')
-    expect(queue.phase('DM2')).toBe('idle')
-    expect(phases).toEqual(['DM2:waiting', 'DM2:waiting', 'DM2:running', 'DM2:idle'])
+    expect(started).toEqual(['JD2'])
+    expect(queue.phase('JD2')).toBe('running')
+    await end('JD2')
+    expect(queue.phase('JD2')).toBe('idle')
+    expect(phases).toEqual(['JD2:waiting', 'JD2:waiting', 'JD2:running', 'JD2:idle'])
     vi.useRealTimers()
   })
 
   it('never runs a key twice at once: a request during a run is one more run after it', async () => {
     const { queue, started, end } = setup()
-    queue.now('DM2')
+    queue.now('JD2')
     await vi.advanceTimersByTimeAsync(0)
-    queue.request('DM2')
-    queue.request('DM2')
+    queue.request('JD2')
+    queue.request('JD2')
     await vi.advanceTimersByTimeAsync(5000)
-    expect(started).toEqual(['DM2'])
-    await end('DM2')
-    expect(queue.phase('DM2')).toBe('waiting')
+    expect(started).toEqual(['JD2'])
+    await end('JD2')
+    expect(queue.phase('JD2')).toBe('waiting')
     await vi.advanceTimersByTimeAsync(1000)
-    expect(started).toEqual(['DM2', 'DM2'])
-    await end('DM2')
+    expect(started).toEqual(['JD2', 'JD2'])
+    await end('JD2')
     await vi.advanceTimersByTimeAsync(5000)
-    expect(started).toEqual(['DM2', 'DM2'])
+    expect(started).toEqual(['JD2', 'JD2'])
     vi.useRealTimers()
   })
 
   it('keeps rounds apart, and a wait can be given up', async () => {
     const { queue, started, end } = setup()
-    queue.request('DM2')
-    queue.request('WJ3', 200)
-    queue.cancel('DM2')
+    queue.request('JD2')
+    queue.request('JS3', 200)
+    queue.cancel('JD2')
     await vi.advanceTimersByTimeAsync(2000)
-    expect(started).toEqual(['WJ3'])
-    expect(queue.phase('DM2')).toBe('idle')
-    queue.request('DM2', 60_000) // a retry far off
-    queue.now('DM2') // asked for now: it does not wait for the retry
+    expect(started).toEqual(['JS3'])
+    expect(queue.phase('JD2')).toBe('idle')
+    queue.request('JD2', 60_000) // a retry far off
+    queue.now('JD2') // asked for now: it does not wait for the retry
     await vi.advanceTimersByTimeAsync(0)
-    expect(started).toEqual(['WJ3', 'DM2'])
-    await end('WJ3')
-    await end('DM2')
-    queue.request('DM2')
+    expect(started).toEqual(['JS3', 'JD2'])
+    await end('JS3')
+    await end('JD2')
+    queue.request('JD2')
     queue.clear()
     await vi.advanceTimersByTimeAsync(5000)
-    expect(started).toEqual(['WJ3', 'DM2'])
+    expect(started).toEqual(['JS3', 'JD2'])
     vi.useRealTimers()
   })
 
@@ -230,10 +230,10 @@ describe('SyncQueue', () => {
       runs++
       if (runs === 1) throw new Error('lost')
     }, 100)
-    queue.now('DM2')
+    queue.now('JD2')
     await vi.advanceTimersByTimeAsync(0)
-    expect(queue.phase('DM2')).toBe('idle')
-    queue.now('DM2')
+    expect(queue.phase('JD2')).toBe('idle')
+    queue.now('JD2')
     await vi.advanceTimersByTimeAsync(0)
     expect(runs).toBe(2)
     vi.useRealTimers()
@@ -242,7 +242,7 @@ describe('SyncQueue', () => {
 
 describe('how a reply is described', () => {
   const round = (fields: Partial<ReplyRound> = {}): ReplyRound => ({
-    prefix: 'DM2', reviewer: 'David L. Mobley', initials: 'DM', doc: { id: 'f1', url: 'https://docs.google.com/document/d/f1/edit' },
+    prefix: 'JD2', reviewer: 'Jane Doe', initials: 'JD', doc: { id: 'f1', url: 'https://docs.google.com/document/d/f1/edit' },
     diff: null, base: '71659af615', published: '2026-11-09T14:05:00', stale: false, shared: [], rows: [], total: 66, unanswered: [], open: [], ...fields,
   })
   const google: GoogleStatus = { installed: true, client: true, signed_in: true, account: 'me@example.org' }
@@ -276,7 +276,7 @@ describe('how a reply is described', () => {
   it('says where the diff stands, and what to do about it', () => {
     const diff = { path: '/p/reviews/r/diff.pdf', built: '2026-11-09T14:05:00', behind: null, uncommitted: false, url: null, uploaded: false }
     expect(describeDiff(round({ base: null }), false, now)).toEqual({
-      text: 'No diff can be built: DM2 does not record which version the reviewer read.', action: null, warn: false,
+      text: 'No diff can be built: JD2 does not record which version the reviewer read.', action: null, warn: false,
     })
     expect(describeDiff(round(), false, now)).toEqual({
       text: 'No diff yet. Without one the reviewer cannot see where each change was made.', action: 'Build the diff', warn: true,
@@ -296,9 +296,9 @@ describe('how a reply is described', () => {
 
   it('picks the round most in need of attention for the status bar', () => {
     const line = (prefix: string, tone: 'ok' | 'busy' | 'failed') => ({ prefix, line: { tone, text: tone } })
-    expect(summarize([line('WJ3', 'ok'), line('DM2', 'failed'), line('XY1', 'busy')])?.prefix).toBe('DM2')
-    expect(summarize([line('WJ3', 'ok'), line('DM2', 'busy')])?.prefix).toBe('DM2')
-    expect(summarize([line('WJ3', 'ok'), line('DM2', 'ok')])?.prefix).toBe('WJ3')
+    expect(summarize([line('JS3', 'ok'), line('JD2', 'failed'), line('XY1', 'busy')])?.prefix).toBe('JD2')
+    expect(summarize([line('JS3', 'ok'), line('JD2', 'busy')])?.prefix).toBe('JD2')
+    expect(summarize([line('JS3', 'ok'), line('JD2', 'ok')])?.prefix).toBe('JS3')
     expect(summarize([])).toBeNull()
   })
 
@@ -310,8 +310,8 @@ describe('how a reply is described', () => {
   })
 
   it('turns a backend message into a sentence', () => {
-    expect(plain("Error invoking remote method 'backend:try': RpcFailure: error: there is no Google Doc for DM2 yet")).toBe(
-      'there is no Google Doc for DM2 yet',
+    expect(plain("Error invoking remote method 'backend:try': RpcFailure: error: there is no Google Doc for JD2 yet")).toBe(
+      'there is no Google Doc for JD2 yet',
     )
     expect(plain('error: your Google sign-in has expired or was withdrawn: scriptorium google login')).toBe(
       'your Google sign-in has expired or was withdrawn',
@@ -327,7 +327,7 @@ describe('how a reply is described', () => {
     })
     // one already there is not added again; angle brackets from a mail program are dropped
     expect(parseEmails('<a@example.org> A@example.org d@example.org', ['a@example.org'])).toEqual({ emails: ['d@example.org'], rest: [] })
-    expect(parseEmails('nobody a@b wj@example.org')).toEqual({ emails: ['wj@example.org'], rest: ['nobody', 'a@b'] })
+    expect(parseEmails('nobody a@b js@example.org')).toEqual({ emails: ['js@example.org'], rest: ['nobody', 'a@b'] })
     expect(parseEmails('   ')).toEqual({ emails: [], rest: [] })
   })
 })
@@ -335,50 +335,50 @@ describe('how a reply is described', () => {
 describe('the comments made in a reply’s Google Doc', () => {
   const row = (id: string, also: string[] = []): ReplyRow => ({ id, also, page: '3', section: 'Results', now: '-' })
   const thread = (id: string, fields: Partial<ReplyThread> = {}): ReplyThread => ({
-    id, author: 'David L. Mobley', mine: false, content: 'Why?', created: '2026-11-09T14:05:00Z', resolved: false, quoted: null, about: null, replies: [], ...fields,
+    id, author: 'Jane Doe', mine: false, content: 'Why?', created: '2026-11-09T14:05:00Z', resolved: false, quoted: null, about: null, replies: [], ...fields,
   })
-  const rows = [row('DM2.01'), row('DM2.02', ['DM2.07']), row('DM2.03')]
+  const rows = [row('JD2.01'), row('JD2.02', ['JD2.07']), row('JD2.03')]
 
   it('puts each under its row, open ones first, and keeps apart those about no row', () => {
     const placed = placeThreads(
       [
-        thread('a', { about: 'DM2.02', resolved: true }),
-        thread('b', { about: 'DM2.02' }),
+        thread('a', { about: 'JD2.02', resolved: true }),
+        thread('b', { about: 'JD2.02' }),
         thread('c'),
-        thread('d', { about: 'DM2.09' }), // a row the table no longer has
-        thread('e', { about: 'DM2.03' }),
-        thread('f', { about: 'DM2.02' }),
+        thread('d', { about: 'JD2.09' }), // a row the table no longer has
+        thread('e', { about: 'JD2.03' }),
+        thread('f', { about: 'JD2.02' }),
       ],
       rows,
     )
     expect(Object.fromEntries(Object.entries(placed.byRow).map(([id, list]) => [id, list.map((t) => t.id)]))).toEqual({
-      'DM2.02': ['b', 'f', 'a'],
-      'DM2.03': ['e'],
+      'JD2.02': ['b', 'f', 'a'],
+      'JD2.03': ['e'],
     })
     expect(placed.loose.map((t) => t.id)).toEqual(['c', 'd'])
   })
 
   it('counts those still open, by row in the table’s order', () => {
-    const threads = [thread('a', { about: 'DM2.03' }), thread('b', { about: 'DM2.01' }), thread('c', { about: 'DM2.01', resolved: true }), thread('d'), thread('e', { resolved: true })]
-    expect(openThreads(threads, rows)).toEqual({ count: 3, rows: ['DM2.01', 'DM2.03'], loose: 1 })
+    const threads = [thread('a', { about: 'JD2.03' }), thread('b', { about: 'JD2.01' }), thread('c', { about: 'JD2.01', resolved: true }), thread('d'), thread('e', { resolved: true })]
+    expect(openThreads(threads, rows)).toEqual({ count: 3, rows: ['JD2.01', 'JD2.03'], loose: 1 })
     expect(openThreads([thread('c', { resolved: true })], rows)).toEqual({ count: 0, rows: [], loose: 0 })
   })
 
   it('leaves out of a comment’s words the row ID the app put before them', () => {
-    expect(said(thread('a', { about: 'DM2.02', content: 'DM2.02: Shall I cite it here?' }))).toBe('Shall I cite it here?')
+    expect(said(thread('a', { about: 'JD2.02', content: 'JD2.02: Shall I cite it here?' }))).toBe('Shall I cite it here?')
     // a reader's own words stay as they are, and so does a comment that only mentions an ID
-    expect(said(thread('a', { about: 'DM2.02', content: 'See DM2.02: it says the same.' }))).toBe('See DM2.02: it says the same.')
-    expect(said(thread('a', { about: null, content: 'DM2.02: not placed' }))).toBe('DM2.02: not placed')
+    expect(said(thread('a', { about: 'JD2.02', content: 'See JD2.02: it says the same.' }))).toBe('See JD2.02: it says the same.')
+    expect(said(thread('a', { about: null, content: 'JD2.02: not placed' }))).toBe('JD2.02: not placed')
   })
 
   it('shows the words a comment was made on, unless they are only the row’s ID', () => {
-    expect(quotedWords(thread('a', { about: 'DM2.02', quoted: 'DM2.02' }))).toBeNull()
-    expect(quotedWords(thread('a', { about: 'DM2.02', quoted: ' we softened the claim ' }))).toBe('we softened the claim')
+    expect(quotedWords(thread('a', { about: 'JD2.02', quoted: 'JD2.02' }))).toBeNull()
+    expect(quotedWords(thread('a', { about: 'JD2.02', quoted: ' we softened the claim ' }))).toBe('we softened the claim')
     expect(quotedWords(thread('a'))).toBeNull()
   })
 
   it('names who wrote something', () => {
-    expect([byWhom({ author: 'Lead Author', mine: true }), byWhom({ author: 'David L. Mobley', mine: false }), byWhom({ author: '', mine: false })]).toEqual(['You', 'David L. Mobley', 'Someone'])
+    expect([byWhom({ author: 'Lead Author', mine: true }), byWhom({ author: 'Jane Doe', mine: false }), byWhom({ author: '', mine: false })]).toEqual(['You', 'Jane Doe', 'Someone'])
   })
 })
 
@@ -468,10 +468,10 @@ describe('the chat with Claude, built from its events', () => {
   })
 
   it('sends what is open along with a message, in a block of its own', () => {
-    const context = { file: 'sections/_methods.qmd', line: 150, selection: 'We set $m_c=1$', comment: 'DM2.42' }
-    expect(contextLabel(context)).toBe('_methods.qmd:150 · selection · DM2.42')
+    const context = { file: 'sections/_methods.qmd', line: 150, selection: 'We set $m_c=1$', comment: 'JD2.42' }
+    expect(contextLabel(context)).toBe('_methods.qmd:150 · selection · JD2.42')
     expect(withContext('Why 1?', context)).toBe(
-      'Why 1?\n\n<scriptorium-context>\nfile: sections/_methods.qmd\nline: 150\nselection: "We set $m_c=1$"\ncomment: DM2.42\n</scriptorium-context>',
+      'Why 1?\n\n<scriptorium-context>\nfile: sections/_methods.qmd\nline: 150\nselection: "We set $m_c=1$"\ncomment: JD2.42\n</scriptorium-context>',
     )
     const none = { file: null, line: null, selection: null, comment: null }
     expect(contextLabel(none)).toBeNull()

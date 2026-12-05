@@ -35,6 +35,6 @@ REPLACE sections/_methods.qmd:122-122
 <replacement lines, exactly as they should appear>
 ```
 
-Then one line per comment ID, the reply to the coauthor (what changed, in a sentence): `WJ3.08: Caption now opens "Schematic overview of ...".` If a comment needs no edit (a question to answer, or a request you advise declining), say so and give the reply.
+Then one line per comment ID, the reply to the coauthor (what changed, in a sentence): `JS3.08: Caption now opens "Schematic overview of ...".` If a comment needs no edit (a question to answer, or a request you advise declining), say so and give the reply.
 
 Last, under **Caveats**, anything the author must know before approving: a claim the data may not support, a number you left as a `TODO`, a wording that changes meaning.

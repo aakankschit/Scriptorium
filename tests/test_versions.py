@@ -596,7 +596,7 @@ SLUGS = [
     ("--Draft   #3--", "draft-3"),
     ("Über Revision", "ber-revision"),
     ("A" * 80, "a" * 60),
-    ("Second round: reply to WJ & DM", "second-round-reply-to-wj-dm"),
+    ("Second round: reply to JS & JD", "second-round-reply-to-js-jd"),
 ]
 
 
@@ -681,10 +681,10 @@ def story(paper):
     g(paper, "branch", "-D", "side")
     g(paper, "tag", "-a", "version/merged", "-m", "Merged", merge, env={"GIT_COMMITTER_DATE": when(4, 11)})
     b, a = plant_turn(paper, utc(5), "t1", {"c.txt": "charlie by claude\n", "reviews/sends.json": "{}\n"},
-                      label="Tighten the conclusion", meta={"comment": "WJ3.08", "assistant": "claude", "label": "Tighten the conclusion"})
+                      label="Tighten the conclusion", meta={"comment": "JS3.08", "assistant": "claude", "label": "Tighten the conclusion"})
     plant(paper, utc(6), "before-restore", meta={"rev": "x"})
     reviews = paper / "reviews"
-    add_send(paper, reviews, "2026-01-07", second, ["WJ", "DM"], "2026-01-07", tag_stamp=when(7, 15))
+    add_send(paper, reviews, "2026-01-07", second, ["JS", "JD"], "2026-01-07", tag_stamp=when(7, 15))
     plant(paper, utc(8), "before-undo", meta={"before": b, "after": a})
     plant(paper, utc(9), "turn-before", meta={"turn": "t-unfinished"})
     plant_turn(paper, utc(10), "t-empty", {})
@@ -738,7 +738,7 @@ def test_timeline_turn_entries(story):
     t = turns[0]
     assert (t["rev"], t["before"]) == (story["after"], story["before"])
     assert t["title"] == "Tighten the conclusion"
-    assert t["comment"] == "WJ3.08" and t["assistant"] == "claude"
+    assert t["comment"] == "JS3.08" and t["assistant"] == "claude"
     assert t["files"] == ["c.txt"], "the reviews folder is left out by skip"
     with_reviews = [e for e in versions().timeline(repo) if e["kind"] == "turn"][0]
     assert sorted(with_reviews["files"]) == ["c.txt", "reviews/sends.json"], "skip=() leaves nothing out"
@@ -756,7 +756,7 @@ def test_timeline_restore_and_send_entries(story):
     assert len(send) == 1
     s = send[0]
     assert (s["rev"], s["time"], s["title"], s["to"], s["id"], s["files"]) == \
-           (story["second"], iso(7, 15), "Sent to WJ, DM", ["WJ", "DM"], "2026-01-07", [])
+           (story["second"], iso(7, 15), "Sent to JS, JD", ["JS", "JD"], "2026-01-07", [])
     assert history.text_at(repo, s["rev"], "a.txt") == "alpha gamma\n"
     assert not [e for e in versions().timeline(repo) if e["kind"] == "send"], "reviews_dir=None: no sends"
 
@@ -1119,15 +1119,15 @@ def test_targets_order_labels_and_kinds(paper):
     g(paper, "tag", "-a", "version/submitted", "-m", "Submitted to JACS", third, env={"GIT_COMMITTER_DATE": when(3, 12)})
     b1, _ = plant_turn(paper, utc(4), "t1", {"c.txt": "by claude\n"})
     plant_turn(paper, utc(5), "t2", {})                          # changed nothing
-    add_send(paper, reviews, "2026-01-02", first, ["WJ"], "2026-01-02")
-    add_send(paper, reviews, "2026-01-03", second, ["DM", "WJ"], "2026-01-03")
-    add_send(paper, reviews, "2026-01-04", third, ["DM"], "2026-01-04")
+    add_send(paper, reviews, "2026-01-02", first, ["JS"], "2026-01-02")
+    add_send(paper, reviews, "2026-01-03", second, ["JD", "JS"], "2026-01-03")
+    add_send(paper, reviews, "2026-01-04", third, ["JD"], "2026-01-04")
     t = versions().targets(paper, reviews_dir=reviews)
     assert t == [
         {"rev": "HEAD", "label": "the last version", "kind": "version"},
         {"rev": b1, "label": "before the assistant's last turn", "kind": "turn"},
-        {"rev": second, "label": "what WJ read (sent 2026-01-03)", "kind": "send"},
-        {"rev": third, "label": "what DM read (sent 2026-01-04)", "kind": "send"},
+        {"rev": second, "label": "what JS read (sent 2026-01-03)", "kind": "send"},
+        {"rev": third, "label": "what JD read (sent 2026-01-04)", "kind": "send"},
         {"rev": "version/submitted", "label": "version \u201cSubmitted to JACS\u201d", "kind": "named"},
         {"rev": "version/round-one", "label": "version \u201cRound one\u201d", "kind": "named"},
         {"rev": "version/plain", "label": "version \u201cplain\u201d", "kind": "named"},
@@ -1145,7 +1145,7 @@ def test_targets_skip_decides_which_turn_changed_something(paper):
 
 def test_targets_have_no_duplicate_rev_and_kind(paper):
     reviews = paper / "reviews"
-    add_send(paper, reviews, "2026-01-02", head(paper), ["WJ", "DM"], "2026-01-02")
+    add_send(paper, reviews, "2026-01-02", head(paper), ["JS", "JD"], "2026-01-02")
     t = versions().targets(paper, reviews_dir=reviews)
     pairs = [(x["rev"], x["kind"]) for x in t]
     assert len(pairs) == len(set(pairs))
@@ -1346,14 +1346,14 @@ def entry(prefix: str, n: int, line: int, text: str) -> dict:
 
 
 def ledger_paper(tmp_path, reviews_rel="notes/reviews") -> tuple[Path, Path]:
-    """A paper whose reviews folder is not the default one, with WJ's and DM's rounds."""
+    """A paper whose reviews folder is not the default one, with JS's and JD's rounds."""
     repo = make_paper(tmp_path, "ledgered", reviews=reviews_rel, commit=False)
     write(repo, RESULTS, page(INTRO, WELL, OUTRO))
     write(repo, OTHER, page("Other text stays as it is for now."))
     reviews = repo / reviews_rel
     for folder, prefix, who, comments in (
-            ("2026-10-20_jespers", "WJ3", "Willem Jespers", [entry("WJ3", 8, 3, WELL), entry("WJ3", 11, 5, OUTRO)]),
-            ("2026-10-28_mobley", "DM2", "David L. Mobley", [entry("DM2", 19, 3, WELL)])):
+            ("2026-10-20_smith", "JS3", "John Smith", [entry("JS3", 8, 3, WELL), entry("JS3", 11, 5, OUTRO)]),
+            ("2026-10-28_doe", "JD2", "Jane Doe", [entry("JD2", 19, 3, WELL)])):
         rd = reviews / folder
         rd.mkdir(parents=True)
         (rd / "comments.json").write_text(json.dumps({
@@ -1368,32 +1368,32 @@ def ledger_paper(tmp_path, reviews_rel="notes/reviews") -> tuple[Path, Path]:
 def test_cli_comment_lists_a_comments_changes_with_their_state(tmp_path, monkeypatch, capsys):
     repo, reviews = ledger_paper(tmp_path)
     monkeypatch.chdir(repo)
-    changes.record_edit(reviews, "WJ3.08", RESULTS, page(INTRO, WELL, OUTRO), page(INTRO, RMSE, OUTRO), by="hand")
+    changes.record_edit(reviews, "JS3.08", RESULTS, page(INTRO, WELL, OUTRO), page(INTRO, RMSE, OUTRO), by="hand")
     write(repo, RESULTS, page(INTRO, RMSE, OUTRO))
     capsys.readouterr()
-    assert cli("history", "comment", "WJ3.08") == 0
+    assert cli("history", "comment", "JS3.08") == 0
     out = capsys.readouterr().out
     assert "stands" in out
-    changes.record_edit(reviews, "DM2.19", RESULTS, page(INTRO, RMSE, OUTRO), page(INTRO, TABLE, OUTRO), by="claude")
+    changes.record_edit(reviews, "JD2.19", RESULTS, page(INTRO, RMSE, OUTRO), page(INTRO, TABLE, OUTRO), by="claude")
     write(repo, RESULTS, page(INTRO, TABLE, OUTRO))
-    assert changes.states(reviews)["WJ3.08"]["state"] == "edited"
-    cli("history", "comment", "WJ3.08")
+    assert changes.states(reviews)["JS3.08"]["state"] == "edited"
+    cli("history", "comment", "JS3.08")
     out = capsys.readouterr().out
-    assert "edited" in out and "DM2.19" in out, f"the state and what replaced it: {out!r}"
+    assert "edited" in out and "JD2.19" in out, f"the state and what replaced it: {out!r}"
 
 
 def test_cli_undo_turn_drops_the_turns_records_for_the_files_that_went_back(tmp_path, monkeypatch, capsys):
     repo, reviews = ledger_paper(tmp_path)
     monkeypatch.chdir(repo)
     # an earlier turn's record, which must stay
-    changes.record_edit(reviews, "WJ3.11", RESULTS, page(INTRO, WELL, OUTRO),
+    changes.record_edit(reviews, "JS3.11", RESULTS, page(INTRO, WELL, OUTRO),
                         page(INTRO, WELL, OUTRO.replace("is meant", "is always meant")), by="claude", turn="t0")
     write(repo, RESULTS, page(INTRO, WELL, OUTRO.replace("is meant", "is always meant")))
-    before = history.checkpoint(repo, kind="turn-before", meta={"turn": "t1", "comment": "WJ3.08"})["id"]
+    before = history.checkpoint(repo, kind="turn-before", meta={"turn": "t1", "comment": "JS3.08"})["id"]
     write(repo, RESULTS, page(INTRO, RMSE, OUTRO.replace("is meant", "is always meant")))
     write(repo, OTHER, page("Other text the turn rewrote completely, sentence by sentence."))
-    after = history.checkpoint(repo, kind="turn-after", meta={"turn": "t1", "comment": "WJ3.08"})["id"]
-    made = changes.record_turn(repo, reviews, "WJ3.08", before, after, by="claude", turn="t1")
+    after = history.checkpoint(repo, kind="turn-after", meta={"turn": "t1", "comment": "JS3.08"})["id"]
+    made = changes.record_turn(repo, reviews, "JS3.08", before, after, by="claude", turn="t1")
     assert sorted({r["file"] for r in made}) == [OTHER, RESULTS], "(test setup) one record per file"
     write(repo, OTHER, page("Other text the author then changed by hand."))     # a conflict: left alone
     ledger_before = {p: p.read_bytes() for p in reviews.rglob("*.json")}
@@ -1404,9 +1404,9 @@ def test_cli_undo_turn_drops_the_turns_records_for_the_files_that_went_back(tmp_
     assert cli("history", "undo", "--turn", "t1") == 0
     assert (repo / RESULTS).read_text() == page(INTRO, WELL, OUTRO.replace("is meant", "is always meant"))
     st = changes.states(reviews)
-    assert [r["file"] for r in st["WJ3.08"]["records"]] == [OTHER], \
+    assert [r["file"] for r in st["JS3.08"]["records"]] == [OTHER], \
         "the reverted file's record is dropped; the file left alone keeps its record"
-    assert "WJ3.11" in st, "another turn's record stays"
+    assert "JS3.11" in st, "another turn's record stays"
 
 
 def test_cli_undo_turn_without_a_ledger_still_undoes(paper, monkeypatch):
@@ -1441,10 +1441,10 @@ def test_server_round_trips(tmp_path):
     repo, reviews = ledger_paper(tmp_path)
     b = bare(tmp_path)
     g(repo, "remote", "add", "origin", str(b))
-    add_send(repo, reviews, "2026-01-01", head(repo), ["WJ"], "2026-01-01", tag_stamp=when(1, 15))
+    add_send(repo, reviews, "2026-01-01", head(repo), ["JS"], "2026-01-01", tag_stamp=when(1, 15))
     commit_all(repo, "record the send", when(2))
     plant_turn(repo, utc(3), "t1", {RESULTS: page(INTRO, RMSE, OUTRO),
-                                    "notes/reviews/2026-10-20_jespers/comments.json": "{}\n"}, label="Quantify")
+                                    "notes/reviews/2026-10-20_smith/comments.json": "{}\n"}, label="Quantify")
     write(repo, "a.txt", "alpha gamma\n")
     write(repo, "b.txt", "bravo two\n")
     c = Client(repo)

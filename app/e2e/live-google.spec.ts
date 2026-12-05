@@ -17,7 +17,7 @@ import { expect, test } from '@playwright/test'
 import { inPreview, launch, makePaper, quit, REPO_DIR, shot, type Running } from './helpers'
 
 const TITLE = 'Scriptorium live check (safe to delete)'
-const LEDGER = 'reviews/2026-10-02_jespers/comments.json'
+const LEDGER = 'reviews/2026-10-02_smith/comments.json'
 
 function git(repo: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
@@ -30,7 +30,7 @@ function livePaper(): string {
     writeFileSync(path.join(paper, rel), change(readFileSync(path.join(paper, rel), 'utf8')))
   edit('manuscript.qmd', (t) => t.replace('A paper for testing', TITLE))
   edit('scriptorium.toml', () => 'root = "manuscript.qmd"\n')
-  edit(LEDGER, (t) => t.replaceAll('Willem Jespers', 'Test Reviewer'))
+  edit(LEDGER, (t) => t.replaceAll('John Smith', 'Test Reviewer'))
   git(paper, 'add', '-A')
   git(paper, '-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'names for the live check')
   return paper
@@ -81,7 +81,7 @@ test('against the real Google: a Doc is made, shown, updated in place, and its a
     }
     await expect(page.locator('.round-row')).toContainText('3 open', { timeout: 60_000 })
     await page.locator('.dock-tabs button', { hasText: 'Reply' }).click()
-    await expect(page.locator('.reply-start')).toContainText('No Google Doc for WJ1 yet')
+    await expect(page.locator('.reply-start')).toContainText('No Google Doc for JS1 yet')
 
     // the diff first, so the Doc is made with it
     await facts.getByRole('button', { name: 'Build the diff' }).click()
@@ -106,11 +106,11 @@ test('against the real Google: a Doc is made, shown, updated in place, and its a
     console.log('LIVE layout in the pane:', JSON.stringify(layout))
     await shot(running, 'live-1-doc')
     const replies = path.join(running.userData, 'cache', 'replies')
-    const saved = path.join(replies, readdirSync(replies)[0], 'WJ1.html')
+    const saved = path.join(replies, readdirSync(replies)[0], 'JS1.html')
     if (process.env.SCRIPTORIUM_SHOTS) copyFileSync(saved, path.join(process.env.SCRIPTORIUM_SHOTS, 'live-export.html'))
 
     // an answer changes: the same Doc says so, and the pane with it
-    execFileSync('scriptorium', ['ledger', 'set', 'WJ1.02', '--response', 'Updated in the live check.'], { cwd: paper })
+    execFileSync('scriptorium', ['ledger', 'set', 'JS1.02', '--response', 'Updated in the live check.'], { cwd: paper })
     await took('an answer reached the Doc and came back to the pane', () =>
       expect.poll(shown, { timeout: 120_000 }).toContain('Updated in the live check.'),
     )
@@ -128,15 +128,15 @@ test('against the real Google: a Doc is made, shown, updated in place, and its a
 
     // a comment posted from the pane is kept by Google, and read back under its row
     await page.getByRole('radio', { name: 'Write' }).click()
-    const row = page.locator('.reply-edit .reply-row[data-row="WJ1.01"]')
+    const row = page.locator('.reply-edit .reply-row[data-row="JS1.01"]')
     const again = page.getByRole('button', { name: 'Read the Doc and its comments from Google again' })
     await expect(facts).toContainText('Nobody has commented in the Doc.', { timeout: 60_000 })
     await row.getByRole('button', { name: 'Comment in the Doc' }).click()
-    await row.getByLabel('Comment on WJ1.01 in the Doc').fill('A comment from the live check.')
+    await row.getByLabel('Comment on JS1.01 in the Doc').fill('A comment from the live check.')
     await row.getByRole('button', { name: 'Post to the Doc' }).click()
     await took('a comment posted to the Doc', () => expect(row.locator('.thread-text')).toHaveText('A comment from the live check.', { timeout: 60_000 }))
     await again.click()
-    await took('the comments read back from Google', () => expect(facts).toContainText('1 open comment in the Doc: on WJ1.01.', { timeout: 60_000 }))
+    await took('the comments read back from Google', () => expect(facts).toContainText('1 open comment in the Doc: on JS1.01.', { timeout: 60_000 }))
     await expect(row.locator('.thread-head')).toContainText('You')
 
     // it is answered and resolved from the pane
@@ -148,7 +148,7 @@ test('against the real Google: a Doc is made, shown, updated in place, and its a
 
     // the Doc's text is replaced once more: Google still has the comment, and it is still under its row
     const before = updated()
-    execFileSync('scriptorium', ['ledger', 'set', 'WJ1.03', '--response', 'Updated after the comment.'], { cwd: paper })
+    execFileSync('scriptorium', ['ledger', 'set', 'JS1.03', '--response', 'Updated after the comment.'], { cwd: paper })
     await expect.poll(updated, { timeout: 120_000 }).not.toBe(before)
     await expect(status).toContainText('Up to date', { timeout: 60_000 })
     await again.click()

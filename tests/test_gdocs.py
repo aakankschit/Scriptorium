@@ -169,11 +169,11 @@ def test_drive_errors_say_what_to_do():
     assert gdocs.explain(500, b"oops").endswith("500: oops")
 
 
-def wj_round(paper):
-    assert send("--to", "WJ,DM") == 0
-    annotate(first_send_copy(paper), paper / "wj.pdf", "recovery window widens", "Which window?")
-    intake(paper / "wj.pdf", "WJ")
-    set_("WJ1.01", "--status", "applied", "--response", "The top-100 window.")
+def js_round(paper):
+    assert send("--to", "JS,JD") == 0
+    annotate(first_send_copy(paper), paper / "js.pdf", "recovery window widens", "Which window?")
+    intake(paper / "js.pdf", "JS")
+    set_("JS1.01", "--status", "applied", "--response", "The top-100 window.")
 
 
 def doc_text(g, rec) -> str:
@@ -182,76 +182,76 @@ def doc_text(g, rec) -> str:
 
 def test_publish_makes_then_updates_one_doc_and_shares_on_request(paper, diffs, signed_in, word, capsys):
     g = signed_in
-    wj_round(paper)
-    assert gdocs.main(["publish", "WJ1"]) == 0
+    js_round(paper)
+    assert gdocs.main(["publish", "JS1"]) == 0
     out = capsys.readouterr().out
-    rec = json.loads((round_dir(paper, "WJ1") / "comments.json").read_text())["round"]["publish"]
+    rec = json.loads((round_dir(paper, "JS1") / "comments.json").read_text())["round"]["publish"]
     reg = json.loads((paper / "reviews" / "sends.json").read_text())
     folder = g.files[reg["drive"]["folder"]]
     assert folder["mimeType"] == gdocs.FOLDER and folder["name"] == "T (Scriptorium)"
     doc, pdf = g.files[rec["doc"]["id"]], g.files[rec["diff"]["id"]]
     assert doc["mimeType"] == gdocs.GDOC and doc["parents"] == [folder["id"]]
     assert pdf["mimeType"] == gdocs.PDF and pdf["content"].startswith(b"%PDF") and pdf["parents"] == [folder["id"]]
-    assert doc["name"] == "Responses to Willem Jespers, round 1 – T"
+    assert doc["name"] == "Responses to John Smith, round 1 – T"
     text = doc_text(g, rec)
     assert f"[the diff PDF]({g.link(pdf)})" in text, "the Doc links the diff PDF in Drive"
-    assert "| WJ1.01 | 1 | Introduction |" in text and "The top-100 window." in text
-    assert "published “Responses to Willem Jespers" in out and "not shared with anyone yet" in out
+    assert "| JS1.01 | 1 | Introduction |" in text and "The top-100 window." in text
+    assert "published “Responses to John Smith" in out and "not shared with anyone yet" in out
     assert not g.perms, "nothing is shared without --share"
-    assert (round_dir(paper, "WJ1") / "response.md").exists(), "publish runs respond first"
+    assert (round_dir(paper, "JS1") / "response.md").exists(), "publish runs respond first"
 
-    set_("WJ1.01", "--response", "The top-100 window, now defined in Methods.")
+    set_("JS1.01", "--response", "The top-100 window, now defined in Methods.")
     posts = g.uploads("POST")
-    assert gdocs.main(["publish", "WJ1", "--share"]) == 0
-    rec2 = json.loads((round_dir(paper, "WJ1") / "comments.json").read_text())["round"]["publish"]
+    assert gdocs.main(["publish", "JS1", "--share"]) == 0
+    rec2 = json.loads((round_dir(paper, "JS1") / "comments.json").read_text())["round"]["publish"]
     same = lambda r: (r["doc"], r["diff"]["id"], r["diff"]["url"])  # noqa: E731  (the diff's stamp says it was built again)
     assert same(rec2) == same(rec), "the same Doc and PDF, updated in place"
     assert g.uploads("POST") == posts and g.uploads("PATCH") == 2
     assert "now defined in Methods" in doc_text(g, rec2)
     assert sorted((p["file"], p["emailAddress"], p["role"]) for p in g.perms) == sorted(
-        [(rec["doc"]["id"], "wj@example.org", "commenter"), (rec["diff"]["id"], "wj@example.org", "commenter")])
+        [(rec["doc"]["id"], "js@example.org", "commenter"), (rec["diff"]["id"], "js@example.org", "commenter")])
     doc_perm = next(p for p in g.perms if p["file"] == rec["doc"]["id"])
     assert doc_perm["message"].startswith("Responses to your comments") and doc_perm["notify"] == "true"
-    assert rec2["shared"]["WJ"]["email"] == "wj@example.org"
+    assert rec2["shared"]["JS"]["email"] == "js@example.org"
 
-    assert gdocs.main(["publish", "WJ1", "--share"]) == 0
-    assert len(g.perms) == 2 and "already shared with WJ" in capsys.readouterr().out
+    assert gdocs.main(["publish", "JS1", "--share"]) == 0
+    assert len(g.perms) == 2 and "already shared with JS" in capsys.readouterr().out
 
 
 def test_publish_checks_emails_first_and_dry_run_touches_nothing(paper, diffs, signed_in, word, capsys, monkeypatch):
     g = signed_in
-    wj_round(paper)
+    js_round(paper)
     monkeypatch.setattr(gdocs, "GOOGLE", False)   # a dry run needs neither the network nor Google's libraries
-    with pytest.raises(SystemExit, match=r"no email for DM(.|\n)*\[coauthors\.DM\]"):
-        gdocs.main(["publish", "WJ1", "--share", "WJ,DM"])
+    with pytest.raises(SystemExit, match=r"no email for JD(.|\n)*\[coauthors\.JD\]"):
+        gdocs.main(["publish", "JS1", "--share", "JS,JD"])
     assert not g.calls, "refused before anything was uploaded"
-    assert gdocs.main(["publish", "WJ1", "--share", "-n"]) == 0
+    assert gdocs.main(["publish", "JS1", "--share", "-n"]) == 0
     out = capsys.readouterr().out
-    assert not g.calls and "make the Google Doc “Responses to Willem Jespers, round 1 – T”" in out
-    assert "share, as commenter, with WJ <wj@example.org>" in out
-    assert not (round_dir(paper, "WJ1") / "response.md").exists()
+    assert not g.calls and "make the Google Doc “Responses to John Smith, round 1 – T”" in out
+    assert "share, as commenter, with JS <js@example.org>" in out
+    assert not (round_dir(paper, "JS1") / "response.md").exists()
 
 
 def test_a_doc_binned_in_drive_is_made_again(paper, diffs, signed_in, word):
     g = signed_in
-    wj_round(paper)
-    assert gdocs.main(["publish", "WJ1"]) == 0
-    first = json.loads((round_dir(paper, "WJ1") / "comments.json").read_text())["round"]["publish"]["doc"]["id"]
+    js_round(paper)
+    assert gdocs.main(["publish", "JS1"]) == 0
+    first = json.loads((round_dir(paper, "JS1") / "comments.json").read_text())["round"]["publish"]["doc"]["id"]
     g.files[first]["trashed"] = True
-    assert gdocs.main(["publish", "WJ1"]) == 0
-    again = json.loads((round_dir(paper, "WJ1") / "comments.json").read_text())["round"]["publish"]["doc"]["id"]
+    assert gdocs.main(["publish", "JS1"]) == 0
+    again = json.loads((round_dir(paper, "JS1") / "comments.json").read_text())["round"]["publish"]["doc"]["id"]
     assert again != first and not g.files[again]["trashed"]
 
 
 def test_publish_a_send_puts_everyone_in_one_doc(paper, diffs, signed_in, word):
     g = signed_in
-    wj_round(paper)
-    annotate(first_send_copy(paper), paper / "dm.pdf", "more top compounds", "Quantify.", author="David L. Mobley")
-    intake(paper / "dm.pdf", "DM")
+    js_round(paper)
+    annotate(first_send_copy(paper), paper / "jd.pdf", "more top compounds", "Quantify.", author="Jane Doe")
+    intake(paper / "jd.pdf", "JD")
     assert gdocs.main(["publish", TODAY]) == 0
     s = json.loads((paper / "reviews" / "sends.json").read_text())["sends"][0]
     text = doc_text(g, s["publish"])
-    assert "DM1.01" in text and "WJ1.01" in text
+    assert "JD1.01" in text and "JS1.01" in text
     assert g.files[s["publish"]["doc"]["id"]]["name"] == f"Responses on the {TODAY} version – T"
 
 
@@ -263,9 +263,9 @@ def test_google_check_reports_an_in_place_update(signed_in, word, capsys):
 
 
 def test_publish_needs_a_sign_in(paper, diffs, google, word):
-    wj_round(paper)
+    js_round(paper)
     with pytest.raises(SystemExit, match="not signed in to Google"):
-        gdocs.main(["publish", "WJ1"])
+        gdocs.main(["publish", "JS1"])
 
 
 # ---------------------------------------------------------------------------
@@ -274,34 +274,34 @@ def test_publish_needs_a_sign_in(paper, diffs, google, word):
 
 def test_send_gives_each_coauthor_their_own_docs_and_shares_them_once(paper, fake_tex, signed_in, capsys):
     g = signed_in
-    assert send("--to", "WJ", "-m", "first draft") == 0
+    assert send("--to", "JS", "-m", "first draft") == 0
     edit_and_commit(paper, "more top", "more of the top")
     capsys.readouterr()
     renders = len(fake_tex)
-    with pytest.raises(SystemExit, match=r"no email for DM(.|\n)*\[coauthors\.DM\]"):
-        send("--to", "WJ,DM", "--formats", "gdoc", "--share")
+    with pytest.raises(SystemExit, match=r"no email for JD(.|\n)*\[coauthors\.JD\]"):
+        send("--to", "JS,JD", "--formats", "gdoc", "--share")
     assert not g.calls and len(registry(paper)) == 1 and len(fake_tex) == renders, "stopped before anything ran"
 
     (paper / "scriptorium.toml").write_text((paper / "scriptorium.toml").read_text()
-                                            + '\n[coauthors.DM]\nemail = "dm@example.org"\n')
-    git(paper, "commit", "-qam", "DM's email")
-    assert send("--to", "WJ,DM", "--formats", "gdoc", "--share", "-m", "Second draft.") == 0
+                                            + '\n[coauthors.JD]\nemail = "jd@example.org"\n')
+    git(paper, "commit", "-qam", "JD's email")
+    assert send("--to", "JS,JD", "--formats", "gdoc", "--share", "-m", "Second draft.") == 0
     s = registry(paper)[-1]
-    assert s["formats"] == ["pdf", "gdoc"] and set(s["gdocs"]) == {"WJ", "DM"}
-    wj, dm = s["gdocs"]["WJ"], s["gdocs"]["DM"]
-    assert set(wj["docs"]) == {"manuscript", "SI"} and wj["docs"]["manuscript"]["id"] != dm["docs"]["manuscript"]["id"]
-    assert wj["diff"] and dm["diff"] is None, "WJ read the first draft, so WJ gets a diff; DM is new"
-    doc = g.files[wj["docs"]["manuscript"]["id"]]
-    assert doc["mimeType"] == gdocs.GDOC and doc["name"] == f"T – Manuscript ({s['id']}, for WJ)"
+    assert s["formats"] == ["pdf", "gdoc"] and set(s["gdocs"]) == {"JS", "JD"}
+    js, jd = s["gdocs"]["JS"], s["gdocs"]["JD"]
+    assert set(js["docs"]) == {"manuscript", "SI"} and js["docs"]["manuscript"]["id"] != jd["docs"]["manuscript"]["id"]
+    assert js["diff"] and jd["diff"] is None, "JS read the first draft, so JS gets a diff; JD is new"
+    doc = g.files[js["docs"]["manuscript"]["id"]]
+    assert doc["mimeType"] == gdocs.GDOC and doc["name"] == f"T – Manuscript ({s['id']}, for JS)"
     folder = json.loads((paper / "reviews" / "sends.json").read_text())["drive"]["folder"]
-    assert doc["parents"] == [folder] and g.files[wj["diff"]["id"]]["mimeType"] == gdocs.PDF
+    assert doc["parents"] == [folder] and g.files[js["diff"]["id"]]["mimeType"] == gdocs.PDF
     assert wordfile_stamp(doc["docx"])["send"] == s["id"], "the uploaded Word copy carries the stamp"
 
-    mine = [p for p in g.perms if p["emailAddress"] == "wj@example.org"]
+    mine = [p for p in g.perms if p["emailAddress"] == "js@example.org"]
     assert len(mine) == 3 and all(p["role"] == "commenter" for p in mine)
     assert [p["notify"] for p in mine] == ["true", "false", "false"], "one email, listing every link"
-    assert wj["docs"]["SI"]["url"] in mine[0]["message"] and wj["diff"]["url"] in mine[0]["message"]
-    assert "Second draft." in mine[0]["message"] and wj["shared"]["email"] == "wj@example.org"
+    assert js["docs"]["SI"]["url"] in mine[0]["message"] and js["diff"]["url"] in mine[0]["message"]
+    assert "Second draft." in mine[0]["message"] and js["shared"]["email"] == "js@example.org"
 
 
 def wordfile_stamp(data: bytes) -> dict:
@@ -311,48 +311,48 @@ def wordfile_stamp(data: bytes) -> dict:
 
 def test_intake_reads_a_coauthors_google_docs(paper, fake_tex, signed_in, capsys):
     g = signed_in
-    assert send("--to", "WJ", "--formats", "gdoc") == 0
+    assert send("--to", "JS", "--formats", "gdoc") == 0
     s = registry(paper)[-1]
-    ms, si = (g.files[s["gdocs"]["WJ"]["docs"][k]["id"]] for k in ("manuscript", "SI"))
-    # WJ comments in the Doc and suggests an edit; Drive's Word export shows the suggestion as a tracked change
+    ms, si = (g.files[s["gdocs"]["JS"]["docs"][k]["id"]] for k in ("manuscript", "SI"))
+    # JS comments in the Doc and suggests an edit; Drive's Word export shows the suggestion as a tracked change
     ms["docx"] = wordkit.Reviewer(ms["docx"]).replace("more top", "more of the top").save(paper / "x.docx").read_bytes()
     ms["comments"] = [
-        {"id": "c1", "author": {"displayName": "Willem Jespers", "me": False}, "content": "Which window?",
+        {"id": "c1", "author": {"displayName": "John Smith", "me": False}, "content": "Which window?",
          "createdTime": "2026-11-07T10:00:00.000Z", "quotedFileContent": {"value": "recovery window widens"},
          "replies": [{"author": {"displayName": "Lead Author", "me": True}, "content": "The top-100 one.",
                       "createdTime": "2026-11-07T11:00:00.000Z"},
-                     {"author": {"displayName": "Willem Jespers"}, "content": "", "action": "resolve"}],
+                     {"author": {"displayName": "John Smith"}, "content": "", "action": "resolve"}],
          "resolved": True},
         {"id": "c2", "author": {"displayName": "Lead Author", "me": True}, "content": "note to self",
          "quotedFileContent": {"value": "Adaptive selection"}},
-        {"id": "c3", "author": {"displayName": "Willem Jespers"}, "content": "gone", "deleted": True},
+        {"id": "c3", "author": {"displayName": "John Smith"}, "content": "gone", "deleted": True},
     ]
-    si["comments"] = [{"id": "c4", "author": {"displayName": "Willem Jespers"}, "content": "How &amp; why?",
+    si["comments"] = [{"id": "c4", "author": {"displayName": "John Smith"}, "content": "How &amp; why?",
                        "quotedFileContent": {"value": "a random sample"}, "createdTime": "2026-11-07T12:00:00Z"}]
     si["comments"][0]["content"] = "How random?"
     capsys.readouterr()
-    assert review.main(["intake", "--gdoc", "--from", "WJ"]) == 0
+    assert review.main(["intake", "--gdoc", "--from", "JS"]) == 0
     out = capsys.readouterr().out
     assert "manuscript: 1 comments" in out and "1 marked resolved by the coauthor" in out
-    data = ledger.load(round_dir(paper, "WJ1"))
+    data = ledger.load(round_dir(paper, "JS1"))
     r = data["round"]
     assert (r["source"], r["send_id"], r["sent"]) == ("gdoc", s["id"], s["commit"])
     assert r["files"][0]["gdoc"]["id"] == ms["id"]
     got = [(c["id"], c["type"], c["source_ref"], c["anchor"]["file"], c["anchor"]["line"]) for c in data["comments"]]
-    assert got == [("WJ1.01", "Suggestion", "changes@2:0", "sections/_intro.qmd", 3),
-                   ("WJ1.02", "Comment", "c1", "sections/_intro.qmd", 4),
-                   ("WJ1.03", "Comment", "c4", "sections/si/_extra.qmd", 3)], "your own note and the deleted one left out"
+    assert got == [("JS1.01", "Suggestion", "changes@2:0", "sections/_intro.qmd", 3),
+                   ("JS1.02", "Comment", "c1", "sections/_intro.qmd", 4),
+                   ("JS1.03", "Comment", "c4", "sections/si/_extra.qmd", 3)], "your own note and the deleted one left out"
     assert data["comments"][1]["replies"] == [{"author": "Lead Author", "text": "The top-100 one.",
                                                "date": "2026-11-07T11:00"}]
     assert data["comments"][1]["quote"] == "recovery window widens"
 
-    url = s["gdocs"]["WJ"]["docs"]["SI"]["url"]
+    url = s["gdocs"]["JS"]["docs"]["SI"]["url"]
     assert review.main(["intake", url, "--round", "2"]) == 0, "a Doc's link works too, and names the coauthor"
-    assert ledger.load(round_dir(paper, "WJ2"))["comments"][0]["document"] == "SI"
+    assert ledger.load(round_dir(paper, "JS2"))["comments"][0]["document"] == "SI"
     with pytest.raises(SystemExit, match="not a Google Doc `scriptorium send` made"):
-        review.main(["intake", "https://docs.google.com/document/d/" + "x" * 30 + "/edit", "--from", "WJ"])
-    with pytest.raises(SystemExit, match="no Google Docs were sent to DM"):
-        review.main(["intake", "--gdoc", "--from", "DM"])
+        review.main(["intake", "https://docs.google.com/document/d/" + "x" * 30 + "/edit", "--from", "JS"])
+    with pytest.raises(SystemExit, match="no Google Docs were sent to JD"):
+        review.main(["intake", "--gdoc", "--from", "JD"])
 
 
 def test_the_sign_in_is_saved_whole_when_two_calls_save_it_at_once(google):
@@ -383,17 +383,17 @@ def test_the_sign_in_is_saved_whole_when_two_calls_save_it_at_once(google):
 def test_desktop_docs_intake_reads_only_selected_send(paper, fake_tex, signed_in):
     from scriptorium import server
 
-    assert send("--to", "WJ", "--formats", "gdoc") == 0
+    assert send("--to", "JS", "--formats", "gdoc") == 0
     chosen = server.review_gdocs({})[0]
-    assert chosen["initials"] == "WJ" and chosen["documents"] == ["manuscript", "SI"]
-    fid = registry(paper)[0]["gdocs"]["WJ"]["docs"]["manuscript"]["id"]
+    assert chosen["initials"] == "JS" and chosen["documents"] == ["manuscript", "SI"]
+    fid = registry(paper)[0]["gdocs"]["JS"]["docs"]["manuscript"]["id"]
     signed_in.files[fid]["comments"] = [
         {"id": "1", "author": {"displayName": "Reviewer"}, "content": "Define the window.",
          "quotedFileContent": {"value": "recovery window widens"}}]
-    assert send("--to", "WJ,DM", "--formats", "gdoc") == 0
-    assert {entry["initials"] for entry in server.review_gdocs({})} == {"WJ", "DM"}
+    assert send("--to", "JS,JD", "--formats", "gdoc") == 0
+    assert {entry["initials"] for entry in server.review_gdocs({})} == {"JS", "JD"}
     result = server.review_intake_gdocs(chosen)
-    assert ledger.load(round_dir(paper, "WJ1"))["round"]["send_id"] == chosen["send"]
-    assert result["prefix"] == "WJ1" and result["anchored"] == result["total"] == 1
+    assert ledger.load(round_dir(paper, "JS1"))["round"]["send_id"] == chosen["send"]
+    assert result["prefix"] == "JS1" and result["anchored"] == result["total"] == 1
     with pytest.raises(SystemExit, match="no Google Docs were sent"):
         server.review_intake_gdocs({**chosen, "initials": "ZZ"})

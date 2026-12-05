@@ -1,6 +1,6 @@
 ---
 name: review-walk
-description: Work through a round of coauthors' comments with the author, fastest first. Applies the triaged mechanical fixes (including suggested edits that map exactly) in one approved batch, then walks the remaining comments group by group in document order, with the drafter agent proposing rewrites, recording every outcome in the ledger. Invoke after review-intake, to resume a round, or with one comment ID (e.g. "review-walk WJ3.08") to handle a single comment.
+description: Work through a round of coauthors' comments with the author, fastest first. Applies the triaged mechanical fixes (including suggested edits that map exactly) in one approved batch, then walks the remaining comments group by group in document order, with the drafter agent proposing rewrites, recording every outcome in the ledger. Invoke after review-intake, to resume a round, or with one comment ID (e.g. "review-walk JS3.08") to handle a single comment.
 ---
 
 # Review walk

@@ -59,16 +59,16 @@ def test_send_twice_and_diff_each_coauthor(tmp_path, tools):
         return run(["git", *args]).strip()
 
     run([*CLI, "new", paper, "--defaults", "--template", config.PACKAGE_DATA, "-d", "title=A demonstration paper",
-         "-d", "author_name=Ada Lead", "-d", "pi_name=David Mobley", "-d", "journal=rsc"], tmp_path)
+         "-d", "author_name=Ada Lead", "-d", "pi_name=Jane Doe", "-d", "journal=rsc"], tmp_path)
     authors = paper / "_authors.yml"
     authors.write_text(authors.read_text().replace(
-        "\naffiliations:", "  - name: Willem Jespers\n    affiliations:\n      - ref: aff1\n\naffiliations:", 1))
+        "\naffiliations:", "  - name: John Smith\n    affiliations:\n      - ref: aff1\n\naffiliations:", 1))
     git("commit", "-qam", "add a coauthor")
 
-    out = run([*CLI, "send", "--to", "WJ,DM", "-m", "first full draft"])
+    out = run([*CLI, "send", "--to", "JS,JD", "-m", "first full draft"])
     reg = json.loads((paper / "reviews" / "sends.json").read_text())["sends"]
     s1 = reg[0]
-    assert s1["names"] == {"WJ": "Willem Jespers", "DM": "David Mobley"}, out
+    assert s1["names"] == {"JS": "John Smith", "JD": "Jane Doe"}, out
     copy = pymupdf.open(paper / "reviews" / s1["dir"] / s1["pdf"])
     ms, si = s1["documents"]["manuscript"]["pages"], s1["documents"]["SI"]["pages"]
     assert ms[0] == 1 and si[0] == ms[1] + 1 and si[1] == copy.page_count, "one PDF: manuscript, then SI"
@@ -88,10 +88,10 @@ def test_send_twice_and_diff_each_coauthor(tmp_path, tools):
     si_methods.write_text(si_methods.read_text() + "\nThe SI gained this sentence too.\n")
     git("commit", "-qam", "second version")
 
-    out = run([*CLI, "send", "--to", "WJ"])
+    out = run([*CLI, "send", "--to", "JS"])
     s2 = json.loads((paper / "reviews" / "sends.json").read_text())["sends"][1]
-    assert s2["diffs"]["WJ"]["since"] == s1["id"], out
-    diff = pymupdf.open(paper / "reviews" / s2["dir"] / s2["diffs"]["WJ"]["pdf"])
+    assert s2["diffs"]["JS"]["since"] == s1["id"], out
+    diff = pymupdf.open(paper / "reviews" / s2["dir"] / s2["diffs"]["JS"]["pdf"])
     text = " ".join(" ".join(p.get_text() for p in diff).split())
     assert "This sentence is new in the second version." in text and "The SI gained this sentence too." in text
     n_ms = len(pymupdf.open(paper / "reviews" / s2["dir"] / s2["pdf"])) - (si[1] - si[0] + 1)
@@ -101,10 +101,10 @@ def test_send_twice_and_diff_each_coauthor(tmp_path, tools):
     assert [t[1] for t in diff.get_toc() if t[0] == 1] == ["Manuscript", "Supporting Information"]
 
     status = run([*CLI, "status"])
-    assert "first full draft" in status and "diffs for WJ" in status
-    assert any(line.split()[:1] == ["DM"] and "not back" in line and line.rstrip().endswith("-")
+    assert "first full draft" in status and "diffs for JS" in status
+    assert any(line.split()[:1] == ["JD"] and "not back" in line and line.rstrip().endswith("-")
                for line in status.splitlines()), status
 
-    out = run([*CLI, "diff", "--for", "DM"])
-    assert "kept when it was sent" in out and (paper / "_output" / "diff-for-DM.pdf").exists(), out
+    out = run([*CLI, "diff", "--for", "JD"])
+    assert "kept when it was sent" in out and (paper / "_output" / "diff-for-JD.pdf").exists(), out
     assert "all good" in run([*CLI, "doctor"]), "sending leaves the paper in order"

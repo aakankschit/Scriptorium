@@ -95,14 +95,14 @@ describe('the files an edit may be made to without asking', () => {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'scriptorium-paper-')))
   const paper = path.join(dir, 'paper')
   mkdirSync(path.join(paper, 'sections'), { recursive: true })
-  mkdirSync(path.join(paper, 'reviews', 'DM2'), { recursive: true })
+  mkdirSync(path.join(paper, 'reviews', 'JD2'), { recursive: true })
   mkdirSync(path.join(dir, 'elsewhere'))
   writeFileSync(path.join(paper, 'sections', '_results.qmd'), 'A sentence.\n')
   writeFileSync(path.join(dir, 'elsewhere', 'notes.md'), 'x\n')
   symlinkSync(path.join(dir, 'elsewhere'), path.join(paper, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
 
   it('are the paper’s own: inside its folder, by a path from it or a whole one', () => {
-    for (const ok of ['sections/_results.qmd', path.join(paper, 'sections', '_results.qmd'), 'manuscript.qmd', 'figures/new/fig-x.py', 'reviews/DM2/response.md']) {
+    for (const ok of ['sections/_results.qmd', path.join(paper, 'sections', '_results.qmd'), 'manuscript.qmd', 'figures/new/fig-x.py', 'reviews/JD2/response.md']) {
       expect(paperFile(paper, ok), ok).toBe(true)
     }
   })
@@ -114,7 +114,7 @@ describe('the files an edit may be made to without asking', () => {
   })
 
   it('are never git’s, the app’s or an environment’s own files, nor the review ledger', () => {
-    for (const no of ['.git/config', '.gitignore', '.scriptorium/preview/fig-x.png', '.venv/bin/python', '.claude/settings.json', 'sections/.hidden.qmd', 'reviews/DM2/comments.json', 'reviews/sends.json']) {
+    for (const no of ['.git/config', '.gitignore', '.scriptorium/preview/fig-x.png', '.venv/bin/python', '.claude/settings.json', 'sections/.hidden.qmd', 'reviews/JD2/comments.json', 'reviews/sends.json']) {
       expect(paperFile(paper, no), no).toBe(false)
     }
   })

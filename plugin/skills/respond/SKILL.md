@@ -16,7 +16,7 @@ Everything here is generated from the ledger, so it can be rebuilt any time: cha
 ## 2. Build
 
 ```bash
-scriptorium respond <R>              # one coauthor's round, e.g. WJ1
+scriptorium respond <R>              # one coauthor's round, e.g. JS1
 scriptorium respond <send id>        # everyone who commented on that version, e.g. 2026-11-08
 ```
 

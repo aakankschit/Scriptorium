@@ -70,7 +70,7 @@ The warmup scores a random sample of the library.
 `,
   'manuscript.tex': '% the rendered LaTeX the paper tracks; a preview must not touch it\n',
   '.gitignore': '_output/\n.scriptorium/\n',
-  'scriptorium.toml': 'root = "manuscript.qmd"\n\n[coauthors.WJ]\nname = "Willem Jespers"\nemail = "wj@example.org"\n',
+  'scriptorium.toml': 'root = "manuscript.qmd"\n\n[coauthors.JS]\nname = "John Smith"\nemail = "js@example.org"\n',
 }
 
 /** What a paper with figure cells has besides: a section with a cell that draws, one that fails, and a
@@ -146,7 +146,7 @@ const ONE_PIXEL_PNG = Buffer.from(
 
 function ledgerComment(seq: number, file: string, line: number, text: string, fields: Record<string, unknown> = {}) {
   return {
-    id: `WJ1.0${seq}`, seq, page: seq, type: 'Highlight', source_ref: null, author: 'Willem Jespers',
+    id: `JS1.0${seq}`, seq, page: seq, type: 'Highlight', source_ref: null, author: 'John Smith',
     created: '2026-10-04T08:41', comment: `Comment number ${seq} from the reviewer.`, quote: text.slice(0, 24),
     quote_kind: 'highlight', context: text, replies: [], rect: null, crop: null, crop_size: null,
     anchor: { file, line, text, score: 100, method: 'fuzzy', candidates: [] },
@@ -160,14 +160,14 @@ function ledgerComment(seq: number, file: string, line: number, text: string, fi
  * the results, and one applied whose sentence has since been cut from the introduction. */
 function ledgerFiles(): Record<string, string | Buffer> {
   const intro = 'sections/_introduction.qmd'
-  const round = 'reviews/2026-10-02_jespers'
+  const round = 'reviews/2026-10-02_smith'
   const data = {
     schema: 2,
-    round: { prefix: 'WJ1', reviewer: 'Willem Jespers', round: 1, received: '2026-10-02', source: 'pdf', send_id: null,
+    round: { prefix: 'JS1', reviewer: 'John Smith', round: 1, received: '2026-10-02', source: 'pdf', send_id: null,
       pdf: 'annotated.pdf', pages: 3, pdf_sha256: '0'.repeat(64) },
     comments: [
       ledgerComment(1, intro, 4, 'Thompson sampling searches over reagents instead of products [@smith2020].',
-        { crop: 'crops/WJ1.01.png', crop_size: [1, 1], links: { related: ['WJ1.03'] } }),
+        { crop: 'crops/JS1.01.png', crop_size: [1, 1], links: { related: ['JS1.03'] } }),
       ledgerComment(2, intro, 69, 'This closing sentence of the introduction sits far down the page.'),
       ledgerComment(3, 'sections/_results.qmd', 4, 'The advantage held on every library in the panel.'),
       ledgerComment(4, intro, 5, 'A limitations sentence that was cut from the paper some time ago.',
@@ -176,7 +176,7 @@ function ledgerFiles(): Record<string, string | Buffer> {
   }
   return {
     [`${round}/comments.json`]: JSON.stringify(data, null, 1) + '\n',
-    [`${round}/crops/WJ1.01.png`]: ONE_PIXEL_PNG,
+    [`${round}/crops/JS1.01.png`]: ONE_PIXEL_PNG,
   }
 }
 
@@ -203,7 +203,7 @@ export function makePaper(options: { reviews?: boolean; sent?: boolean; figures?
     git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', message)
   commit('draft')
   if (options.reviews && options.sent) {
-    const ledger = path.join(repo, 'reviews/2026-10-02_jespers/comments.json')
+    const ledger = path.join(repo, 'reviews/2026-10-02_smith/comments.json')
     const data = JSON.parse(readFileSync(ledger, 'utf8'))
     data.round.sent = git(repo, 'rev-parse', 'HEAD')
     writeFileSync(ledger, JSON.stringify(data, null, 1) + '\n')
@@ -217,7 +217,7 @@ export function makePaper(options: { reviews?: boolean; sent?: boolean; figures?
 
 /** A comment of the test paper's round, as its ledger has it on disk. */
 export function ledgerEntry(repo: string, id: string): Record<string, unknown> {
-  const data = JSON.parse(readFileSync(path.join(repo, 'reviews/2026-10-02_jespers/comments.json'), 'utf8'))
+  const data = JSON.parse(readFileSync(path.join(repo, 'reviews/2026-10-02_smith/comments.json'), 'utf8'))
   return data.comments.find((c: { id: string }) => c.id === id)
 }
 
@@ -314,7 +314,7 @@ export interface GoogleComment {
 }
 
 /** A comment as a reader of the Doc made it in Google Docs, on the words they had selected. */
-export function googleComment(id: string, content: string, quoted = '', author = 'Willem Jespers'): GoogleComment {
+export function googleComment(id: string, content: string, quoted = '', author = 'John Smith'): GoogleComment {
   return {
     id, author: { displayName: author, me: false }, content, createdTime: '2026-11-09T09:00:00.000Z', resolved: false, deleted: false,
     quotedFileContent: { mimeType: 'text/html', value: quoted }, replies: [],

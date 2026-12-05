@@ -1,17 +1,17 @@
 """Turn a reviewer's comments into a numbered, source-anchored ledger.
 
-    scriptorium intake annotated.pdf --from WJ [--round 3]
-    scriptorium intake manuscript.docx SI.docx --from WJ      Word copies sent back
-    scriptorium intake --gdoc --from WJ                       the Google Docs sent to WJ
-    scriptorium intake https://docs.google.com/document/d/... [--from WJ]
-    scriptorium locate [--round WJ3] [--all]
-    scriptorium reply-pdf WJ3 [--author "A. Author"]
-    scriptorium diff WJ3 | --for WJ | --since REF  [-o OUT]
+    scriptorium intake annotated.pdf --from JS [--round 3]
+    scriptorium intake manuscript.docx SI.docx --from JS      Word copies sent back
+    scriptorium intake --gdoc --from JS                       the Google Docs sent to JS
+    scriptorium intake https://docs.google.com/document/d/... [--from JS]
+    scriptorium locate [--round JS3] [--all]
+    scriptorium reply-pdf JS3 [--author "A. Author"]
+    scriptorium diff JS3 | --for JS | --since REF  [-o OUT]
 
 `intake` reads every annotation (highlights and their comments, sticky notes,
 free text, carets, strike-outs, ink, reply threads), pairs each sticky note
 with the highlight beside it, numbers the comments in page order
-(`WJ3.01`, `WJ3.02`, ...), crops the page around each one to a PNG, and
+(`JS3.01`, `JS3.02`, ...), crops the page around each one to a PNG, and
 anchors each to the source line it refers to. With one sentence per line,
 that line is the sentence the reviewer marked.
 
@@ -38,11 +38,11 @@ replies.
 
 `diff` builds the latexdiff PDF of every change, in the manuscript and the SI,
 since an earlier version (added text blue, deleted text red in brackets, line
-numbers in the margin). For a round (`diff WJ3`) that is the version the
+numbers in the margin). For a round (`diff JS3`) that is the version the
 reviewer read, and it finds each comment in the diff and writes the comment's
 ID in the margin beside it, coloured by status, so open comments show where
 rework remains; the letter and the replied PDF then cite "diff p. 5, line 12".
-`--for WJ` diffs since the version last sent to WJ (see `scriptorium send`), and
+`--for JS` diffs since the version last sent to JS (see `scriptorium send`), and
 `--since` since any send, tag or commit.
 
 Run from the manuscript repository's root. `--commit` anchors against the
@@ -1590,7 +1590,7 @@ def record_diff(rd: Path, data: dict, p: dict, *, locations_changed: bool = Fals
 
 def diff_round(rd: Path, data: dict, repo: Path, cfg: dict, root: Path, docs: list[Path], reviews_dir: Path,
                since: str | None = None, lineno: bool = True, rebuild: bool = False, quiet: bool = False) -> bool:
-    """`diff WJ3`: the diff since the version the round's reviewer read, IDs in the
+    """`diff JS3`: the diff since the version the round's reviewer read, IDs in the
     margin, written to the round's diff.pdf; each comment's place in it goes in the
     ledger. False when the round does not record that version."""
     rnd = data["round"]
@@ -1647,7 +1647,7 @@ def cmd_diff(a) -> int:
         base = a.since
         out = Path(a.out) if a.out else output_dir(repo) / f"diff-since-{safe_label(a.since)}.pdf"
     else:
-        print("error: diff what? Give a round (WJ3), --for WJ (since what WJ last read) or --since REF "
+        print("error: diff what? Give a round (JS3), --for JS (since what JS last read) or --since REF "
               "(a send, tag or commit)", file=sys.stderr)
         return 1
 
@@ -1684,7 +1684,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     p.add_argument("--gdoc", nargs="?", const="", metavar="SEND",
                    help="the Google Docs sent to --from (the latest send, or this one)")
     p.add_argument("--from", dest="from_", metavar="INITIALS",
-                   help="the coauthor, by initials (WJ); the name comes from _authors.yml or [coauthors]")
+                   help="the coauthor, by initials (JS); the name comes from _authors.yml or [coauthors]")
     p.add_argument("--reviewer", help="full name (default: the annotations' author)")
     p.add_argument("--initials", help="ID prefix letters (default: from the name)")
     p.add_argument("--round", type=int, help="this reviewer's round number (default: next)")
@@ -1699,16 +1699,16 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     p.set_defaults(fn=cmd_intake)
 
     p = sub.add_parser("reply-pdf", help="the reviewer's PDF with IDs and your replies threaded in")
-    p.add_argument("round", help="round prefix (WJ3) or folder name")
+    p.add_argument("round", help="round prefix (JS3) or folder name")
     p.add_argument("--author", default="Author response", help="name shown on the replies")
     p.set_defaults(fn=cmd_reply_pdf)
 
     p = sub.add_parser("diff", help="latexdiff PDF of the manuscript and SI since an earlier version")
-    p.add_argument("round", nargs="?", help="a round (WJ3): since the version its reviewer read, comment IDs in the margin")
+    p.add_argument("round", nargs="?", help="a round (JS3): since the version its reviewer read, comment IDs in the margin")
     p.add_argument("--for", dest="for_", metavar="INITIALS", help="since the version last sent to this coauthor")
     p.add_argument("--since", "--base", dest="since", metavar="REF",
                    help="since a send (2026-11-05), tag, commit, or a kept .tex")
-    p.add_argument("-o", "--out", help="where the PDF goes (default: _output/diff-for-WJ.pdf, diff-since-REF.pdf; "
+    p.add_argument("-o", "--out", help="where the PDF goes (default: _output/diff-for-JS.pdf, diff-since-REF.pdf; "
                    "a round's own folder for a round)")
     p.add_argument("--no-lineno", action="store_true", help="no line numbers in the margin")
     p.add_argument("--rebuild", action="store_true",
