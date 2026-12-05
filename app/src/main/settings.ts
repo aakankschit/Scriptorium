@@ -2,10 +2,16 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { ASSISTANT_IDS, type AssistantId, type Layout, type Settings } from '@shared/types'
+import { ASSISTANT_IDS, type Layout, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
-  backendCommand: 'scriptorium',
+  settingsVersion: 2,
+  backendOverride: '',
+  quartoPath: '',
+  texBin: '',
+  gitPath: '',
+  uvPath: '',
+  lfsPath: '',
   recent: [],
   layout: {
     sidebarWidth: 220,
@@ -51,7 +57,25 @@ export class SettingsStore {
   private data: Settings
 
   constructor(private readonly file: string) {
-    this.data = this.read()
+    const saved = this.read()
+    const { backendCommand: legacy, ...current } = saved ?? {}
+    const oldCommand = typeof legacy === 'string' && legacy.trim() ? legacy : 'scriptorium'
+    this.data = {
+      ...structuredClone(DEFAULT_SETTINGS),
+      ...current,
+      settingsVersion: Math.max(DEFAULT_SETTINGS.settingsVersion, current.settingsVersion ?? 0),
+      backendOverride: typeof current.backendOverride === 'string' ? current.backendOverride
+        : oldCommand === 'scriptorium' ? '' : oldCommand,
+      layout: layoutNow(saved?.layout),
+      papers: { ...saved?.papers },
+      assistant: saved?.assistant && ASSISTANT_IDS.includes(saved.assistant) ? saved.assistant : DEFAULT_SETTINGS.assistant,
+      choices: { ...structuredClone(DEFAULT_SETTINGS.choices), ...saved?.choices },
+      chats: { ...saved?.chats },
+      recent: Array.isArray(saved?.recent) ? saved.recent : [],
+    }
+    if (saved && (saved.settingsVersion !== this.data.settingsVersion || saved.backendOverride !== this.data.backendOverride || legacy !== oldCommand)) {
+      this.write()
+    }
   }
 
   get(): Settings {
@@ -70,27 +94,22 @@ export class SettingsStore {
     this.update({ recent: [paper, ...this.data.recent.filter((p) => p !== paper)].slice(0, MAX_RECENT) })
   }
 
-  private read(): Settings {
-    if (!existsSync(this.file)) return structuredClone(DEFAULT_SETTINGS)
+  private read(): (Partial<Settings> & { backendCommand?: string }) | null {
+    if (!existsSync(this.file)) return null
     try {
-      const saved = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Settings>
-      return {
-        ...DEFAULT_SETTINGS,
-        ...saved,
-        layout: layoutNow(saved.layout),
-        papers: { ...saved.papers },
-        assistant: ASSISTANT_IDS.includes(saved.assistant as AssistantId) ? (saved.assistant as AssistantId) : DEFAULT_SETTINGS.assistant,
-        choices: { ...structuredClone(DEFAULT_SETTINGS.choices), ...saved.choices },
-        chats: { ...saved.chats },
-        recent: Array.isArray(saved.recent) ? saved.recent : [],
-      }
+      const saved = JSON.parse(readFileSync(this.file, 'utf8'))
+      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null
     } catch {
-      return structuredClone(DEFAULT_SETTINGS) // a damaged file: start over rather than refuse to open
+      return null
     }
   }
 
   private write(): void {
     mkdirSync(path.dirname(this.file), { recursive: true })
-    writeFileSync(this.file, JSON.stringify(this.data, null, 2))
+    // The released app reads this key directly. Preserve its own choice even
+    // when it changed that choice after this instance opened the file.
+    const old = this.read()?.backendCommand
+    const backendCommand = typeof old === 'string' && old.trim() ? old : 'scriptorium'
+    writeFileSync(this.file, JSON.stringify({ ...this.data, backendCommand }, null, 2))
   }
 }

@@ -249,8 +249,8 @@ def diff(ref: str, reviews_dir: Path, *, render_in: Path | None = None, rebuild:
                          f"Scriptorium stamp), so there is nothing to compare with. In a terminal, "
                          f"`scriptorium diff {t.name} --since COMMIT` builds the diff from a commit you name.")
     if not p.can_diff():
-        raise SystemExit("error: latexdiff was not found, so no diff can be built. It ships with TeX Live and "
-                         "TinyTeX: tlmgr install latexdiff")
+        from .texdiff import MISSING_LATEXDIFF
+        raise SystemExit(f"error: {MISSING_LATEXDIFF}")
     with DIFF_LOCK:
         plain = review.plain_diff(base, p.repo, p.cfg, p.root, p.docs, p.reviews_dir, rebuild=rebuild,
                                   render_in=render_in)

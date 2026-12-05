@@ -1,0 +1,90 @@
+{
+  "platforms": {
+    "darwin-arm64": {
+      "quarto": {
+        "version": "v1.9.37",
+        "url": "https://github.com/quarto-dev/quarto-cli/releases/download/v1.9.37/quarto-1.9.37-macos.tar.gz",
+        "sha256": "217f56105874b3858a42501d84c15d55a885343da3f685046046d1b645a41f86"
+      },
+      "uv": {
+        "version": "0.13.12",
+        "url": "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-aarch64-apple-darwin.tar.gz",
+        "sha256": "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c"
+      },
+      "python": {
+        "version": "3.13.18+20261201",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "sha256": "268742d897c489ab565f7d6d00079ddf27cf5960abae4901dfb9abe51a774474"
+      },
+      "git": {
+        "version": "v2.56.1",
+        "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-macOS-arm64.tar.gz",
+        "sha256": "a882ec6882416b57d212a22bac845ae27944f96cf73453a864f6a12c17863a79"
+      },
+      "tinytex": {
+        "version": "v2026.12.04",
+        "url": "https://github.com/rstudio/tinytex-releases/releases/download/v2026.12.04/TinyTeX-1-darwin-v2026.12.04.tar.xz",
+        "sha256": "e2e921e6f5af4a49ff326c7082f82657228dda3fe6294187ee0177b88824b268"
+      }
+    },
+    "win32-x64": {
+      "quarto": {
+        "version": "v1.9.37",
+        "url": "https://github.com/quarto-dev/quarto-cli/releases/download/v1.9.37/quarto-1.9.37-win.zip",
+        "sha256": "4aae2e26c2e4104da58f9faf705d802df5e9dd3155272b0c2b24821b023d1848"
+      },
+      "uv": {
+        "version": "0.13.12",
+        "url": "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-x86_64-pc-windows-msvc.zip",
+        "sha256": "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d"
+      },
+      "python": {
+        "version": "3.13.18+20261201",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "sha256": "cf57a88854708ab4db73fbc025cad94bc690edf199302e64c6dcad5723417382"
+      },
+      "git": {
+        "version": "2.56.1.windows.2",
+        "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-2.56.1.2-64-bit.7z.exe",
+        "sha256": "61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391"
+      },
+      "tinytex": {
+        "version": "v2026.12.04",
+        "url": "https://github.com/rstudio/tinytex-releases/releases/download/v2026.12.04/TinyTeX-1-windows-v2026.12.04.exe",
+        "sha256": "2b2293bfbdf03557b5a680f32a6aaee7f35ec9653a776c4e215522b83155e8c0"
+      }
+    }
+  },
+  "texPackages": [
+    "achemso",
+    "appendix",
+    "caption",
+    "fancyhdr",
+    "latexdiff",
+    "lineno",
+    "mhchem",
+    "microtype",
+    "newunicodechar",
+    "oberdiek",
+    "preprint",
+    "rsfs",
+    "setspace",
+    "sttools",
+    "tex-gyre",
+    "tex-gyre-math",
+    "threeparttable",
+    "titlesec",
+    "vruler",
+    "wrapfig"
+  ],
+  "texRepository": "https://texlive.info/tlnet-archive/2026/12/04/tlnet",
+  "springer": {
+    "version": "3.1 (v12)",
+    "url": "https://cms-resources.apps.public.k8s.springernature.io/springer-cms/rest/v1/content/18782940/data/v12",
+    "sha256": "812e76dcaa9c28dc1bff1fb6065d51729b67d4ea140552a05088317414a3ecae"
+  },
+  "uvCargoLock": {
+    "url": "https://raw.githubusercontent.com/astral-sh/uv/0.13.12/Cargo.lock",
+    "sha256": "4f645a793056e1d53f9b615d20cabfa9ef1171c523a33614ea9025c15352525c"
+  }
+}

@@ -8,12 +8,10 @@ import { setLayout } from '../actions'
 import { showChat } from '../chat'
 import { currentAssistant } from '../lib/assistants'
 import { backendVersionMismatch } from '../lib/backend'
-import { terminalName } from '../lib/platform'
 import { money } from '../lib/transcript'
 import { describeReply, summarize } from '../lib/replyStatus'
 import { showReply } from '../reply'
 import { previewJob, set, useStore } from '../store'
-import { CopyButton } from './CopyButton'
 import { useDialogFocus } from './dialogFocus'
 import { ExportDialog } from './ExportDialog'
 import { JournalsDialog } from './JournalsDialog'
@@ -85,10 +83,7 @@ function BackendStatusItem({ showVersions }: { showVersions: (versions: BackendV
   )
 }
 
-const REINSTALL_BACKEND = 'uv tool install --reinstall "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
-
 function BackendVersionDialog({ appVersion, backendVersion, close }: BackendVersions & { close: () => void }) {
-  const platform = useStore((s) => s.platform)
   const box = useDialogFocus(true)
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
@@ -100,11 +95,7 @@ function BackendVersionDialog({ appVersion, backendVersion, close }: BackendVers
         </header>
         <div className="dialog-body">
           <p className="dialog-text">Scriptorium app {appVersion} is running with backend {backendVersion}.</p>
-          <p className="dialog-text">Reinstall the backend in {terminalName(platform)}, then reopen the paper.</p>
-          <div className="copy-command">
-            <code>{REINSTALL_BACKEND}</code>
-            <CopyButton text={REINSTALL_BACKEND} />
-          </div>
+          <button className="button" onClick={() => { close(); set({ setupOpen: true }) }}>Open Setup…</button>
         </div>
       </div>
     </div>
@@ -153,6 +144,12 @@ function ChatStatusItem() {
 }
 
 export function StatusBar() {
+  const [progress, setProgress] = useState<string | null>(null)
+  const repo = useStore(s => s.info?.repo)
+  useEffect(() => {
+    setProgress(null)
+    return window.api.onBackendProgress(setProgress)
+  }, [repo])
   const cursor = useStore((s) => s.cursor)
   const active = useStore((s) => s.active)
   const notice = useStore((s) => s.notice)
@@ -165,6 +162,7 @@ export function StatusBar() {
     <>
       <footer className="statusbar">
         <RenderStatus />
+        {progress && <span className="status-item status-notice" role="status">{progress}</span>}
         <JournalTemplateStatus />
         {notice && (
           <span className="status-item status-notice" data-tone={tone} role={tone === 'error' ? 'alert' : 'status'}>

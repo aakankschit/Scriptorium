@@ -15,6 +15,7 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
       label: app.name,
       submenu: [
         { role: 'about' },
+        { label: 'Setup…', click: send('setup') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -37,6 +38,7 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
       submenu: [
         { label: 'New Paper…', accelerator: 'CmdOrCtrl+N', click: send('new-paper') },
         { label: 'New Paper in This Folder…', click: send('new-paper-in-folder') },
+        { label: 'Update Paper Template…', click: send('update-template') },
         { label: 'Set Up This Folder…', click: send('init-paper') },
         { label: 'Open Paper…', accelerator: 'CmdOrCtrl+O', click: send('open-paper') },
         { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: options.newWindow },
@@ -99,6 +101,8 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
     {
       label: 'Review',
       submenu: [
+        { label: 'Send a Version…', click: send('send-version') },
+        { label: 'Who Has What', click: send('who-has-what') },
         { label: 'Import Review…', click: send('import-review') },
         { type: 'separator' },
         { label: 'Show Reply', accelerator: 'CmdOrCtrl+Alt+G', click: send('show-reply') },
@@ -122,5 +126,6 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
       ],
     },
     { role: 'windowMenu' },
+    ...(platform === 'darwin' ? [] : [{ label: 'Help', submenu: [{ label: 'Setup…', click: send('setup') }] }]),
   ]
 }

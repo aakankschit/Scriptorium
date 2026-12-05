@@ -2,15 +2,16 @@
 
 One window for a Quarto manuscript: its files, an editor, and a rendered preview that follows what you write. The `scriptorium` Python package is its backend.
 
-Download the installer from the [latest release page](https://github.com/aakankschit/Scriptorium/releases/latest) (`Scriptorium-<version>-arm64.dmg` for macOS on Apple silicon, `Scriptorium-<version>-x64-Setup.exe` for Windows 10/11 x64).
-
-The app runs on macOS 13 or later on Apple silicon and Windows 10/11 (x64). On Windows, it uses the standard window frame and menu bar; choose **File › Exit** to quit. [Keyboard shortcuts](#keyboard-shortcuts)
+The Apple silicon installer includes the backend, Python, Quarto, TinyTeX, uv, Git and Git LFS. The bundled Windows x64 installer awaits native CI verification. [Download and install](../README.md#download-and-install)
 
 ## Starting a paper
 
 - **New Paper…** (or **File › New Paper…**) creates a paper folder with sections, figure helpers, an example figure, review folder, and Python project from a preprint or journal template.
 - Choose a uv environment, an existing conda environment, or decide later; fields and folder paths are validated before `scriptorium new` runs.
 - Use **New Paper in This Folder…** to scaffold directly into an existing empty folder, or **Set Up This Folder…** to initialize an existing non-empty folder without touching drafts.
+- **File › Update Paper Template…** previews the files that would change. For an older paper, confirm or choose its starting version. **Apply update** saves the current paper as a version first and lists any conflicts to resolve.
+
+![Update Paper Template listing the files that would change](../docs/images/template-update.webp)
 
 Details: [Starting a paper in the desktop app](../docs/app-papers.md).
 
@@ -41,11 +42,13 @@ Details: [References from Zotero](../docs/references.md).
 
 ## Review rounds and replies
 
-- Import annotated PDFs or returned Word `.docx` files via **Review › Import Review…** to anchor numbered comments beside their source lines, with status buttons (**Applied**, **Defer**, **Decline**) and responses saved to `comments.json`.
-- The **Reply** tab (**Write | Doc | Diff**) lets you write responses in a table, publish and auto-update a shared Google Doc, and reply to or resolve comments left in the Doc.
-- **Build the diff** renders a margin-annotated diff PDF against the commit the reviewer read, uploads it to Drive with the Doc, and fills in page/line references.
+- **Review › Send a Version…** prepares a stamped PDF for selected coauthors. Add Word files for tracked changes or separate Google Docs for online comments. Preview the recipients, formats and sharing before recording the send.
+- **Review › Who Has What** shows each coauthor’s version and review status. Open **Import Review…** from their row to select that reviewer automatically.
+- **Review › Import Review…** accepts annotated PDFs, Word comments and tracked changes, and Google Docs comments and suggestions. Comments appear beside the passages they refer to.
+- **Review › Show Reply** opens the response table. Record your decision and response for each comment. Choose **Export reply…** for Word and Markdown tables. For PDF rounds, it also writes the reviewer’s PDF with your responses threaded under their annotations.
+- From the Reply pane you can also publish a shared Google Doc. **Review › Build the Diff** compares the current paper with the version the reviewer read.
 
-Details: [Review comments, replies, and diffs](../docs/app-reviews.md).
+[Review guide](../docs/app-reviews.md) · [Optional terminal commands](../docs/command.md#review-and-template-windows)
 
 ## History and versions
 
@@ -103,4 +106,14 @@ Details: [The assistant in the window](../docs/app-assistant.md).
 
 ## Building and testing
 
-For building from source, running unit and end-to-end tests, and the `app/` source layout, see [Developing Scriptorium](../docs/development.md#build-and-run).
+Use Node.js 22 and run these commands from the repository root.
+
+```sh
+cd app
+npm ci
+npm run dist:dmg
+```
+
+The macOS build fetches and verifies the pinned toolchain, builds the backend from this checkout and writes the app and DMG under `dist/next/`. Use `npm run toolchain` to prepare the tools separately. `TOOLCHAIN_CACHE` selects a download cache.
+
+The installed toolchain includes `THIRD-PARTY-NOTICES` with component versions and licence texts. Native Windows packaging uses `npm run dist:nsis` on the Windows runner. [Development and tests](../docs/development.md#build-and-run)

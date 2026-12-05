@@ -9,3 +9,7 @@ build/
 .pytest_cache/
 .ruff_cache/
 .scriptorium/
+
+/app/vendor/
+/src/scriptorium/template.bundle
+/app/e2e/evidence/

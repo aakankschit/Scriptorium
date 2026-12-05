@@ -709,8 +709,8 @@ def diff_pdf(rev: str, reviews_dir: Path, *, render_in: Path | None = None, rebu
         if old and not sends.text_changed(repo, old, head, p.reviews_dir):
             return {"pdf": None, "label": rev, "same": True}
     if not p.can_diff():
-        raise SystemExit("error: latexdiff was not found, so no diff can be built. It ships with TeX Live and "
-                         "TinyTeX: tlmgr install latexdiff")
+        from .texdiff import MISSING_LATEXDIFF
+        raise SystemExit(f"error: {MISSING_LATEXDIFF}")
     from . import review   # PyMuPDF: only when there is a PDF to write
     import pymupdf
     with reply.DIFF_LOCK:

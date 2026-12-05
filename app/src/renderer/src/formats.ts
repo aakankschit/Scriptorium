@@ -8,6 +8,7 @@ import { get, set } from './store'
 
 const api = window.api
 let listSeq = 0
+let formatsReady = Promise.resolve()
 
 export interface ExportState {
   journal: string
@@ -27,14 +28,16 @@ export interface ExportState {
 
 /** Ask the backend which formats the paper can be set in. The PDF goes back to the paper's own
  * format if the one remembered is no longer offered. */
-export async function loadFormats(): Promise<void> {
+export function loadFormats(): Promise<void> {
   const seq = ++listSeq
-  const answer = await api.backendTry<PaperFormat[]>('format.list')
-  if (seq !== listSeq) return
-  // an older backend has no such method: the PDF is then the paper's own, as before
-  const formats = answer.ok ? answer.result : []
-  const style = get().pdfStyle
-  set({ formats, pdfStyle: formats.some((f) => f.id === style && f.available) ? style : PREPRINT })
+  formatsReady = api.backendTry<PaperFormat[]>('format.list').then(answer => {
+    if (seq !== listSeq) return
+    // An older backend has no such method: the PDF uses the paper's own format.
+    const formats = answer.ok ? answer.result : []
+    const style = get().pdfStyle
+    set({ formats, pdfStyle: formats.some((f) => f.id === style && f.available) ? style : PREPRINT })
+  })
+  return formatsReady
 }
 
 /** Set the PDF in another format, and render it. */
@@ -69,9 +72,12 @@ function change(part: Partial<ExportState>): void {
 
 /** Open the Export Submission window, on the paper's own journal if it has one. A window already open is
  * left as it is: an export running in it goes on, and choices made in it stay. */
-export function openExport(): void {
+export async function openExport(): Promise<void> {
+  const repo = get().info?.repo
+  if (!repo || get().exporting) return
+  if (!get().formats.length) await formatsReady
   const { formats, info, exporting, platform } = get()
-  if (!info || exporting) return
+  if (info?.repo !== repo || exporting) return
   const choices = journalChoices(formats)
   if (!choices.length) {
     notify('There is no journal format to export in. The backend lists none for this paper.')

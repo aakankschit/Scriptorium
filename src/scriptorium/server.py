@@ -616,6 +616,101 @@ def ledger_locate(p: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Versions sent to coauthors
+# ---------------------------------------------------------------------------
+
+@method("sends.status", slow=True, locked=False)
+def sends_status(_: dict) -> dict:
+    cfg = settings()
+    repo = Path(cfg["repo"])
+    status = sends.gather(cfg, repo, sends.reviews_path(cfg, repo), sends.root_document(cfg, repo))
+    people = []
+    for ini, person in status["people"].items():
+        last = sends.last_send_to(status["sends"], ini)
+        cells = status["grid"][ini]
+        earlier = [{"id": sid, "rounds": cell["rounds"]} for sid, cell in cells.items()
+                   if cell["rounds"] and (not last or sid != last["id"])]
+        latest = None
+        if last:
+            latest = {k: last.get(k) for k in ("id", "date", "tag", "short", "dirty", "note")}
+        people.append({
+            "initials": ini, "name": person.get("name") or (last or {}).get("names", {}).get(ini) or ini,
+            "email": person.get("email", ""), "last": latest,
+            "rounds": cells.get(last["id"], {}).get("rounds", []) if last else [], "earlier": earlier,
+            "unmatched": [r for r in status["unmatched"] if r["initials"] == ini],
+        })
+    return {"people": people}
+
+
+@method("sends.add_coauthor", slow=True)
+def sends_add_coauthor(p: dict) -> dict:
+    import re
+    import tomllib
+    from .refs import write
+    ini = _one(p, "initials", str).strip().upper()
+    name = _one(p, "name", str).strip()
+    email = _one(p, "email", str).strip()
+    if not sends.INITIALS.fullmatch(ini) or not name or not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
+        raise SystemExit("Enter a name, one to four letters for initials, and an email address.")
+    cfg = settings()
+    repo = Path(cfg["repo"])
+    if ini in sends.coauthors(cfg, repo, sends.root_document(cfg, repo)):
+        raise SystemExit(f"{ini} already belongs to a coauthor. Choose different initials.")
+    path = kitconfig.config_path(repo)
+    old = path.read_bytes() if path.exists() else b""
+    extra = f"\n[coauthors.{ini}]\nname = {json.dumps(name, ensure_ascii=False)}\nemail = {json.dumps(email, ensure_ascii=False)}\n"
+    content = old + extra.encode("utf-8")
+    try:
+        tomllib.loads(content.decode())
+    except tomllib.TOMLDecodeError as exc:
+        raise SystemExit(f"Could not add {ini} to {path.name}. Check its coauthors table.") from exc
+    write(path, content.decode("utf-8"))
+    return {"initials": ini, "name": name, "email": email}
+
+
+def _send_request(p: dict, dry_run: bool) -> dict:
+    from contextlib import nullcontext
+    from . import formats as paper_formats, gdocs, texpackages
+    recipients = _one(p, "recipients", list)
+    if not recipients or not all(isinstance(r, dict) and isinstance(r.get("initials"), str)
+                                and sends.INITIALS.fullmatch(r["initials"]) and isinstance(r.get("diff"), bool)
+                                for r in recipients):
+        raise SystemExit("Choose coauthors and their diff options.")
+    formats = _one(p, "formats", list)
+    if not formats or not all(f in sends.FORMATS for f in formats):
+        raise SystemExit("Choose PDF, Word or Google Doc.")
+    if "gdoc" in formats and not gdocs.status()["signed_in"]:
+        raise SystemExit("Sign in for Google Docs, then preview again.")
+    args = argparse.Namespace(to=[r["initials"] for r in recipients], formats=formats, note=_one(p, "note", str),
+                              share=_one(p, "share", bool), allow_dirty=dry_run or _one(p, "allow_dirty", bool),
+                              reviews_dir=None, root=None, dry_run=dry_run, no_diff=False, no_commit=False)
+    messages = []
+
+    def report(message, *, flush=False):
+        messages.append(message)
+        if flush and (notify := texpackages.progress.get()):
+            notify(message.strip())
+
+    token = None if dry_run else _one(p, "token", str)
+    with nullcontext() if dry_run else paper_formats.workspace(settings(), copy_sources=True) as shadow:
+        result = sends.send_version(args, omit_diff=[r["initials"] for r in recipients if not r["diff"]], report=report,
+                                    preview_token=token, render_in=shadow)
+    if isinstance(result, int):
+        raise SystemExit("\n".join(messages))
+    return result
+
+
+@method("sends.preview", slow=True)
+def sends_preview(p: dict) -> dict:
+    return _send_request(p, True)
+
+
+@method("sends.run", slow=True)
+def sends_run(p: dict) -> dict:
+    return _send_request(p, False)
+
+
+# ---------------------------------------------------------------------------
 # The reply to a round, kept in a Google Doc
 # ---------------------------------------------------------------------------
 
@@ -671,6 +766,58 @@ def reply_share(p: dict) -> dict:
     return reply.share(_one(p, "round", str), reviews_dir(), _one(p, "emails", list),
                        role=p.get("role") or "commenter", message=p.get("message"),
                        notify=p.get("notify") is not False, lock=WORK_LOCK)
+
+
+@method("review.gdocs")
+def review_gdocs(_: dict) -> list[dict]:
+    paper = Path.cwd()
+    cfg = settings()
+    people = sends.coauthors(cfg, paper, sends.root_document(cfg, paper, None))
+    return [{"send": send["id"], "initials": ini, "name": (people.get(ini) or {}).get("name") or ini,
+             "documents": list(rec["docs"])}
+            for send in reversed(sends.load_registry(reviews_dir())["sends"])
+            for ini, rec in (send.get("gdocs") or {}).items() if rec.get("docs")]
+
+
+@method("review.intake_gdocs", slow=True, locked=False)
+def review_intake_gdocs(p: dict) -> dict:
+    from . import review
+    return review.intake_gdocs(reviews_dir(), _one(p, "send", str), _one(p, "initials", str), lock=WORK_LOCK)
+
+
+@method("reply.export", slow=True)
+def reply_export(p: dict) -> dict:
+    from . import respond
+    try:
+        target, out = respond.respond(_one(p, "round", str), reviews_dir(), diff=False)
+    except PermissionError as e:
+        raise SystemExit("Close the response files in other apps, check write access to the review folder, "
+                         "then export again.") from e
+    groups = [out]
+    if "combined" in out:
+        groups.append(out["combined"])
+    files = [str(group[k].resolve()) for group in groups for k in ("docx", "md", "replied") if group.get(k)]
+    problems = []
+    if out.get("missing"):
+        problems.append("These comments could not be found in the annotated PDF: " + ", ".join(out["missing"]))
+    if any(not group.get("docx") for group in groups):
+        problems.append("Word export failed. Check Quarto in Setup, then export again."
+                        if respond.pandoc_cmd() else respond.WORD_NEEDS_QUARTO)
+    if target.kind == "round" and target.rounds[0][1]["round"].get("source", "pdf") == "pdf" and not out["replied"]:
+        problems.append("The original annotated PDF is missing. Restore it to the round folder to export the reply PDF.")
+    return {"files": files, "problems": problems}
+
+
+@method("template.preview", slow=True)
+def template_preview(p: dict) -> dict:
+    from . import template_update
+    return template_update.preview(Path.cwd(), _buffers(p), p.get("starting_version"), p.get("original") is True)
+
+
+@method("template.apply", slow=True)
+def template_apply(p: dict) -> dict:
+    from . import template_update
+    return template_update.apply(Path.cwd(), _one(p, "token", str))
 
 
 @method("reply.html", slow=True, locked=False)
@@ -980,6 +1127,9 @@ class Server:
         self.send({"id": rid, "error": err})
 
     def run(self, rid, fn: Callable[[dict], Any], params: dict, slow: bool) -> None:
+        from . import texpackages
+        token = texpackages.progress.set(lambda message: self.send(
+            {"method": "progress", "params": {"id": rid, "message": message}}))
         try:
             if slow and fn in UNLOCKED:
                 result = fn(params)
@@ -996,6 +1146,8 @@ class Server:
         else:
             if rid is not None:
                 self.send({"id": rid, "result": result})
+        finally:
+            texpackages.progress.reset(token)
 
     def handle(self, line: str) -> bool:
         """Answer one request line. False once the client asks to shut down."""

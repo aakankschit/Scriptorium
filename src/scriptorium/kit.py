@@ -159,7 +159,7 @@ def cmd_preview(a, extra: list[str]) -> int:
     cfg = kitconfig.load()
     repo = Path(cfg["repo"])
     root = (repo / (cfg.get("root") or find_root() or "manuscript.qmd")).resolve()
-    cmd = [texdiff.quarto_command(), "preview", root.relative_to(repo).as_posix()] + (["--to", a.to] if a.to else []) + extra
+    cmd = [texdiff.quarto_command(), "preview", root.relative_to(repo).as_posix()] + (["--to", a.to] if a.to else []) + extra + texdiff.quarto_tex_args()
     print("running: " + " ".join(cmd))
     print(f"forwarding saves of the files {root.name} includes; Ctrl-C to stop")
     child = subprocess.Popen(cmd, cwd=repo, env=texdiff.quarto_env(cfg.get("python")))

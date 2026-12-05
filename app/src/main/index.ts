@@ -20,7 +20,7 @@ import {
   type NewPaperAnswers,
   type NewPaperResult,
   type RenderJob,
-  type Settings,
+  type Settings, type ToolKey, type SetupState,
   type TroubleKind,
   type ZoteroTrouble,
 } from '@shared/types'
@@ -34,7 +34,11 @@ import { resolveEnv } from './env'
 import { lookAtOllama } from './ollama'
 import { buildMenu } from './menu'
 import * as newPaper from './newPaper'
-import { PaperSession } from './paper'
+import { execTool } from './proc'
+import { prepareTex } from './tex'
+import { applyToolAliases } from './toolAliases'
+import { resolveToolchain } from './toolchain'
+import { PaperSession, runStep } from './paper'
 import { resolveCommand } from './peer'
 import { KeyStore } from './secrets'
 import { SettingsStore } from './settings'
@@ -62,7 +66,69 @@ const previewPreload = path.join(__dirname, '../preload/preview.js')
 
 let settings: SettingsStore
 let keys: KeyStore
-let env: Promise<NodeJS.ProcessEnv>
+let baseEnv: NodeJS.ProcessEnv
+let runtime: ReturnType<typeof resolveToolchain>
+let ready: Promise<void>
+let unpacking: Promise<void> | undefined
+let progress: number | null = null
+let texError: string | null = null
+const retryFolders = new Map<number, { folder: string; version: string }>()
+const syncRetries = new Map<number, AbortController>()
+function setupState(): SetupState {
+  return { rows: runtime.rows, progress: runtime.preparation ? progress : null, error: runtime.preparation ? texError : null }
+}
+function broadcastSetup() {
+  for (const win of BrowserWindow.getAllWindows()) send(win.webContents, 'setup:state', setupState())
+}
+const versions = new Map<string, Promise<string | undefined>>()
+function readBundledVersions(tools: ReturnType<typeof resolveToolchain>) {
+  for (const row of tools.rows) {
+    if (row.source !== 'bundled' || row.version) continue
+    const backend = row.key === 'backendOverride'
+    if (!backend && row.key !== 'lfsPath') continue
+    const args = backend
+      ? ['-I', '-B', '-c', 'from importlib.metadata import version; print(version("scriptorium"))']
+      : ['version']
+    if (!versions.has(row.path)) versions.set(row.path, new Promise(resolve => {
+      execTool(row.path, args, { env: tools.env, encoding: 'utf8', timeout: 5000 }, (err, out) => {
+        resolve(err ? undefined : backend ? out.trim() : /^git-lfs\/([^ ]+)/.exec(out)?.[1])
+      })
+    }))
+    void versions.get(row.path)!.then(version => {
+      row.version = version
+      if (tools === runtime) broadcastSetup()
+    })
+  }
+}
+function selectedTools(selection: Settings) {
+  const tools = resolveToolchain(selection, baseEnv, {
+    resources: app.isPackaged ? process.resourcesPath : undefined, vendor: path.join(__dirname, '../../vendor'),
+    home: os.homedir(), platform: process.platform, arch: process.arch,
+  })
+  if (tools.rows.some(row => row.override && row.key !== 'backendOverride')) {
+    tools.env = applyToolAliases(tools.rows, tools.env, app.getPath('userData'))
+  }
+  return tools
+}
+function refreshTools(tools = selectedTools(settings.get())) {
+  runtime = tools
+  readBundledVersions(runtime)
+  if (runtime.preparation && !unpacking) {
+    progress = 0
+    texError = null
+    unpacking = prepareTex(runtime.preparation, percent => {
+      if (progress === percent) return
+      progress = percent
+      broadcastSetup()
+    }).then(() => { progress = null }, e => { texError = String(e.message || e); progress = null }).finally(broadcastSetup)
+  }
+  broadcastSetup()
+}
+async function waitForTex() {
+  await unpacking
+  if (texError) throw new Error(texError)
+}
+async function toolsNow() { await ready; return runtime }
 const sessions = new Map<number, PaperSession>()
 /** Each window's chat with its assistant, once it has one. */
 const chats = new Map<number, ChatSession>()
@@ -201,6 +267,8 @@ function createWindow(paper: string | null): BrowserWindow {
   })
   win.on('closed', () => {
     endChat(id)
+    syncRetries.get(id)?.abort()
+    retryFolders.delete(id)
     creations.get(id)?.stop()
     sessions.get(id)?.dispose()
     sessions.delete(id)
@@ -376,7 +444,7 @@ function look(id: AssistantId, cwd: string): Promise<void> {
   const under = looking.get(id)
   if (under) return under
   const job = (async (): Promise<void> => {
-    const e = await env
+    const e = (await toolsNow()).env
     if (id === 'chatgpt') learn(id, await lookAtCodex(codexCommand, e, cwd))
     else if (id === 'gemini') learn(id, await lookAtAcp(acpCommand, e, cwd, acpModelsCommand))
     else if (id === 'local') {
@@ -401,7 +469,7 @@ async function chatFor(contents: WebContents, resume?: string): Promise<ChatSess
   const id = s.assistant
   const setup: ChatSetup = {
     cwd: paper.repo,
-    env: await env,
+    env: (await toolsNow()).env,
     model: s.choices[id].model,
     effort: s.choices[id].effort,
     mode: () => modeNow(id),
@@ -451,15 +519,17 @@ async function openPaper(contents: WebContents, folder: string): Promise<PaperSe
   endChat(contents.id) // a chat is about one paper
   sessions.get(contents.id)?.dispose()
   sessions.delete(contents.id)
-  const session = await PaperSession.open(folder, settings.get().backendCommand, await env, shadowFor, {
+  const tools = await toolsNow()
+  const session = await PaperSession.open(folder, tools.argv, tools.env, shadowFor, {
     info: (info) => send(contents, 'paper:info', info),
     changes: (changes) => send(contents, 'fs:changed', changes),
     renderState: (state) => send(contents, 'render:state', state),
     renderLog: (key, text, fresh) => send(contents, 'render:log', key, text, fresh),
     taskLog: (text, fresh) => send(contents, 'task:log', text, fresh),
     backendLog: (text) => send(contents, 'backend:log', text),
+    progress: message => send(contents, 'backend:progress', message),
     backend: (status) => send(contents, 'backend:status', status),
-  })
+  }, tools.quarto, tools.preparation ? waitForTex : undefined)
   if (contents.isDestroyed()) {
     session.dispose()
     throw new Error('The window was closed.')
@@ -561,13 +631,59 @@ function registerIpc(): void {
     else clipboard.writeText(String(text))
   })
   // a new paper: the backend is asked as a command each time, since no paper (and so no `serve`) is open for it
+  ipcMain.handle('setup:get', async () => { await ready; return setupState() })
+  ipcMain.handle('setup:retry', () => {
+    if (texError) { unpacking = undefined; refreshTools() }
+  })
+  ipcMain.handle('setup:choose', async (event, key: ToolKey, reset: boolean) => {
+    await ready
+    const row = runtime.rows.find(r => r.key === key)
+    if (!row) throw new Error('Unknown tool.')
+    let file = ''
+    if (!reset) {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      if (!win) return false
+      const pick = await dialog.showOpenDialog(win, {
+        title: key === 'texBin' ? 'Choose the folder containing lualatex' : 'Choose ' + row.label,
+        properties: [key === 'texBin' ? 'openDirectory' : 'openFile', 'showHiddenFiles'],
+      })
+      if (pick.canceled) return false
+      file = pick.filePaths[0]
+      if (key === 'backendOverride') file = '"' + file + '"'
+    }
+    const tools = selectedTools({ ...settings.get(), [key]: file })
+    settings.update({ [key]: file })
+    refreshTools(tools)
+    return true
+  })
+  ipcMain.handle('new:retry', async event => {
+    const id = event.sender.id
+    const retry = retryFolders.get(id)
+    if (!retry || syncRetries.has(id)) throw new Error('No environment to retry.')
+    const controller = new AbortController()
+    syncRetries.set(id, controller)
+    try {
+      const python = retry.version === '3.13' && runtime.env.SCRIPTORIUM_BUNDLED_PYTHON
+      const args = python ? ['--python', python] : []
+      const env = python ? { ...runtime.env, UV_PYTHON: python, UV_PYTHON_DOWNLOADS: 'never' } : runtime.env
+      const code = await runStep([runtime.uv || 'uv', 'sync', ...args], retry.folder, env, text => send(event.sender, 'new:log', text), controller.signal)
+      if (code === 0) retryFolders.delete(id)
+      return code === 0
+    } finally {
+      syncRetries.delete(id)
+    }
+  })
   ipcMain.handle('new:offer', async (_event, defaultParent?: string) => {
     // beside the paper worked on last, else in Documents
     const last = settings.get().recent.find((p) => existsSync(path.dirname(p)))
     const parent = defaultParent && isFolder(defaultParent) ? defaultParent : last ? path.dirname(last) : path.join(os.homedir(), 'Documents')
-    return newPaper.offer(settings.get().backendCommand, await env, parent)
+    const tools = await toolsNow()
+    return newPaper.offer(tools.argv, tools.env, parent)
   })
-  ipcMain.handle('new:tree', async (_event, answers: NewPaperAnswers) => newPaper.tree(settings.get().backendCommand, await env, answers))
+  ipcMain.handle('new:tree', async (_event, answers: NewPaperAnswers) => {
+    const tools = await toolsNow()
+    return newPaper.tree(tools.argv, tools.env, answers)
+  })
   ipcMain.handle('new:check', (_event, parent: string, name: string, inPlace?: boolean) => newPaper.folderProblem(String(parent), String(name), Boolean(inPlace)))
   ipcMain.handle('new:pick-parent', async (event, from: string, inPlace?: boolean) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -582,11 +698,15 @@ function registerIpc(): void {
   })
   ipcMain.handle('new:create', async (event, answers: NewPaperAnswers): Promise<NewPaperResult> => {
     const id = event.sender.id
+    const tools = await toolsNow()
     if (creations.has(id)) throw new Error('A paper is already being made in this window.')
-    const creation = newPaper.create(settings.get().backendCommand, await env, answers, (text) => send(event.sender, 'new:log', text))
+    const creation = newPaper.create(tools.argv, tools.env, answers, (text) => send(event.sender, 'new:log', text))
     creations.set(id, creation)
     try {
-      return await creation.done
+      const result = await creation.done
+      retryFolders.delete(id)
+      if (result.problems?.some(p => p.step === 'uv-sync')) retryFolders.set(id, { folder: result.path, version: answers.python_version.trim() })
+      return result
     } finally {
       creations.delete(id)
     }
@@ -639,10 +759,10 @@ function registerIpc(): void {
   ipcMain.handle('render:request', (event, job: RenderJob) => sessionOf(event.sender).render(job))
   ipcMain.handle('render:log', (event, key: string) => sessionOf(event.sender).renderLog(key))
   ipcMain.handle('backend:call', (event, method: string, params: Record<string, unknown>) =>
-    sessionOf(event.sender).backend.call(method, params),
+    sessionOf(event.sender).call(method, params),
   )
   ipcMain.handle('backend:try', (event, method: string, params: Record<string, unknown>) =>
-    answer(sessionOf(event.sender).backend.call(method, params)),
+    answer(sessionOf(event.sender).call(method, params)),
   )
   ipcMain.handle('reply:view', (event, round: string) => answer(sessionOf(event.sender).replyView(round)))
   ipcMain.handle('reply:diff', (event, round: string, rebuild: boolean) =>
@@ -764,6 +884,10 @@ function registerIpc(): void {
   // A window speaks only for the paper it has open: the rest of the `papers` it sends is its copy from
   // when it started, and another window may have changed them since.
   ipcMain.handle('settings:update', (event, change: Partial<Settings>) => {
+    if (runtime && runtime.rows.some(row => row.key in change && change[row.key] !== settings.get()[row.key])) {
+      const tools = selectedTools({ ...settings.get(), ...change })
+      refreshTools(tools)
+    }
     if (!change?.papers) return settings.update(change)
     const { papers, ...rest } = change
     const repo = sessions.get(event.sender.id)?.repo
@@ -815,7 +939,7 @@ if (!app.requestSingleInstanceLock()) {
       encrypt: (text) => safeStorage.encryptString(text),
       decrypt: (data) => safeStorage.decryptString(data),
     })
-    env = resolveEnv()
+    ready = resolveEnv().then(base => { baseEnv = base; refreshTools() })
     registerIpc()
     Menu.setApplicationMenu(buildMenu({ newWindow: () => createWindow(null), dev }))
     const asked = process.env.SCRIPTORIUM_PAPER || paperFromArgs(process.argv)

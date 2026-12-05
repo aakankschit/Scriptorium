@@ -12,6 +12,7 @@ const USUAL = [
   path.join(os.homedir(), '.local/bin'),
   '/Applications/quarto/bin',
   '/Library/TeX/texbin',
+  path.join(os.homedir(), 'Library/TinyTeX/bin/universal-darwin'),
   '/usr/bin',
   '/bin',
   '/usr/sbin',
@@ -62,6 +63,9 @@ export function envWithPath(env: NodeJS.ProcessEnv, value: string, platform = pr
 }
 
 export async function resolveEnv(): Promise<NodeJS.ProcessEnv> {
+  if (process.env.SCRIPTORIUM_NO_SYSTEM_TOOLS === '1') {
+    return envWithPath(process.env, process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') : '/usr/bin:/bin')
+  }
   if (process.platform === 'win32') {
     const { LOCALAPPDATA, APPDATA } = process.env
     const usual = [

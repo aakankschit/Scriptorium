@@ -1,6 +1,6 @@
 /** The app's settings, as more than one window changes them. */
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -30,5 +30,32 @@ describe('what is remembered of each paper', () => {
     store.update({ papers: { '/papers/a': { open: [], active: null, previewDoc: null } } })
     store.update({ replyAuto: false })
     expect(Object.keys(store.get().papers)).toEqual(['/papers/a'])
+  })
+})
+
+describe('backend preferences shared with released apps', () => {
+  it.each([undefined, '', 'scriptorium', '/my/bin/scriptorium', 'scriptorium --verbose'])(
+    'migrates the legacy value %s once and keeps it runnable', legacy => {
+      const file = path.join(dir, 'settings.json')
+      writeFileSync(file, JSON.stringify({ backendCommand: legacy, recent: ['/paper'] }))
+      const store = new SettingsStore(file)
+      const original = legacy || 'scriptorium'
+      expect(store.get().backendOverride).toBe(original === 'scriptorium' ? '' : original)
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ backendCommand: original, settingsVersion: 2, recent: ['/paper'] })
+      for (const backendOverride of ['scriptorium', '']) {
+        store.update({ backendOverride })
+        expect(new SettingsStore(file).get().backendOverride).toBe(backendOverride)
+        expect(JSON.parse(readFileSync(file, 'utf8')).backendCommand).toBe(original)
+      }
+    })
+
+  it('keeps a backend selected in the released app after the new app opened', () => {
+    const file = path.join(dir, 'settings.json')
+    const store = new SettingsStore(file)
+    store.update({ backendOverride: '/new/backend' })
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...saved, backendCommand: '/old/backend' }))
+    store.update({ replyAuto: false })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ backendCommand: '/old/backend', backendOverride: '/new/backend' })
   })
 })

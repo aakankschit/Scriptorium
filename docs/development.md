@@ -14,7 +14,7 @@ The desktop app's build steps, tests, and layout are below ([Build and run](#bui
 
 ## Cutting a release
 
-1. Bump `version` in `app/package.json` and `app/package-lock.json` (for example `npm --prefix app version <x.y.z> --no-git-tag-version`), then commit the change.
+1. Bump the release version in `pyproject.toml` and `src/scriptorium/__init__.py`, refresh `uv.lock` with `uv lock`, and update `version` in `app/package.json` and `app/package-lock.json` (for example `npm --prefix app version <x.y.z> --no-git-tag-version`), then commit the change.
 2. Push a matching `v*` tag:
 
    ```bash
@@ -25,26 +25,23 @@ The desktop app's build steps, tests, and layout are below ([Build and run](#bui
 3. Wait for the **Release** workflow (`.github/workflows/release.yml`) to finish. It builds both the macOS `.dmg` and the Windows NSIS installer, verifies the Windows installer on `windows-latest`, and creates a draft GitHub release containing both installers and `SHA256SUMS.txt`.
 4. Review the draft release on GitHub and publish it. The draft is not visible at `/releases/latest` until it is published.
 
-To build and verify both installers without creating a release, run the **Release** workflow manually from the Actions tab or with:
+To build and verify both installers without creating a release, run the **CI** workflow manually from the Actions tab or with:
 
 ```bash
-gh workflow run release.yml --ref <branch>
+gh workflow run ci.yml --ref <branch>
 ```
 
-Download the resulting artifacts from the run (for example `gh run download <run-id> -n windows-installer` or `-n macos-dmg`); each build job also writes its installer filename and SHA-256 to the workflow run summary.
-
-Every push and pull request CI run (`.github/workflows/ci.yml`) also uploads the Windows installer as the `scriptorium-windows-x64-installer` artifact.
+Download the artifacts with `gh run download <run-id> -n installer-windows` or `-n installer-macos`. The run summary records installer hashes. Manual CI keeps installers and smoke evidence for seven days. Release workflow runs keep them for 30 days. Push and pull request CI runs execute the Python and app checks.
 
 ## Build and run
 
-To build the desktop app from a checkout, install Node.js and the usual prerequisites, including Quarto. Release builds use Node.js 22. [Installing](install.md)
+Use Node.js 22 for a release build. The packaging commands fetch the pinned native toolchain. [Installing](install.md)
 
-From the repository root, install the backend from the checkout and the app's dependencies:
+Install the app dependencies from the repository root.
 
 ```sh
-uv tool install -e '.[google]' --force
 cd app
-npm install
+npm ci
 ```
 
 If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
@@ -54,21 +51,21 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 | Unpacked app | `npm run dist` | `npm run dist:win` |
 | Installer | `npm run dist:dmg` | `npm run dist:nsis` |
 
-The unpacked apps are `dist/mac-arm64/Scriptorium.app` and `dist\win-unpacked\Scriptorium.exe`. Open the app and choose **File › Open Paper…**, or pass the paper's folder when you launch it. A paper opens in one window at a time.
+The unpacked apps are `dist/next/mac-arm64/Scriptorium.app` and `dist\next\win-unpacked\Scriptorium.exe`. Open the app and choose **File › Open Paper…**, or pass the paper's folder when you launch it. A paper opens in one window at a time.
 
 **macOS**
 
 ```bash
-open -a "$PWD/dist/mac-arm64/Scriptorium.app" --args "$HOME/path/to/paper"
+open -a "$PWD/dist/next/mac-arm64/Scriptorium.app" --args "$HOME/path/to/paper"
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-.\dist\win-unpacked\Scriptorium.exe "$HOME\path\to\paper"
+.\dist\next\win-unpacked\Scriptorium.exe "$HOME\path\to\paper"
 ```
 
-The installers are `dist/Scriptorium-<version>-arm64.dmg` and `dist\Scriptorium-<version>-x64-Setup.exe`. [Installing a released copy](../README.md#install)
+The installers are `dist/next/Scriptorium-<version>-arm64.dmg` and `dist\next\Scriptorium-<version>-x64-Setup.exe`. [Installing a released copy](../README.md#download-and-install)
 
 While working on the app itself, `npm run dev` starts it with live reload.
 
@@ -93,13 +90,13 @@ To point the end-to-end test runner at the unpacked app, set `SCRIPTORIUM_PACKAG
 **macOS**
 
 ```bash
-SCRIPTORIUM_PACKAGED="$PWD/dist/mac-arm64/Scriptorium.app/Contents/MacOS/Scriptorium" npx playwright test
+SCRIPTORIUM_PACKAGED="$PWD/dist/next/mac-arm64/Scriptorium.app/Contents/MacOS/Scriptorium" npx playwright test
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-$env:SCRIPTORIUM_PACKAGED = "$PWD\dist\win-unpacked\Scriptorium.exe"
+$env:SCRIPTORIUM_PACKAGED = "$PWD\dist\next\win-unpacked\Scriptorium.exe"
 npx playwright test
 Remove-Item Env:SCRIPTORIUM_PACKAGED
 ```
@@ -146,4 +143,4 @@ Inside `app/`:
 | `src/renderer/` | The window: React components, the editor, the store |
 | `src/shared/` | Types, the JSON-RPC client, and the text matching behind scroll sync |
 
-Settings are kept in `~/Library/Application Support/Scriptorium/settings.json` on macOS and `%APPDATA%\Scriptorium\settings.json` on Windows. The `backendCommand` setting defaults to `scriptorium`.
+Settings are kept in `~/Library/Application Support/Scriptorium/settings.json` on macOS and `%APPDATA%\Scriptorium\settings.json` on Windows. An empty `backendOverride` selects the bundled backend when available and falls back to `scriptorium` on PATH.

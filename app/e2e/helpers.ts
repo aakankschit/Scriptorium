@@ -275,6 +275,8 @@ export function claudeStarted(running: Running): Record<string, any> {
 }
 
 export interface LaunchOptions {
+  /** Use the application's tool selection and optionally isolate its home and PATH. */
+  toolchain?: { env: Record<string, string>; emptyGitIdentity?: boolean }
   /** Run the backend on a stand-in for Google (tests/serve_fake_google.py): signed in, or not yet.
    * 'real' is for the live check alone: the installed backend, with whoever is signed in to Google. */
   google?: 'in' | 'out' | 'real'
@@ -429,10 +431,11 @@ export async function launch(paper: string | null, userData?: string, options: L
   const { SCRIPTORIUM_PAPER: _paper, ELECTRON_RENDERER_URL: _url, ...env } = process.env as Record<string, string>
   // the backend is this checkout's, unless a stand-in names its own (or a test has set a command of its own).
   // The live check with the real Google ('real') keeps the installed backend, signed in as it is.
-  if (!options.google && !options.formats) {
+  const packagedPython = process.env.SCRIPTORIUM_PACKAGED_PYTHON
+  if (!packagedPython && !options.google && !options.formats && !options.toolchain) {
     const settings = path.join(data, 'settings.json')
     const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
-    if (!saved.backendCommand || saved.backendCommand === 'scriptorium') writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: BACKEND_COMMAND }))
+    if (!(saved.backendOverride ?? saved.backendCommand) || (!('backendOverride' in saved) && saved.backendCommand === 'scriptorium')) writeFileSync(settings, JSON.stringify({ ...saved, backendOverride: BACKEND_COMMAND }))
   }
   const zotero = options.zotero ? await startZotero(path.join(data, 'zotero'), options.zotero) : null
   const google = path.join(data, 'google')
@@ -440,8 +443,9 @@ export async function launch(paper: string | null, userData?: string, options: L
   if (options.google && options.google !== 'real') {
     const settings = path.join(data, 'settings.json')
     const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
-    const command = `uv run --project "${REPO_DIR}" python "${path.join(REPO_DIR, 'tests', 'serve_fake_google.py')}"`
-    writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: command }))
+    const python = packagedPython ? `"${packagedPython}" -I -B` : `uv run --project "${REPO_DIR}" python`
+    const command = `${python} "${path.join(REPO_DIR, 'tests', 'serve_fake_google.py')}"`
+    writeFileSync(settings, JSON.stringify({ ...saved, backendOverride: command }))
     if (!existsSync(path.join(google, 'control.json'))) googleControl({ google } as Running, {})
     if (options.google === 'out') writeFileSync(path.join(google, 'control.json'), JSON.stringify({ signed_in: false }))
   }
@@ -450,7 +454,7 @@ export async function launch(paper: string | null, userData?: string, options: L
     const settings = path.join(data, 'settings.json')
     const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
     const command = `uv run --project "${REPO_DIR}" python "${path.join(REPO_DIR, 'tests', 'serve_fake_formats.py')}"`
-    writeFileSync(settings, JSON.stringify({ ...saved, backendCommand: command }))
+    writeFileSync(settings, JSON.stringify({ ...saved, backendOverride: command }))
     mkdirSync(formats, { recursive: true })
   }
   if (options.mode !== null) {
@@ -501,12 +505,13 @@ export async function launch(paper: string | null, userData?: string, options: L
       env: {
         ...env,
         ...fake,
+        ...options.toolchain?.env,
         SCRIPTORIUM_USER_DATA: data,
         SCRIPTORIUM_CACHE: path.join(data, 'cache'),
         SCRIPTORIUM_NO_FOCUS: '1',
         SCRIPTORIUM_FAKE_FORMATS: formats,
         // git as the tests' own author: a paper made in a test is committed without the identity of whoever is at this computer
-        GIT_CONFIG_GLOBAL: testGitConfig(data),
+        GIT_CONFIG_GLOBAL: options.toolchain?.emptyGitIdentity ? path.join(data, 'no-git-config') : testGitConfig(data),
         // no test runs the real conda or lists the environments of whoever is at this computer
         SCRIPTORIUM_CONDA: options.conda ?? emptyConda(data),
         // no test sees the real sign-in to Google: without the stand-in, nobody is signed in

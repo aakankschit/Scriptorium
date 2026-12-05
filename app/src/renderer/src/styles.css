@@ -4073,3 +4073,28 @@ section[aria-label='Preview'] > .dock-bar {
 .touched-actions {
   margin-top: 2px;
 }
+
+.setup-overlay { z-index: 150; }
+.setup.dialog { width: min(540px, 94vw); }
+.setup-row { display: flex; gap: 10px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--border); }
+.setup-row:last-child { border: 0; }
+.setup-tool { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.setup-tool span, .setup-tool label { color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere; }
+.setup-tool progress { display: block; width: 100%; }
+.setup-progress { position: absolute; bottom: 30px; left: 16px; padding: 8px 12px; color: var(--text); background: var(--bg-raised); border: 1px solid var(--border); border-radius: 6px; z-index: 20; }
+.setup-progress progress { margin-left: 8px; width: 70px; }
+
+.send-form, .send-fields, .send-card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.send-fields { border: 0; padding: 0; margin: 0; }
+.send-card { border: 1px solid var(--border); border-radius: 6px; padding: 12px; overflow-wrap: anywhere; }
+.send-row, .send-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.send-row > :first-child { flex: 1; overflow-wrap: anywhere; }
+.send-add { display: grid; grid-template-columns: 2fr 1fr 2fr; gap: 8px; margin-top: 8px; }
+.send-add label { min-width: 0; }
+.send-add input { width: 100%; }
+.send-form summary { cursor: pointer; }
+.send-card a { color: var(--accent); }

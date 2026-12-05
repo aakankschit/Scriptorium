@@ -76,6 +76,10 @@ export interface AppState {
   /** When each document's sources were last saved, to tell a PDF is behind. */
   savedAt: Record<string, number>
   cursor: Cursor | null
+  sendView: 'send' | 'status' | null
+  sendTo: string | null
+  importReviewer: { initials: string; name: string } | null
+  templateOpen: boolean
   importReviewOpen: boolean
   rounds: ReviewRound[]
   comments: ReviewComment[]
@@ -202,6 +206,7 @@ export interface AppState {
   restoring: { rev: string; label: string; plan: RestoreResult; busy: boolean } | null
   /** A passage's states, oldest first, while they are shown. */
   layers: { comment: string; layers: Layer[]; loading: boolean; error: string | null } | null
+  setupOpen: boolean
   quickOpen: boolean
   layout: Layout
   notice: string | null
@@ -275,6 +280,8 @@ export const useStore = create<AppState>(() => ({
   syncScroll: true,
   savedAt: {},
   cursor: null,
+  sendView: null, sendTo: null, importReviewer: null,
+  templateOpen: false,
   importReviewOpen: false,
   rounds: [],
   comments: [],
@@ -344,6 +351,7 @@ export const useStore = create<AppState>(() => ({
   picking: null,
   restoring: null,
   layers: null,
+  setupOpen: false,
   quickOpen: false,
   layout: DEFAULT_LAYOUT,
   notice: null,

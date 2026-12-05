@@ -1,3 +1,4 @@
+import { ReplyExport } from './ReplyExport'
 import { ReplyFlag } from './HistoryParts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { COMMENT_STATUSES, SHARE_ROLES, type ReplyAccess, type ReplyRound, type ReplyRow, type ReplyThread, type ShareRole } from '@shared/types'
@@ -258,8 +259,7 @@ function Start({ round }: { round: ReplyRound }) {
     return (
       <div className="empty reply-start">
         <p className="reply-start-title">Google’s libraries are not installed with the backend.</p>
-        <p>In a terminal, install Scriptorium with its Google part, then open the paper again:</p>
-        <pre className="error-tail">uv tool install --reinstall "/path/to/Scriptorium[google]"</pre>
+        <button className="button" onClick={() => useStore.setState({ setupOpen: true })}>Choose a backend in Setup…</button>
       </div>
     )
   }
@@ -805,6 +805,7 @@ export function ReplyPane() {
           ]}
           onChange={setReplyShow}
         />
+        <ReplyExport round={round.prefix} key={round.prefix} />
         {round.doc && (
           <div className="reply-actions">
             <button className="chip-button" title="Open the Doc in your browser" onClick={() => openDoc(round.prefix)}>

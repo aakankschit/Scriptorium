@@ -1,143 +1,45 @@
 # Installing Scriptorium
 
-Download the installer from the [latest release page](https://github.com/aakankschit/Scriptorium/releases/latest) (`Scriptorium-<version>-arm64.dmg` for macOS on Apple silicon, `Scriptorium-<version>-x64-Setup.exe` for Windows 10/11 x64).
+Download a bundled release, open its installer and start Scriptorium. See the platform and first-launch notes in [Download and install](../README.md#download-and-install).
 
-The app needs Quarto, LaTeX, and the `scriptorium` command, so install the prerequisites and the command before opening the app.
+The Apple silicon download is about 599 MB. Allow about 2.1 GB installed (1.8 GB for the app and 0.32 GB for unpacked TeX), plus space for your papers and their environments.
 
-## What you need
+## What comes with the app
 
-- [Quarto](https://quarto.org/docs/get-started/) (required for previews, PDFs, Word exports and diffs).
-- A LaTeX install with LuaLaTeX for PDFs (`quarto install tinytex --update-path` is enough to start) and `latexdiff` for diffs (`tlmgr install latexdiff`).
-- [uv](https://docs.astral.sh/uv/getting-started/installation/) (it brings the Python, 3.11 or later), git and [Git LFS](https://git-lfs.com).
-- The desktop app runs on macOS 13 or later on Apple silicon and Windows 10/11 (x64). To build it from source, install Node.js. Release builds use version 22. [Node.js](https://nodejs.org)
-- Poppler (`pdftotext`, `pdfimages`) is optional and is used by `scriptorium fig check`.
-- Install the command-line agents for the assistants you plan to use. [Assistants in the window](#4-assistants-in-the-window-agentic-clis)
+| Included tool | What it does |
+|---|---|
+| Scriptorium backend and CPython 3.13 | Run the editor’s paper, review and export commands |
+| Quarto | Render previews and journal documents |
+| TinyTeX, LuaLaTeX and latexdiff | Typeset PDFs and mark changes between versions |
+| uv | Build a separate Python environment for each new paper |
+| Git and Git LFS | Save versions and track figure files |
 
-## 1. Prerequisites
+## First launch
 
-Run the commands in Terminal on macOS or PowerShell on Windows. Open a fresh shell after an installer updates `PATH`.
+- **Preparing LaTeX** shows progress while Scriptorium unpacks its TeX installation. You can edit and preview HTML during preparation. PDF renders and diffs wait for it to finish.
+- On macOS the writable installation lives in `~/Library/Application Support/Scriptorium/TinyTeX`. The Windows build targets `%LOCALAPPDATA%\Scriptorium\TinyTeX`.
+- **New Paper…** creates a paper with an example figure. The default Python 3.13 environment uses the included interpreter. Building the environment downloads the paper’s Python packages. Selecting another Python version may download that interpreter too.
+- **Open Paper…** opens an existing paper. Its Python environment appears in the status bar.
 
-### Quarto
-
-Download the installer for your system or use the package manager below. [Quarto downloads](https://quarto.org/docs/get-started/)
-
-**macOS**
-
-```bash
-brew install --cask quarto
-```
-
-**Windows**
-
-```powershell
-winget install Posit.Quarto
-```
-
-Check the installation on either system.
+If Gatekeeper blocks the first launch on macOS, look for **Open Anyway** in **System Settings › Privacy & Security**. If PDFs or the backend still fail after **Open Anyway**, quit Scriptorium and run the following command once for the copy you downloaded from the official release. Reopen Scriptorium afterward. This workaround still awaits a supervised test on a downloaded copy.
 
 ```sh
-quarto --version
-quarto check
+xattr -dr com.apple.quarantine /Applications/Scriptorium.app
 ```
 
-### LaTeX (LuaLaTeX and latexdiff)
+## Use your own tools
 
-If you already have a TeX distribution with LuaLaTeX and `latexdiff`, you can use it. To install TinyTeX through Quarto, run the first command and open a fresh shell before running the second.
+Open **Scriptorium › Setup…** on macOS or **Help › Setup…** on Windows. Each row shows where its tool comes from.
 
-```sh
-quarto install tinytex --update-path
-tlmgr install latexdiff
-```
+![Setup showing all six tools marked Bundled](images/setup.webp)
 
-If the shell cannot find `tlmgr`, run it from TinyTeX's install folder.
+- Choose **Use my own…** beside a tool and select its executable. For LaTeX, select the folder containing the TeX binaries.
+- Choose **Use the bundled one** to clear an override. Reopen the paper to apply a tool change to its backend session.
+- Scriptorium can install missing TeX packages into its own TinyTeX. With a custom installation, install packages there using its package manager.
 
-**macOS**
+<a id="4-assistants-in-the-window-agentic-clis"></a>
 
-```bash
-~/Library/TinyTeX/bin/universal-darwin/tlmgr install latexdiff
-```
-
-**Windows (PowerShell)**
-
-```powershell
-& "$env:APPDATA\TinyTeX\bin\windows\tlmgr.bat" install latexdiff
-```
-
-Scriptorium also looks for LuaLaTeX and `latexdiff` in the usual TeX installation folders.
-
-### uv, git and Git LFS
-
-**macOS**
-
-If Git is missing, run `xcode-select --install` first.
-
-```bash
-brew install uv git-lfs
-git lfs install
-brew install poppler  # optional, for scriptorium fig check
-```
-
-**Windows**
-
-```powershell
-winget install astral-sh.uv
-winget install Git.Git
-winget install GitHub.GitLFS
-```
-
-Open a fresh PowerShell window, then run the following.
-
-```powershell
-git lfs install
-winget install oschwartz10612.Poppler  # optional, for scriptorium fig check
-```
-
-To install uv without a package manager, use the standalone installer. [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
-
-**macOS**
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-**Windows**
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-## 2. The command
-
-```sh
-uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"
-scriptorium doctor --system
-```
-
-The `[google]` extra adds Google's client libraries for replies kept in a Google Doc. Omit it if you do not use that feature. When you update the app, run the install command again with `--reinstall` after `install` to update its backend too.
-
-## 3. The app
-
-Download the installer for your system. [Latest release](https://github.com/aakankschit/Scriptorium/releases/latest)
-
-- **macOS.** Open `Scriptorium-<version>-arm64.dmg` and drag Scriptorium into Applications. The app ships without an Apple developer certificate. If macOS blocks the first launch, dismiss the warning and choose **Open Anyway** under **System Settings › Privacy & Security**.
-  You can also run `xattr -dr com.apple.quarantine /Applications/Scriptorium.app` in Terminal.
-- **Windows.** Run the NSIS installer, `Scriptorium-<version>-x64-Setup.exe`. If SmartScreen warns about the unsigned installer, choose **More info › Run anyway**.
-
-The download includes Anthropic's Claude Code executable, which is covered by Anthropic's terms.
-
-**Build from source.** Clone the repository and install the app's dependencies with Node.js.
-
-```sh
-git clone https://github.com/aakankschit/Scriptorium
-cd Scriptorium/app
-npm install
-```
-
-On macOS, run `npm run dist:dmg` for the disk image or `npm run dist` for the unpacked app. On Windows, run `npm run dist:nsis` for the installer or `npm run dist:win` for the unpacked app. Build output goes into `app/dist/`.
-
-To use the backend from your checkout, run `uv tool install -e '.[google]' --force` from the repository root. [Build and run the desktop app](development.md#build-and-run)
-
-## 4. Assistants in the window (agentic CLIs)
+## Assistants in the window
 
 Each assistant in Scriptorium's assistant pane runs through its maker's own command-line agent on your own sign-in. After setup, click **Check again** in the assistant picker or in *Sign-in and keys…*.
 
@@ -155,7 +57,7 @@ curl -fsSL https://claude.ai/install.sh | bash  # or brew install --cask claude-
 
 **Windows**
 
-Scriptorium's Claude Code setup on Windows requires Git for Windows, which includes Git Bash. `winget install Git.Git` in the prerequisites installs it. [Git for Windows](https://git-scm.com/downloads/win)
+The bundled Windows build includes Git Bash for Claude Code. Native verification is pending. For a standalone Claude Code installation, follow the maker’s setup instructions. [Git for Windows](https://git-scm.com/downloads/win)
 
 ```powershell
 irm https://claude.ai/install.ps1 | iex
@@ -203,27 +105,36 @@ ollama pull qwen3.5
 ollama list
 ```
 
-### Quick check
+### Optional Claude Code plugin
 
-Run this from any folder to check Quarto, LuaLaTeX, `latexdiff`, uv, Git and Git LFS. Missing Poppler and assistant CLIs are reported as notes. The check gives installation hints for your system.
-
-```sh
-scriptorium doctor --system
-```
-
-## First run
-
-Open Scriptorium and choose **New Paper…** to start with an example figure, or **Open Paper…** to open an existing paper's folder. The status bar shows the backend, the Python that runs the paper's cells, and anything in the paper's setup that needs attention.
-
-If the app cannot find `scriptorium`, run `scriptorium --help` in a new Terminal or PowerShell window. Use the install command on the opening screen if the command is missing. If you have just changed `PATH`, reopen Scriptorium so it picks up the change.
-
-## With Claude Code
-
-With Claude Code installed, the plugin adds skills for sending a round, taking comments in, drafting replies and working on figure cells, plus a `/comments` pane. [Claude Code setup](#claude-claude-code)
+With the standalone Claude CLI installed, run these commands to add the review skills and the `/comments` pane. [Plugin guide](../plugin/README.md)
 
 ```sh
-claude plugin marketplace add aakankschit/Scriptorium     # or the path of a checkout
+claude plugin marketplace add aakankschit/Scriptorium
 claude plugin install scriptorium@scriptorium
 ```
 
-See the [plugin guide](../plugin/README.md).
+## Optional terminal command
+
+The desktop installer keeps its backend inside the app. For a separate `scriptorium` command in Terminal or PowerShell, install uv and run the commands below. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+
+```sh
+uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium.git"
+uv tool update-shell
+```
+
+Open a new shell and run `scriptorium --help`. [CLI reference](command.md)
+
+## For developers
+
+Use Node.js 22. From the checkout, run `cd app` and `npm ci`.
+
+| Command inside app/ | Result |
+|---|---|
+| `npm run toolchain` | Fetch pinned archives, verify their hashes and prepare the native toolchain under vendor/ |
+| `npm run dev` | Start the editor with live reload |
+| `npm run dist:dmg` | Fetch the toolchain, build the Apple silicon app and write the DMG under dist/next/ |
+
+To develop the backend, run `uv sync --extra google` at the repository root. In Setup, choose the backend executable from that checkout’s .venv. Alternatively, with the app closed, set `backendOverride` in settings.json to the full path of that executable. Quote paths containing spaces inside the command string. Clearing the setting restores the bundled backend.
+
+[Build and test instructions](development.md#build-and-run) · [Toolchain layout](toolchain-contract.md)

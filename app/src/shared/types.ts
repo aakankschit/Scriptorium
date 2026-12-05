@@ -249,7 +249,11 @@ export interface NewPaperMade {
   commit: boolean
 }
 
+export type ToolKey = 'backendOverride' | 'quartoPath' | 'texBin' | 'uvPath' | 'gitPath' | 'lfsPath'
+export interface ToolRow { key: ToolKey; label: string; source: 'bundled' | 'own' | 'missing'; path: string; version?: string; override: boolean }
+export interface SetupState { rows: ToolRow[]; progress: number | null; error: string | null }
 export interface NewPaperResult {
+  problems?: { step: string; message: string }[]
   ok: boolean
   code: number | null
   /** The author stopped it. */
@@ -306,13 +310,20 @@ export interface ReviewInspect {
   }
 }
 
+export interface SentDocs {
+  send: string
+  initials: string
+  name: string
+  documents: string[]
+}
+
 export interface ReviewIntakeResult {
   prefix: string
   folder: string
   reviewer: string
   initials: string
   round: number
-  source: ReviewInspect['source']
+  source: ReviewInspect['source'] | 'gdoc'
   total: number
   anchored: number
   needs_review: number
@@ -1194,8 +1205,14 @@ export interface PaperMemory {
 }
 
 export interface Settings {
+  settingsVersion: number
   /** The command that starts the backend; `serve --paper <folder>` is added to it. */
-  backendCommand: string
+  quartoPath: string
+  texBin: string
+  uvPath: string
+  gitPath: string
+  lfsPath: string
+  backendOverride: string
   recent: string[]
   layout: Layout
   papers: Record<string, PaperMemory>
@@ -1223,6 +1240,7 @@ export interface InitialState {
 }
 
 export type MenuAction =
+  | 'setup'
   | 'open-paper'
   | 'new-paper-in-folder'
   | 'init-paper'
@@ -1235,6 +1253,9 @@ export type MenuAction =
   | 'toggle-margin'
   | 'toggle-log'
   | 'locate-comments'
+  | 'send-version'
+  | 'who-has-what'
+  | 'update-template'
   | 'import-review'
   | 'show-reply'
   | 'update-reply'

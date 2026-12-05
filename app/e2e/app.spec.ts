@@ -169,7 +169,7 @@ test.describe('a paper in the window', () => {
   })
 })
 
-test('a backend with a different version identifies both versions and gives the reinstall command', async () => {
+test('a backend with a different version identifies both versions and opens Setup', async () => {
   const data = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-data-'))
   const script = path.join(data, 'backend.py')
   writeFileSync(script, 'from scriptorium import cli, server\nserver.__version__ = "0.0.1"\nraise SystemExit(cli.main())\n')
@@ -182,11 +182,8 @@ test('a backend with a different version identifies both versions and gives the 
     await warning.click()
     const dialog = page.getByRole('dialog', { name: 'Backend version mismatch' })
     await expect(dialog).toContainText(`Scriptorium app ${version} is running with backend 0.0.1.`)
-    const command = 'uv tool install --reinstall "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
-    await expect(dialog.locator('code')).toHaveText(command)
-    await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
-    await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
-    expect(await running.app.evaluate(() => (globalThis as { scriptoriumCopied?: string }).scriptoriumCopied)).toBe(command)
+    await dialog.getByRole('button', { name: 'Open Setup…' }).click()
+    await expect(page.getByRole('dialog', { name: 'Setup', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
   } finally {
@@ -203,23 +200,20 @@ test('with no paper, the window offers to open one', async () => {
 })
 
 // A Mac that has the app but not yet the `scriptorium` command it runs: what a new user sees first.
-test('without the backend installed, the window says what to install, for a paper and for a new one', async () => {
+test('without the backend installed, the window opens Setup, for a paper and for a new one', async () => {
   const data = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-data-'))
   writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ backendCommand: 'scriptorium-that-is-not-installed' }))
   const running = await launch(makePaper(), data)
   try {
     const page = running.page
-    const install = 'uv tool install "scriptorium[google] @ git+https://github.com/aakankschit/Scriptorium"'
-    // the paper does not open, and the opening screen says why and what to do
-    const said = page.locator('.welcome-error')
-    await expect(said).toContainText('Cannot find "scriptorium-that-is-not-installed"', { timeout: 30_000 })
-    await expect(said).toContainText(install)
-    await expect(said).toHaveText(/^Cannot find/) // in its own words: no error class before them
-    await expect(page.getByRole('button', { name: 'Open Paper…' })).toBeVisible()
+    const setup = page.getByRole('dialog', { name: 'Setup' })
+    await expect(setup).toBeVisible()
+    await expect(setup.locator('.setup-row').filter({ hasText: 'Backend' })).toContainText('Missing')
     await shot(running, '01-no-backend')
-    // New Paper asks the same command what it can make, and says the same
+    await setup.getByRole('button', { name: 'Done' }).click()
+    await expect(page.locator('.welcome-error')).toContainText('Choose a backend in Setup')
     await page.getByRole('button', { name: 'New Paper…' }).click()
-    await expect(page.getByRole('dialog', { name: 'New paper' }).locator('.dialog-error')).toContainText(install, { timeout: 30_000 })
+    await expect(page.getByRole('dialog', { name: 'New paper' }).locator('.dialog-error')).toContainText('Choose a backend in Setup')
   } finally {
     await quit(running)
   }
@@ -232,4 +226,62 @@ test('a folder that is not a paper opens with nothing to show, without failing',
   await expect(running.page.locator('.titlebar-title')).toHaveText('empty', { timeout: 30_000 })
   await expect(running.page.locator('.empty').first()).toBeVisible()
   await quit(running)
+})
+
+test('Setup saves a chosen executable and clears the override', async () => {
+  const running = await launch(null)
+  try {
+    const { app, page } = running
+    await expect(page.getByRole('button', { name: 'Open Paper…' })).toBeVisible()
+    await menu(app, 'setup')
+    const setup = page.getByRole('dialog', { name: 'Setup', exact: true })
+    const quarto = setup.locator('.setup-row').filter({ hasText: 'Quarto' })
+    const original = (await page.evaluate(() => window.api.setup())).rows.find(row => row.key === 'quartoPath')!
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+    }, original.path)
+    await quarto.getByRole('button', { name: 'Use my own…' }).click()
+    await expect(quarto).toContainText('Your own at ' + original.path)
+    expect(JSON.parse(readFileSync(path.join(running.userData, 'settings.json'), 'utf8')).quartoPath).toBe(original.path)
+    await quarto.getByRole('button', { name: 'Use the bundled one' }).click()
+    expect((await page.evaluate(() => window.api.setup())).rows.find(row => row.key === 'quartoPath')).toEqual(original)
+  } finally { await quit(running) }
+})
+
+test('a backend package-install notification stays visible until its request completes', async () => {
+  const data = mkdtempSync(path.join(os.tmpdir(), 'scriptorium-progress-'))
+  const script = path.join(data, 'progress.py')
+  const release = path.join(data, 'finish')
+  writeFileSync(script, `import json, time
+from pathlib import Path
+from scriptorium import cli, server
+
+handle = server.Server.handle
+def fixture(self, line):
+    request = json.loads(line)
+    if request.get("method") != "test.progress":
+        return handle(self, line)
+    self.send({"method": "progress", "params": {"id": request["id"], "message": "Installing the test LaTeX package…"}})
+    while not Path(__file__).with_name("finish").exists():
+        time.sleep(0.02)
+    self.send({"id": request["id"], "result": True})
+    return True
+
+server.Server.handle = fixture
+raise SystemExit(cli.main())
+`)
+  writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ backendCommand: `uv run --project "${REPO_DIR}" python "${script}"` }))
+  const running = await launch(makePaper(), data)
+  try {
+    await expect(running.page.getByText('Backend ready', { exact: true })).toBeVisible()
+    const done = running.page.evaluate(() => window.api.backendTry('test.progress'))
+    const message = running.page.getByRole('status').filter({ hasText: 'Installing the test LaTeX package…' })
+    await expect(message).toBeVisible()
+    writeFileSync(release, '')
+    expect(await done).toMatchObject({ ok: true })
+    await expect(message).toHaveCount(0)
+  } finally {
+    writeFileSync(release, '')
+    await quit(running)
+  }
 })

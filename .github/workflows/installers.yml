@@ -1,0 +1,145 @@
+name: Build and exercise installed toolchain
+on:
+  workflow_call:
+    inputs:
+      retention-days:
+        description: Days to keep installers and smoke evidence
+        type: number
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            vendor: darwin-arm64
+            command: dist:dmg
+            artifact: macos
+            glob: '*.dmg'
+          - os: windows-latest
+            vendor: win32-x64
+            command: dist:nsis
+            artifact: windows
+            glob: '*-Setup.exe'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/cache@v5
+        with:
+          path: app/vendor/.cache
+          key: toolchain-inputs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/toolchain.json', 'uv.lock') }}
+          restore-keys: toolchain-inputs-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache@v5
+        with:
+          path: app/vendor/${{ matrix.vendor }}
+          key: prepared-${{ matrix.vendor }}-${{ hashFiles('app/toolchain.json', 'app/scripts/*.mjs', 'app/scripts/*.py', 'app/resources/THIRD-PARTY-NOTICES', 'src/scriptorium/**', 'pyproject.toml', 'hatch_build.py', 'uv.lock') }}
+      - run: npm ci
+        working-directory: app
+      - run: npm run ${{ matrix.command }}
+        working-directory: app
+      - name: Record installer size and SHA-256
+        shell: pwsh
+        run: |
+          $file = Get-Item 'app/dist/next/${{ matrix.glob }}'
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$($file.Name) — $($file.Length) bytes — SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ inputs.retention-days }}
+          name: installer-${{ matrix.artifact }}
+          path: app/dist/next/${{ matrix.glob }}
+          if-no-files-found: error
+          compression-level: 0
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: macos
+          - os: windows-latest
+            artifact: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-${{ matrix.artifact }}
+          path: installer
+      - name: Mount, copy, verify and render from installed macOS resources
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /private/tmp/installed.XXXXXX)
+          mkdir "$work/mount"
+          hdiutil attach installer/*.dmg -readonly -nobrowse -mountpoint "$work/mount"
+          trap 'hdiutil detach "$work/mount"' EXIT
+          ditto "$work/mount/Scriptorium.app" "$work/Scriptorium.app"
+          codesign --verify --deep --strict "$work/Scriptorium.app"
+          bundle="$work/Scriptorium.app/Contents/Resources/toolchain"
+          "$bundle/python/bin/python3" -I -B app/scripts/check-installed.py "$bundle" app/toolchain.json
+          SMOKE_INSTALLED=1 app/scripts/smoke-toolchain.sh "$bundle"
+      - name: Verify Windows installer registration, shortcuts and uninstall
+        if: runner.os == 'Windows'
+        run: |
+          $setup = (Get-Item installer/*-Setup.exe).FullName
+          ./.github/scripts/verify-windows-install.ps1 -InstallerPath $setup
+      - name: Install and render using bundled Windows tools
+        if: runner.os == 'Windows'
+        env:
+          SMOKE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $setup = (Get-Item installer/*-Setup.exe).FullName
+          $dir = Join-Path $env:RUNNER_TEMP 'ScriptoriumApp'
+          $proc = Start-Process $setup -ArgumentList '/S',"/D=$dir" -Wait -PassThru
+          if ($proc.ExitCode) { throw "Installer exit $($proc.ExitCode)" }
+          "SCRIPTORIUM_PACKAGED=$dir\Scriptorium.exe" >> $env:GITHUB_ENV
+          "SCRIPTORIUM_SHOTS=$env:RUNNER_TEMP\windows-shots" >> $env:GITHUB_ENV
+          ./app/scripts/smoke-windows.ps1 -InstallDir $dir
+      - uses: actions/upload-artifact@v7
+        if: always() && env.SMOKE_PAGES != ''
+        with:
+          retention-days: ${{ inputs.retention-days }}
+          name: first-pages-${{ matrix.artifact }}
+          path: ${{ env.SMOKE_PAGES }}/**/*.png
+          if-no-files-found: error
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Windows'
+        with:
+          node-version: '22'
+      - name: Exercise installed Windows UI
+        if: runner.os == 'Windows'
+        working-directory: app
+        env:
+          SCRIPTORIUM_NO_SYSTEM_TOOLS: '1'
+          SCRIPTORIUM_NO_FOCUS: '1'
+        run: |
+          npm ci
+          npx playwright test e2e/windows-smoke.spec.ts
+      - uses: actions/upload-artifact@v7
+        if: always() && env.SCRIPTORIUM_SHOTS != ''
+        with:
+          retention-days: ${{ inputs.retention-days }}
+          name: windows-smoke-screenshots
+          path: ${{ env.SCRIPTORIUM_SHOTS }}/*.png
+      - name: Uninstall the custom-location Windows app
+        if: always() && runner.os == 'Windows' && env.SCRIPTORIUM_PACKAGED != ''
+        run: |
+          $dir = Split-Path $env:SCRIPTORIUM_PACKAGED
+          $uninstaller = Join-Path $dir 'Uninstall Scriptorium.exe'
+          $proc = Start-Process $uninstaller -ArgumentList '/S',"_?=$dir" -Wait -PassThru
+          if ($proc.ExitCode -or (Test-Path $env:SCRIPTORIUM_PACKAGED)) { throw 'Uninstall failed' }

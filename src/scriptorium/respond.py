@@ -312,12 +312,15 @@ def pandoc_cmd() -> list[str] | None:
     return [p] if p else None
 
 
+TABLE_BORDERS = ("<w:tblBorders>"
+                 + "".join(f'<w:{edge} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
+                           for edge in ("top", "left", "bottom", "right", "insideH", "insideV"))
+                 + "</w:tblBorders>")
+
+
 def patch_reference(src: Path, dst: Path) -> None:
     """Pandoc's default Word styles, made fit for a wide table: landscape pages
     with narrow margins, 10 pt text, and ruled table cells."""
-    borders = "<w:tblBorders>" + "".join(f'<w:{e} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
-                                         for e in ("top", "left", "bottom", "right", "insideH", "insideV")) \
-        + "</w:tblBorders>"
     tmp = dst.with_suffix(".tmp")
     with zipfile.ZipFile(src) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
@@ -330,7 +333,7 @@ def patch_reference(src: Path, dst: Path) -> None:
             elif item.filename == "word/styles.xml":
                 s = data.decode()
                 s = re.sub(r'(<w:style w:type="table" w:default="1" w:styleId="Table">.*?<w:tblPr>)',
-                           lambda m: m.group(1) + borders, s, count=1, flags=re.S)
+                           lambda m: m.group(1) + TABLE_BORDERS, s, count=1, flags=re.S)
                 s = re.sub(r'(<w:rPrDefault>.*?<w:sz w:val=")\d+("\s*/>\s*<w:szCs w:val=")\d+',
                            r"\g<1>20\g<2>20", s, count=1, flags=re.S)
                 data = s.encode()
@@ -351,16 +354,21 @@ def widen_tables(docx: Path) -> None:
         for item in zin.infolist():
             data = zin.read(item.filename)
             if item.filename == "word/document.xml":
-                data = re.sub(r"<w:tblGrid>.*?</w:tblGrid>", grid, data.decode(), flags=re.S).encode()
+                xml = re.sub(r"<w:tblGrid>.*?</w:tblGrid>", grid, data.decode(), flags=re.S)
+                # Quick Look does not inherit the rules from the reference table style.
+                data = xml.replace("<w:tblLayout", TABLE_BORDERS + "<w:tblLayout").encode()
             zout.writestr(item, data)
     os.replace(tmp, docx)
+
+
+WORD_NEEDS_QUARTO = "Word needs Quarto or pandoc on PATH."
 
 
 def to_docx(md: Path, out: Path, work: Path) -> Path | None:
     """`md` as a Word document at `out`; None (with a note) when there is no pandoc."""
     cmd = pandoc_cmd()
     if not cmd:
-        print("  no response.docx: Word output needs Quarto (or pandoc) on PATH")
+        print(f"  {out.name} was not written. {WORD_NEEDS_QUARTO}")
         return None
     ref = work / REFERENCE_DOCX
     if not ref.exists():
@@ -369,7 +377,7 @@ def to_docx(md: Path, out: Path, work: Path) -> Path | None:
         r = subprocess.run([*cmd, "-o", str(raw), "--print-default-data-file", "reference.docx"],
                            capture_output=True, text=True)
         if r.returncode != 0:
-            print(f"  no response.docx: pandoc failed: {r.stderr.strip()[:300]}")
+            print(f"  no {out.name}: pandoc failed: {r.stderr.strip()[:300]}")
             return None
         patch_reference(raw, ref)
     tmp = out.with_name(out.name + ".tmp.docx")
@@ -402,10 +410,9 @@ class Paper:
         self.title = sends.paper_title(self.repo, self.root)
 
     def can_diff(self) -> bool:
-        if texdiff.which("latexdiff", texdiff.tex_env()):
+        if texdiff.latexdiff(texdiff.tex_env()):
             return True
-        print("  latexdiff not found, so no diff PDF and *Now at* gives source lines. It ships with TeX Live "
-              "and TinyTeX (`tlmgr install latexdiff`); --no-diff skips this note")
+        print(f"  {texdiff.MISSING_LATEXDIFF} *Now at* gives source lines; --no-diff skips this note.")
         return False
 
     def lead_author(self) -> str | None:
@@ -440,8 +447,7 @@ def write_round(p: Paper, rd: Path, data: dict, *, diff: bool, docx: bool, autho
     if docx:
         out["docx"] = to_docx(out["md"], rd / "response.docx", p.work)
     if r.get("source", "pdf") == "pdf" and (rd / r.get("pdf", "annotated.pdf")).exists():
-        review.cmd_reply_pdf(argparse.Namespace(round=r["prefix"], reviews_dir=p.reviews_dir,
-                                                author=author or p.lead_author() or "Author response"))
+        out["missing"] = review.write_reply_pdf(rd, data, author or p.lead_author() or "Author response")
         out["replied"] = rd / "replied.pdf"
     return out
 
@@ -500,6 +506,7 @@ def respond(ref: str, reviews_dir: Path, *, diff: bool = True, docx: bool = True
             if len(others) > 1:
                 both = Target("send", others, t.send, t.registry)
                 combined = write_send(p, both, diff=diff, docx=docx, rebuild=False)
+                out["combined"] = combined
                 report(f"everyone on {t.send['id']}", combined, p.reviews_dir, [d for _, d in others])
         t.rounds = [(rd, L.load(rd))]
         return t, out
