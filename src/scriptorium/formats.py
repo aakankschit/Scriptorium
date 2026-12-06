@@ -1694,8 +1694,8 @@ def run_quarto(folder: Path, doc: str, args: list[str], python: str | None) -> s
         raise SystemExit("error: quarto was not found on the PATH (https://quarto.org)")
     env = texdiff.quarto_env(python)
     env["PYTHONDONTWRITEBYTECODE"] = "1"   # no __pycache__ through a link into the paper's code/
-    r = subprocess.run([texdiff.quarto_command(), "render", doc, *args], cwd=folder, capture_output=True, text=True, env=env,
-                       stdin=subprocess.DEVNULL)
+    r = subprocess.run([texdiff.quarto_command(), "render", doc, *args], cwd=folder, capture_output=True,
+                       encoding="utf-8", errors="replace", env=env, stdin=subprocess.DEVNULL)
     log = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", r.stdout + r.stderr)
     if r.returncode != 0:
         raise SystemExit(f"error: quarto render {doc} {' '.join(args)} failed:\n{log[-3000:]}")

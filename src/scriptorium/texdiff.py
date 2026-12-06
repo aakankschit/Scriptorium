@@ -171,7 +171,7 @@ def render(repo: Path, root: Path, extra: list[str] = (), python: str | None = N
     cmd = [quarto_command(), "render", root.relative_to(repo).as_posix(), "--to", "pdf",
            "-M", "keep-tex:true", *extra, *quarto_tex_args()]
     start = time.time()
-    r = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, env=env)
+    r = subprocess.run(cmd, cwd=repo, capture_output=True, encoding="utf-8", errors="replace", env=env)
     log = r.stdout + r.stderr
     if r.returncode != 0:
         raise SystemExit(f"quarto render failed in {repo}:\n{log[-3000:]}")
@@ -188,7 +188,7 @@ def render_docx(repo: Path, root: Path, python: str | None = None) -> Path:
     """`quarto render <root> --to docx`. Returns the .docx."""
     start = time.time()
     r = subprocess.run([quarto_command(), "render", root.relative_to(repo).as_posix(), "--to", "docx"], cwd=repo,
-                       capture_output=True, text=True, env=quarto_env(python))
+                       capture_output=True, encoding="utf-8", errors="replace", env=quarto_env(python))
     if r.returncode != 0:
         raise SystemExit(f"quarto render --to docx failed in {repo}:\n{(r.stdout + r.stderr)[-3000:]}")
     cands = [p for p in (output_dir(repo) / f"{root.stem}.docx", root.with_suffix(".docx"))
