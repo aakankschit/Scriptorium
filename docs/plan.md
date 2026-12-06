@@ -52,7 +52,7 @@ Scriptorium/
 │   ├── figures/                # ← qmdcells.py, run_cell.py, figdiff.py, figcheck.py; figlib template
 │   ├── review/
 │   │   ├── intake.py           # ← review.py intake core (IDs, anchoring, carry-forward)
-│   │   ├── sources/pdf.py      # ← review.py PDF annotation reader (PyMuPDF)
+│   │   ├── sources/pdf.py      # ← review.py PDF annotation reader (pypdf)
 │   │   ├── sources/docx.py     # NEW: Word comments + tracked changes → RawComment
 │   │   ├── sources/gdoc.py     # NEW: Drive comments (quotedFileContent) → RawComment
 │   │   ├── ledger.py           # ← ledger.py (schema 1 → 2, see below)
@@ -190,7 +190,7 @@ Each phase is one commit or PR, and I'll check in with you between phases.
    - Done when a fresh scaffold passes doctor and renders a PDF that includes the example figure cell.
 3. **Sends and per-coauthor diffs.** *(done: branch `phase-3-sends`)*
    - `sends.py`, tags, `diff --since/--for`, SI included in diffs, `status`.
-   - As built: one review PDF per send (manuscript, then SI, bookmarked), stamped by PyMuPDF after rendering rather than through Quarto's `-H`, which replaced each paper's own `include-in-header`. The record is committed; the tag points at the text sent. "Same version" means the same text outside `reviews/`, since recording a send is itself a commit. Renders of clean commits are cached in `.scriptorium/tex/` as baselines. `intake --from JS` takes the name from `_authors.yml` or `[coauthors]`. `--formats docx,gdoc` and `--share` move to Phases 4 and 5, beside the intake and publish code they serve.
+   - As built: one review PDF per send (manuscript, then SI, bookmarked), stamped by pypdf after rendering rather than through Quarto's `-H`, which replaced each paper's own `include-in-header`. The record is committed; the tag points at the text sent. "Same version" means the same text outside `reviews/`, since recording a send is itself a commit. Renders of clean commits are cached in `.scriptorium/tex/` as baselines. `intake --from JS` takes the name from `_authors.yml` or `[coauthors]`. `--formats docx,gdoc` and `--share` move to Phases 4 and 5, beside the intake and publish code they serve.
 4. **Responses and Google publish.** *(done: branch `phase-4-respond`; `scriptorium google check` passed on a real account on 2026-11-08: a Doc made from Word, updated in place with the same ID and link, its text replaced)*
    - Comment/response table, combined send table, docx output.
    - `publish/gdocs.py` with `google login` and in-place updates.

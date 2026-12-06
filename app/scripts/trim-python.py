@@ -19,11 +19,9 @@ for script in scripts.iterdir():
     if (script.is_symlink() or script.is_file()) and script.name not in {"python", "python3", f"python3.{sys.version_info.minor}"}:
         script.unlink()
 for directory in [site / "pip", *site.glob("pip-*.dist-info"), site / "numpy/tests",
-                  root / "share/man", site / "onnxruntime/test"]:
+                  root / "share/man"]:
     if directory.is_dir():
         shutil.rmtree(directory)
-for directory in site.glob("networkx/**/tests"):
-    shutil.rmtree(directory)
 # Stable co_filename and checked hashes survive relocation and installer timestamps.
 from py_compile import PycInvalidationMode
 if not compileall.compile_dir(root, quiet=1, force=True, stripdir=str(root),

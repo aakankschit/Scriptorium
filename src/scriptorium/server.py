@@ -536,7 +536,7 @@ def ledger_relocate(p: dict) -> dict:
     """Where each anchored sentence sits now, as `{id: {file, line, state}}`. `buffers`
     maps a file to text that is not saved yet, which is read instead of the file, so
     the answer follows the editor. Nothing is written."""
-    from . import review   # here, not at the top: it needs PyMuPDF and RapidFuzz, and says so by exiting
+    from . import review
     buffers = _buffers(p)
 
     def reader(path: Path) -> str | None:

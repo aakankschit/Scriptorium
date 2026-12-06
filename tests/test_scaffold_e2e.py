@@ -12,7 +12,7 @@ import os
 import shutil
 import subprocess
 
-import pymupdf
+from scriptorium.pdf import Document
 import pytest
 
 from conftest import CLI
@@ -53,15 +53,15 @@ def test_new_paper_passes_doctor_and_renders(tmp_path, tools):
     run(["uv", "run", "quarto", "render", "manuscript.qmd", "--to", "pdf"], paper)
     for ext in ("pdf", "png", "tiff"):
         assert (paper / "figures" / f"fig-example.{ext}").exists(), f"export() wrote the {ext}"
-    text = "".join(p.get_text() for p in pymupdf.open(paper / "_output" / "manuscript.pdf"))
+    text = "".join(p.text for p in Document(paper / "_output" / "manuscript.pdf"))
     assert "A demonstration paper" in text
     assert "Figure 1. An example figure drawn by a code cell." in " ".join(text.split())
     assert "3 Results" in text and "(Figure 1)" in text, "numbered sections and a resolved cross-reference"
-    fonts = {f[3].split("+")[-1] for p in pymupdf.open(paper / "_output" / "manuscript.pdf") for f in p.get_fonts()}
+    fonts = {span["font"].split("+")[-1] for p in Document(paper / "_output" / "manuscript.pdf") for span in p.spans}
     assert "TeXGyreTermes-Regular" in fonts and "TeXGyreHeros-Bold" in fonts, fonts
 
     run(["uv", "run", "quarto", "render", "SI.qmd", "--to", "pdf"], paper)
-    si = "".join(p.get_text() for p in pymupdf.open(paper / "_output" / "SI.pdf"))
+    si = "".join(p.text for p in Document(paper / "_output" / "SI.pdf"))
     assert "S1 Additional methods" in si
 
     # The figure files are LFS objects once committed (git-lfs permitting).

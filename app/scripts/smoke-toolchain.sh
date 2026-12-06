@@ -133,11 +133,11 @@ sc diff --since HEAD~1 -o ../pdfs/diff.pdf
 cmp "$db" "$HOME/tex-packages.before" # Catch Quarto silently installing missing packages.
 python3 - <<'PY'
 from pathlib import Path
-import pymupdf
+import pypdfium2 as pdfium
 root = Path('../pdfs')
 assert (root / 'diff.pdf').stat().st_size
 for pdf in sorted(root.rglob('*.pdf')):
-    with pymupdf.open(pdf) as doc:
-        assert len(doc) and doc[0].get_text().strip(), pdf
-        doc[0].get_pixmap(matrix=pymupdf.Matrix(0.8, 0.8)).save(pdf.with_suffix('.png'))
+    with pdfium.PdfDocument(pdf) as doc:
+        assert len(doc) and doc[0].get_textpage().get_text_bounded().strip(), pdf
+        doc[0].render(scale=0.8, draw_annots=True).to_pil().save(pdf.with_suffix('.png'))
 PY

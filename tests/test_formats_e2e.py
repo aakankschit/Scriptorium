@@ -18,7 +18,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
-import pymupdf
+from scriptorium.pdf import Document
 import pytest
 
 from scriptorium import config, formats, journals, scaffold, texdiff
@@ -162,8 +162,8 @@ def journal_paper(kernel_python, tmp_path_factory) -> Path:
 
 
 def text_of(pdf: Path) -> str:
-    with pymupdf.open(pdf) as doc:
-        return "\n".join(page.get_text() for page in doc)
+    doc = Document(pdf)
+    return "\n".join(page.text for page in doc)
 
 
 def quiet(*_):
@@ -186,8 +186,8 @@ def test_acs_prints_plain_text_in_reference_notes(journal_paper, tmp_path):
         out = tmp_path / journal
         result = formats.render(journal, out, layout="submission", cfg=config.load(paper), say=quiet)
         pdf = out / "manuscript.pdf"
-        with pymupdf.open(pdf) as doc:
-            links = {link.get("uri") for page in doc for link in page.get_links()}
+        doc = Document(pdf)
+        links = {ref.get_object().get("/A", {}).get("/URI") for page in doc for ref in page.obj.get("/Annots", [])}
         assert {"https://example.org/pub_b%20c#d", "https://example.org/url_b%20c#d",
                 "https://doi.org/10.1234/id_b%20c#d"} <= links
         if journal == "jcim":
@@ -219,9 +219,9 @@ def test_both_journals_render(journal_paper, tmp_path):
     assert "(the Results section)" in plain and "Section 3" not in plain
     assert any("written by name" in n for n in jcim["notes"])
 
-    with pymupdf.open(tmp_path / "jctc" / "manuscript.pdf") as doc:
-        page = doc[0]
-        columns = {round(b[0] / page.rect.width, 1) for b in page.get_text("blocks") if b[3] > page.rect.height / 2}
+    doc = Document(tmp_path / "jctc" / "manuscript.pdf")
+    page = doc[0]
+    columns = {round(b[0] / page.rect.width, 1) for b in (span["bbox"] for span in page.spans) if b[3] > page.rect.height / 2}
     assert len(columns) >= 2, "two columns of text below the title block"
     si = text_of(tmp_path / "jctc" / "SI.pdf")
     assert si.count("Supporting Information:") == 1 and "S-1" in si
@@ -311,8 +311,8 @@ def test_acss_template_layout_renders_and_bundles(journal_paper, tmp_path):
     assert re.search(r"\(3\)\s+Okafor", text), "the reference list, numbered as ACS numbers it"
     assert "Never Cited" not in text and "??" not in text
     assert not re.search(r"^1\s+Introduction", text, re.M) and "(the Results section)" in flat
-    with pymupdf.open(tmp_path / "jcim" / "manuscript.pdf") as doc:
-        assert round(doc[0].rect.width) == 612, "letter paper, as the template has it"
+    doc = Document(tmp_path / "jcim" / "manuscript.pdf")
+    assert round(doc[0].rect.width) == 612, "letter paper, as the template has it"
     si = text_of(tmp_path / "jcim" / "SI.pdf")
     assert "Supporting Information" in si and "S-1" in si
 
@@ -359,11 +359,11 @@ def test_digital_discovery_in_scriptoriums_own_rsc_style(journal_paper, tmp_path
     assert "Never Cited" not in text and "??" not in text and "balance" not in text
     references = re.sub(r"\s+", " ", text.split("Notes and references")[-1])
     assert "T. R. Okafor, Scoring Everything, Example Press, Springfield, 2019" in references, "set by rsc.bst"
-    with pymupdf.open(tmp_path / "dd" / "manuscript.pdf") as doc:
-        page = doc[0]
-        assert round(page.rect.width) == 595 and not page.get_images(), "A4, and no artwork of anyone's"
-        columns = {round(b[0] / page.rect.width, 1) for b in page.get_text("blocks") if b[3] > page.rect.height * 0.6}
-        journal_pages = len(doc)
+    doc = Document(tmp_path / "dd" / "manuscript.pdf")
+    page = doc[0]
+    assert round(page.rect.width) == 595 and not page.obj.images, "A4, and no artwork of anyone's"
+    columns = {round(b[0] / page.rect.width, 1) for b in (span["bbox"] for span in page.spans) if b[3] > page.rect.height * 0.6}
+    journal_pages = len(doc)
     assert len(columns) >= 2, "two columns of text below the title block"
     assert "Supporting Information" in text_of(tmp_path / "dd" / "SI.pdf")
 
@@ -372,8 +372,8 @@ def test_digital_discovery_in_scriptoriums_own_rsc_style(journal_paper, tmp_path
     plain = text_of(tmp_path / "review" / "manuscript.pdf")
     assert re.search(r"^Abstract$", plain, re.M) and "??" not in plain
     assert "E-mail: t_okafor@example.org" in re.sub(r"\s+", " ", plain)
-    with pymupdf.open(tmp_path / "review" / "manuscript.pdf") as doc:
-        assert len(doc) > journal_pages, "one column and double spaced takes more pages"
+    doc = Document(tmp_path / "review" / "manuscript.pdf")
+    assert len(doc) > journal_pages, "one column and double spaced takes more pages"
 
     out = tmp_path / "submission" / "made-up-paper-dd"
     sent = formats.export("dd", out, cfg=cfg, say=quiet)
@@ -419,9 +419,9 @@ def test_an_authors_copy_of_rscs_template_heads_the_page_with_its_artwork(journa
     assert not {"DOI.png", "dates.png", "article-template.tex"} & set(sent["files"])
     tex = (out / "manuscript.tex").read_text()
     assert "{journal-name.png}" in tex and "{left-foot.png}" in tex and str(tmp_path) not in tex
-    with pymupdf.open(out / "manuscript.pdf") as doc:
-        assert len(doc[0].get_images()) == 4, "the journal's name, the logo and the bar above the title; the foot"
-        assert len(doc[len(doc) - 1].get_images()) == 1 or len(doc) == 1, "the foot, on every page"
+    doc = Document(out / "manuscript.pdf")
+    assert len(doc[0].obj.images) == 4, "the journal's name, the logo and the bar above the title; the foot"
+    assert len(doc[len(doc) - 1].obj.images) == 1 or len(doc) == 1, "the foot, on every page"
     text = text_of(out / "manuscript.pdf")
     assert "Adaptive sampling of made-up libraries" in text and "stand-in" not in text.lower()
     assert git(journal_paper, "status", "--porcelain") == "", "nothing was written in the paper"
@@ -539,7 +539,6 @@ def test_springer_template_renders_and_travels_with_bundle(journal_paper, tmp_pa
         assert words in text_of(out / "manuscript.pdf")
     assert formats.render("jcheminf-journal", tmp_path / "journal", say=quiet)["files"] == ["SI.pdf", "manuscript.pdf"]
     for pdf in (out / "manuscript.pdf", tmp_path / "journal" / "manuscript.pdf"):
-        with pymupdf.open(pdf) as document:
-            fonts = [span["font"] for block in document[0].get_text("dict")["blocks"]
-                     for line in block.get("lines", []) for span in line["spans"] if "314159" in span["text"]]
+        document = Document(pdf)
+        fonts = [span["font"] for span in document[0].spans if "314159" in span["text"]]
         assert fonts and all("bold" not in font.lower() for font in fonts), fonts

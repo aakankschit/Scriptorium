@@ -10,7 +10,7 @@ import os
 import shutil
 import subprocess
 
-import pymupdf
+from scriptorium.pdf import Document
 import pytest
 
 from conftest import CLI
@@ -32,15 +32,13 @@ def colours(doc, pages) -> dict:
     """Blue (added) and red (deleted) text spans on the given 1-based pages."""
     out = {"blue": 0, "red": 0}
     for pno in range(pages[0], pages[1] + 1):
-        for b in doc[pno - 1].get_text("dict")["blocks"]:
-            for ln in b.get("lines", []):
-                for s in ln["spans"]:
-                    c = s["color"]
-                    r, g, bl = c >> 16 & 255, c >> 8 & 255, c & 255
-                    if s["text"].strip() and bl > 150 and r < 90 and g < 90:
-                        out["blue"] += 1
-                    if s["text"].strip() and r > 150 and g < 90 and bl < 90:
-                        out["red"] += 1
+        for s in doc[pno - 1].spans:
+            c = s["color"]
+            r, g, bl = c >> 16 & 255, c >> 8 & 255, c & 255
+            if s["text"].strip() and bl > 150 and r < 90 and g < 90:
+                out["blue"] += 1
+            if s["text"].strip() and r > 150 and g < 90 and bl < 90:
+                out["red"] += 1
     return out
 
 
@@ -69,13 +67,13 @@ def test_send_twice_and_diff_each_coauthor(tmp_path, tools):
     reg = json.loads((paper / "reviews" / "sends.json").read_text())["sends"]
     s1 = reg[0]
     assert s1["names"] == {"JS": "John Smith", "JD": "Jane Doe"}, out
-    copy = pymupdf.open(paper / "reviews" / s1["dir"] / s1["pdf"])
+    copy = Document(paper / "reviews" / s1["dir"] / s1["pdf"])
     ms, si = s1["documents"]["manuscript"]["pages"], s1["documents"]["SI"]["pages"]
-    assert ms[0] == 1 and si[0] == ms[1] + 1 and si[1] == copy.page_count, "one PDF: manuscript, then SI"
-    assert "S1 Additional methods" in "".join(copy[p - 1].get_text() for p in range(si[0], si[1] + 1))
+    assert ms[0] == 1 and si[0] == ms[1] + 1 and si[1] == len(copy), "one PDF: manuscript, then SI"
+    assert "S1 Additional methods" in "".join(copy[p - 1].text for p in range(si[0], si[1] + 1))
     stamp = f"scriptorium build {s1['short']}"
-    assert stamp in copy[0].get_text() and stamp in copy[-1].get_text()
-    fonts = {f[3].split("+")[-1] for p in copy for f in p.get_fonts()}
+    assert stamp in copy[0].text and stamp in copy[-1].text
+    fonts = {span["font"].split("+")[-1] for p in copy for span in p.spans}
     assert "TeXGyreTermes-Regular" in fonts, f"the paper's own preamble survives the stamp: {fonts}"
     assert "rendering wrote files the commit does not have (figures/fig-example.pdf" in out, out
     assert git("tag", "-l") == f"sent/{s1['id']}"
@@ -91,14 +89,14 @@ def test_send_twice_and_diff_each_coauthor(tmp_path, tools):
     out = run([*CLI, "send", "--to", "JS"])
     s2 = json.loads((paper / "reviews" / "sends.json").read_text())["sends"][1]
     assert s2["diffs"]["JS"]["since"] == s1["id"], out
-    diff = pymupdf.open(paper / "reviews" / s2["dir"] / s2["diffs"]["JS"]["pdf"])
-    text = " ".join(" ".join(p.get_text() for p in diff).split())
+    diff = Document(paper / "reviews" / s2["dir"] / s2["diffs"]["JS"]["pdf"])
+    text = " ".join(" ".join(p.text for p in diff).split())
     assert "This sentence is new in the second version." in text and "The SI gained this sentence too." in text
-    n_ms = len(pymupdf.open(paper / "reviews" / s2["dir"] / s2["pdf"])) - (si[1] - si[0] + 1)
+    n_ms = len(Document(paper / "reviews" / s2["dir"] / s2["pdf"])) - (si[1] - si[0] + 1)
     assert colours(diff, [1, n_ms])["blue"] > 0, "the manuscript's addition is marked"
-    assert colours(diff, [n_ms + 1, diff.page_count])["blue"] > 0, "the SI's addition is marked"
-    assert f"Changes since {s1['id']}" in diff[0].get_text()
-    assert [t[1] for t in diff.get_toc() if t[0] == 1] == ["Manuscript", "Supporting Information"]
+    assert colours(diff, [n_ms + 1, len(diff)])["blue"] > 0, "the SI's addition is marked"
+    assert f"Changes since {s1['id']}" in diff[0].text
+    assert [t.title for t in diff.reader.outline if not isinstance(t, list)] == ["Manuscript", "Supporting Information"]
 
     status = run([*CLI, "status"])
     assert "first full draft" in status and "diffs for JS" in status

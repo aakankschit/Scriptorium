@@ -444,42 +444,24 @@ def baseline(ref: str, repo: Path, reviews_dir: Path, docs: list[Path], cache: P
 # PDFs: join, stamp, diff
 # ---------------------------------------------------------------------------
 
-def stamp_pages(doc, text: str) -> None:
-    """The build stamp, small, in the bottom-left corner of every page. Intake reads
-    it back to know which commit the reader saw."""
-    for page in doc:
-        page.insert_text((18, page.rect.height - 10), text, fontsize=5, fontname="helv", color=(0.3, 0.3, 0.3))
-
-
 def join_pdfs(parts: list[tuple[Path, str]], out: Path, stamp: str | None = None) -> list[list[int]]:
     """One PDF of `parts` in order, each a top-level bookmark over its own. Returns
     each part's [first, last] page (1-based)."""
-    import pymupdf
-    doc = pymupdf.open()
-    toc, tops, ranges = [], [], []
+    from pypdf import PdfReader, PdfWriter
+    from .pdf import draw_text, visible_box
+
+    doc = PdfWriter()
+    ranges = []
     for path, title in parts:
-        src = pymupdf.open(path)
-        start = doc.page_count
-        doc.insert_pdf(src)
-        sub = [e for e in src.get_toc(simple=True) if e[2] > 0]
-        if len(parts) > 1:
-            tops.append([1, title, start + 1])
-            toc += [[1, title, start + 1]] + [[lvl + 1, t, p + start] for lvl, t, p in sub]
-        else:
-            toc += sub
-        ranges.append([start + 1, doc.page_count])
-        src.close()
-    for attempt in (toc, tops):
-        try:
-            doc.set_toc(attempt)
-            break
-        except (ValueError, RuntimeError):
-            continue
+        start = len(doc.pages)
+        doc.append(PdfReader(path), outline_item=title if len(parts) > 1 else None)
+        ranges.append([start + 1, len(doc.pages)])
     if stamp:
-        stamp_pages(doc, stamp)
+        for page in doc.pages:
+            draw_text(page, (18, visible_box(page).height - 10), stamp, 5, (0.3, 0.3, 0.3))
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".tmp")
-    doc.save(tmp, garbage=3, deflate=True)
+    doc.write(tmp)
     doc.close()
     os.replace(tmp, out)
     return ranges
@@ -487,11 +469,10 @@ def join_pdfs(parts: list[tuple[Path, str]], out: Path, stamp: str | None = None
 
 def put_legend(page, text: str) -> None:
     """A line of explanation across the top margin of the first page."""
-    import pymupdf
-    words = [w for w in page.get_text("words") if 0.06 * page.rect.height < w[1] < 0.94 * page.rect.height]
+    from .pdf import Rect
+    words = [w for w in page.words if 0.06 * page.rect.height < w[1] < 0.94 * page.rect.height]
     left = min((w[0] for w in words), default=0.12 * page.rect.width)
-    page.insert_textbox(pymupdf.Rect(left, 14, page.rect.width - left, 40), text, fontsize=6.5,
-                        fontname="helv", color=(0.3, 0.3, 0.3))
+    page.textbox(Rect(left, 14, page.rect.width - left, 40), text, size=6.5, color=(0.3, 0.3, 0.3))
 
 
 def build_diff(old: dict[str, Path], new: dict[str, tuple[Path, Path]], out: Path, work: Path, titles: dict[str, str],
@@ -694,11 +675,10 @@ def send_version(a, *, omit_diff=(), report=print, preview_token=None, render_in
             counts = build_diff(b["texs"], {stem: (r[0], r[0].parent) for stem, r in rendered.items()}, first,
                                 work, titles, engine=engine, lineno=True,
                                 stamp=f"scriptorium build {build} {day} diff from {prev['short']} for {', '.join(inis)}")
-            import pymupdf
-            doc = pymupdf.open(first)
+            from .pdf import Document
+            doc = Document(first)
             put_legend(doc[0], DIFF_LEGEND.format(base=f"{prev_id} ({prev['short']})", who="you last"))
-            doc.save(str(first) + ".tmp", garbage=3, deflate=True)
-            doc.close()
+            doc.save(str(first) + ".tmp")
             os.replace(str(first) + ".tmp", first)
             for e in counts["tex_errors"][:3]:
                 report(f"  TeX: {e}")

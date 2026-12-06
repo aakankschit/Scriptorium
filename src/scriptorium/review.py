@@ -71,13 +71,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
-try:
-    import pymupdf
-    from rapidfuzz import fuzz, process
-except ImportError:
-    sys.exit("scriptorium's review commands need PyMuPDF and RapidFuzz: reinstall scriptorium, "
-             "or `pip install pymupdf rapidfuzz numpy`.")
+from pypdf.errors import PdfReadError
+from pypdfium2 import PdfiumError
+from rapidfuzz import fuzz, process
 
+from .pdf import Document, Rect, bounds, text_width
 from . import __version__ as VERSION
 from . import ledger as L
 from . import sends, texdiff
@@ -202,7 +200,7 @@ def build_index(files: list[Path], reader) -> list[Src]:
 
 @dataclass
 class Word:
-    rect: pymupdf.Rect
+    rect: Rect
     text: str
     block: int
     line: int
@@ -224,21 +222,16 @@ def is_struck_red(color: int) -> bool:
 def diff_mode(doc) -> bool:
     """latexdiff output: a meaningful share of red text beside blue text."""
     red = blue = total = 0
-    for page in list(doc)[: min(len(doc), 8)]:
-        for b in page.get_text("dict")["blocks"]:
-            for ln in b.get("lines", []):
-                for s in ln["spans"]:
-                    n = len(s["text"].strip())
-                    total += n
-                    c = s["color"]
-                    if is_struck_red(c):
-                        red += n
-                    elif (c & 255) > 150 and ((c >> 16) & 255) < 90:
-                        blue += n
+    for page in doc[:8]:
+        for span in page.spans:
+            n = len(span["text"].strip())
+            total += n
+            color = span["color"]
+            if is_struck_red(color):
+                red += n
+            elif (color & 255) > 150 and ((color >> 16) & 255) < 90:
+                blue += n
     return total > 0 and red / total > 0.005 and blue / total > 0.005
-
-
-FLAGS = pymupdf.TEXT_DEHYPHENATE | pymupdf.TEXT_MEDIABOX_CLIP
 
 
 def furniture_key(text: str, y: float) -> tuple[str, int]:
@@ -251,7 +244,7 @@ def page_furniture(doc) -> set[tuple[str, int]]:
     for page in doc:
         H = page.rect.height
         lines: dict[tuple[int, int], list] = {}
-        for x0, y0, x1, y1, w, bno, lno, _ in page.get_text("words", flags=FLAGS):
+        for x0, y0, x1, y1, w, bno, lno, _ in page.words:
             if y1 < 0.11 * H or y0 > 0.9 * H:
                 lines.setdefault((bno, lno), []).append((y0, w))
         for ws in lines.values():
@@ -261,22 +254,15 @@ def page_furniture(doc) -> set[tuple[str, int]]:
 
 
 def read_page(page, diff: bool, furniture: set | None = None) -> Page:
-    flags = FLAGS
-    red: list[pymupdf.Rect] = []
-    if diff:
-        for b in page.get_text("dict", flags=flags)["blocks"]:
-            for ln in b.get("lines", []):
-                for s in ln["spans"]:
-                    if is_struck_red(s["color"]) and s["text"].strip():
-                        red.append(pymupdf.Rect(s["bbox"]))
+    red = colour_rects(page, is_struck_red) if diff else []
     words: list[Word] = []
-    for x0, y0, x1, y1, w, bno, lno, _ in page.get_text("words", flags=flags):
+    for x0, y0, x1, y1, w, bno, lno, _ in page.words:
         w = re.sub(r":{2,}", " ", w).strip()  # latexdiff's wavy underline, extracted as colons
         if not w:
             continue
-        r = pymupdf.Rect(x0, y0, x1, y1)
-        centre = pymupdf.Point((x0 + x1) / 2, (y0 + y1) / 2)
-        words.append(Word(r, w, bno, lno, deleted=any(centre in rr for rr in red)))
+        r = Rect(x0, y0, x1, y1)
+        centre = ((x0 + x1) / 2, (y0 + y1) / 2)
+        words.append(Word(r, w, bno, lno, deleted=any(rr.covers(centre) for rr in red)))
     width = page.rect.width
     skip: set[int] = set()
     if furniture:
@@ -311,7 +297,7 @@ def read_page(page, diff: bool, furniture: set | None = None) -> Page:
     return Page(words, stream, sentences)
 
 
-def words_in(page: Page, rects: list[pymupdf.Rect]) -> list[int]:
+def words_in(page: Page, rects: list[Rect]) -> list[int]:
     """Words under a highlight. Highlights are often thinner than a word's box, so
     test horizontal cover and whether the mark crosses the word's middle."""
     hit = []
@@ -505,20 +491,12 @@ def pdf_date(s: str | None) -> str | None:
     return f"{y}-{mo}-{d}" + (f"T{h}:{mi or '00'}" if h else "")
 
 
-def quads_of(a) -> list[pymupdf.Rect]:
-    v = a.vertices or []
-    out = []
-    for i in range(0, len(v) - 3, 4):
-        out.append(pymupdf.Quad(v[i], v[i + 1], v[i + 2], v[i + 3]).rect)
-    return out or [a.rect]
-
-
 @dataclass
 class Raw:
     xref: int
     page: int
     type: str
-    rect: pymupdf.Rect
+    rect: Rect
     quads: list
     content: str
     author: str
@@ -533,20 +511,14 @@ class Raw:
 def read_annotations(doc, author: str | None) -> list[Raw]:
     raws: list[Raw] = []
     for page in doc:
-        for a in page.annots():
-            t = a.type[1]
-            if t in SKIP:
-                continue
-            info = a.info or {}
-            who = (info.get("title") or "").strip()
+        for a in page.annotations:
+            t = a.string("/Subtype").lstrip("/")
+            who = a.string("/T").strip()
             if author and who and who != author:
                 continue
-            irt = doc.xref_get_key(a.xref, "IRT")
-            irt_x = int(irt[1].split()[0]) if irt[0] == "xref" else None
-            raws.append(Raw(a.xref, page.number, t, pymupdf.Rect(a.rect),
-                            quads_of(a) if t in MARKUP else [pymupdf.Rect(a.rect)],
-                            (info.get("content") or "").strip(), who,
-                            pdf_date(info.get("modDate") or info.get("creationDate")), irt_x))
+            raws.append(Raw(a.xref, page.number, t, a.rect, a.quads,
+                            a.string("/Contents").strip(), who,
+                            pdf_date(a.string("/M") or a.string("/CreationDate")), a.parent))
     by_x = {r.xref: r for r in raws}
     top = []
     for r in raws:
@@ -616,25 +588,11 @@ def crop(doc, c: dict, raw: Raw, word_rects: list, out: Path, zoom: float = 2.5)
     if y1 - y0 < 110:
         pad = (110 - (y1 - y0)) / 2
         y0, y1 = max(0, y0 - pad), min(H, y1 + pad)
-    clip = pymupdf.Rect(18, y0, W - 18, y1) & page.rect
-    box = pymupdf.Rect(marks[0])
-    for r in marks[1:]:
-        box |= r
-    box = box + (-2, -2, 2, 2)
-    added = [page.add_rect_annot(box)]
+    clip = Rect(18, y0, W - 18, y1) & page.rect
+    outlines = [bounds(marks).padded(2)]
     if raw.type in POINT and not (raw.rect & page.rect).is_empty:
-        added.append(page.add_rect_annot(pymupdf.Rect(raw.rect) + (-1, -1, 1, 1)))
-    for a in added:
-        a.set_colors(stroke=(0.85, 0.1, 0.1))
-        a.set_border(width=1.4)
-        a.update()
-    try:
-        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip)
-        pix.save(out)
-        return [pix.width, pix.height]
-    finally:
-        for a in added:
-            page.delete_annot(a)
+        outlines.append(raw.rect.padded(1))
+    return page.crop(clip, outlines, zoom, out)
 
 
 GDOC_URL = re.compile(r"https://docs\.google\.com/document/d/([\w-]+)")
@@ -766,7 +724,7 @@ def commit_known(commit: str) -> bool:
 def pdf_build(doc) -> str | None:
     if not len(doc):
         return None
-    stamp = re.search(r"(?:scriptorium|manuscript-kit) build ([0-9a-f]{7,40}(?:\+dirty)?)", doc[0].get_text())
+    stamp = re.search(r"(?:scriptorium|manuscript-kit) build ([0-9a-f]{7,40}(?:\+dirty)?)", doc[0].text)
     return stamp.group(1) if stamp else None
 
 
@@ -779,7 +737,7 @@ def build_version(build: str | None) -> tuple[str | None, bool, bool]:
 
 
 def intake_pdf(a, pdf: Path) -> int:
-    doc = pymupdf.open(pdf)
+    doc = Document(pdf)
     diff = diff_mode(doc) if a.diff == "auto" else a.diff == "on"
     if not a.commit:
         sha, dirty, known = build_version(pdf_build(doc))
@@ -1099,14 +1057,12 @@ def inspect_sources(paths: list[Path], reviews_dir: Path, root: Path | None = No
     if source == "pdf":
         pdf = paths[0]
         try:
-            with pymupdf.open(pdf) as doc:
-                if doc.needs_pass:
-                    raise SystemExit(f"error: unlock {pdf.name} before importing it")
-                if not doc.is_pdf:
-                    raise SystemExit(f"error: {pdf.name} is not a PDF")
-                pages, diff_pdf, build = len(doc), diff_mode(doc), pdf_build(doc)
-                raws = read_annotations(doc, None)
-        except pymupdf.FileDataError as e:
+            doc = Document(pdf)
+            if doc.reader.is_encrypted and not doc.reader.decrypt(""):
+                raise SystemExit(f"error: unlock {pdf.name} before importing it")
+            pages, diff_pdf, build = len(doc), diff_mode(doc), pdf_build(doc)
+            raws = read_annotations(doc, None)
+        except (PdfReadError, PdfiumError, ValueError, OSError) as e:
             raise SystemExit(f"error: could not read {pdf.name} as a PDF ({e})")
         authors = [r.author for r in raws if r.author]
         dates = [r.created for r in raws if r.created]
@@ -1282,7 +1238,7 @@ def cmd_reply_pdf(a) -> int:
 
 
 def write_reply_pdf(rd: Path, data: dict, author: str) -> list[str]:
-    doc = pymupdf.open(rd / data["round"]["pdf"])
+    doc = Document(rd / data["round"]["pdf"])
     replied = 0
     missing = []
     for c in data["comments"]:
@@ -1290,30 +1246,22 @@ def write_reply_pdf(rd: Path, data: dict, author: str) -> list[str]:
             missing.append(c["id"])
             continue
         page = doc[c["page"] - 1]
-        xref = c.get("xref")
-        if xref not in {an.xref for an in page.annots()}:
-            # older ledgers carry no xref: find the annotation by its rectangle
-            xref = next((an.xref for an in page.annots()
-                         if c.get("rect") and all(abs(u - v) <= 1.0 for u, v in zip(an.rect, c["rect"]))), None)
-        if xref is None:
+        annot = next((a for a in page.annotations if a.xref == c.get("xref")), None)
+        if annot is None and c.get("rect"):
+            annot = next((a for a in page.annotations
+                          if all(abs(u - v) <= 1 for u, v in zip(a.rect, c["rect"]))), None)
+        if annot is None:
             missing.append(c["id"])
             continue
-        annot = page.load_annot(xref)
-        body = (annot.info or {}).get("content") or ""
-        if not body.startswith(f"[{c['id']}]"):
-            annot.set_info(content=f"[{c['id']}] {body}".strip())
-            annot.update()
         text = c["status"] + (f": {c['response']}" if c.get("response") else "") + L.diff_ref(c, data)
-        r = annot.rect & page.rect if not (annot.rect & page.rect).is_empty else pymupdf.Rect(page.rect.x1 - 30, 20, page.rect.x1 - 10, 40)
-        reply = page.add_text_annot(pymupdf.Point(min(r.x1, page.rect.x1 - 24), max(r.y0, 4)), text, icon="Comment")
-        reply.set_info(title=author, content=text)
-        reply.update()
-        doc.xref_set_key(reply.xref, "IRT", f"{xref} 0 R")
-        doc.xref_set_key(reply.xref, "RT", "/R")
+        r = annot.rect & page.rect
+        if r.is_empty:
+            r = Rect(page.rect.x1 - 30, 20, page.rect.x1 - 10, 40)
+        point = (min(r.x1, page.rect.x1 - 24), max(r.y0, 4))
+        page.reply(annot, f"[{c['id']}]", point, text, author)
         replied += 1
     out = rd / "replied.pdf"
-    doc.save(out, garbage=3, deflate=True)
-    doc.close()
+    doc.save(out)
     print(f"{data['round']['prefix']}: {replied} comments numbered and answered -> {out}")
     if missing:
         print(f"  not found in the PDF: {', '.join(missing)}")
@@ -1336,9 +1284,8 @@ def git_out(*args: str, cwd: Path | None = None) -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def colour_rects(page, test) -> list[pymupdf.Rect]:
-    return [pymupdf.Rect(s["bbox"]) for b in page.get_text("dict", flags=FLAGS)["blocks"]
-            for ln in b.get("lines", []) for s in ln["spans"] if s["text"].strip() and test(s["color"])]
+def colour_rects(page, test) -> list[Rect]:
+    return [s["bbox"] for s in page.spans if test(s["color"])]
 
 
 def is_added_blue(color: int) -> bool:
@@ -1349,7 +1296,7 @@ def is_added_blue(color: int) -> bool:
 def margin_numbers(page) -> list[tuple[float, int]]:
     """lineno's numbers: small digits wholly left of the text block (superscript
     citation numbers are small too, but sit inside it). (y centre, number)."""
-    spans = [s for b in page.get_text("dict", flags=FLAGS)["blocks"] for ln in b.get("lines", []) for s in ln["spans"]]
+    spans = page.spans
     body = sorted(s["size"] for s in spans if len(s["text"].strip()) > 3)
     if not body:
         return []
@@ -1365,7 +1312,7 @@ class DiffText:
     three streams: as now (no red), as reviewed (no blue), and only red."""
 
     def __init__(self, doc):
-        self.words: list[tuple[int, pymupdf.Rect, str, str]] = []  # page, rect, folded text, kind
+        self.words: list[tuple[int, Rect, str, str]] = []  # page, rect, folded text, kind
         self.numbers: list[list[tuple[float, int]]] = []
         self.right: list[float] = []
         self.left: list[float] = []
@@ -1381,8 +1328,8 @@ class DiffText:
                     any(abs((w.rect.y0 + w.rect.y1) / 2 - y) < 1 for y, _ in numbers)
                 if not t or is_number:
                     continue
-                c = pymupdf.Point((w.rect.x0 + w.rect.x1) / 2, (w.rect.y0 + w.rect.y1) / 2)
-                kind = "del" if any(c in r for r in red) else "add" if any(c in r for r in blue) else "same"
+                c = ((w.rect.x0 + w.rect.x1) / 2, (w.rect.y0 + w.rect.y1) / 2)
+                kind = "del" if any(r.covers(c) for r in red) else "add" if any(r.covers(c) for r in blue) else "same"
                 self.words.append((page.number, w.rect, t, kind))
             H = page.rect.height
             body = [pg.words[i].rect for i in pg.stream if 0.06 * H < pg.words[i].rect.y0 < 0.94 * H]
@@ -1514,7 +1461,7 @@ def mark_diff(plain: Path, datas: list[dict], out: Path, base_label: str) -> lis
     as the reviewer read it), record where in `c["diff"]`, and write the diff to
     `out` with every ID in the right margin beside its line, coloured by status.
     Returns (located, missing) for each round."""
-    doc = pymupdf.open(plain)
+    doc = Document(plain)
     dt = DiffText(doc)
     results, located_all = [], []
     for data in datas:
@@ -1556,18 +1503,17 @@ def mark_diff(plain: Path, datas: list[dict], out: Path, base_label: str) -> lis
         x = x0
         for c in cs:
             label = c["id"]
-            wdt = pymupdf.get_text_length(label, fontname="helv", fontsize=6.5)
+            wdt = text_width(label, 6.5)
             if x > x0 and x + wdt > page.rect.width - 4:
                 x, y = x0, y + 7.5
-            page.insert_text((x, y + 2.3), label, fontsize=6.5, fontname="helv",
+            page.label((x, y + 2.3), label, 6.5,
                              color=STATUS_RGB.get(c["status"], STATUS_RGB["open"]))
             x += wdt + 3
     first = doc[0]
-    first.insert_textbox(pymupdf.Rect(dt.left[0], 14, first.rect.width - dt.left[0], 40),
-                         LEGEND.format(base=base_label), fontsize=6.5, fontname="helv", color=(0.3, 0.3, 0.3))
+    first.textbox(Rect(dt.left[0], 14, first.rect.width - dt.left[0], 40),
+                         LEGEND.format(base=base_label), size=6.5, color=(0.3, 0.3, 0.3))
     out.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(out) + ".tmp", garbage=3, deflate=True)
-    doc.close()
+    doc.save(str(out) + ".tmp")
     os.replace(str(out) + ".tmp", out)
     return results
 
@@ -1659,12 +1605,11 @@ def cmd_diff(a) -> int:
             print(f"nothing has changed since {b['id'] if b else old[:10]}: the text is the same as the current commit's")
             return 0
     p = plain_diff(base, repo, cfg, root, docs, reviews_dir, lineno=not a.no_lineno, rebuild=a.rebuild)
-    doc = pymupdf.open(p["pdf"])
+    doc = Document(p["pdf"])
     sends.put_legend(doc[0], sends.DIFF_LEGEND.format(base=p["label"], who=f"{a.for_.upper()} last"
                                                       if a.for_ else "you"))
     out.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(out) + ".tmp", garbage=3, deflate=True)
-    doc.close()
+    doc.save(str(out) + ".tmp")
     os.replace(str(out) + ".tmp", out)
     print(f"diff since {p['label']} -> {os.path.relpath(out)}")
     if p["dirty"]:

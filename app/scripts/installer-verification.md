@@ -1,6 +1,10 @@
 # Scriptorium installer verification
 
-## Scriptorium 0.4.0 on Apple silicon
+## Apple silicon PDF backend replacement
+
+The rebuilt DMG is 523,944,708 bytes (SHA-256 `4f44033c1c25f8d9d776fe7f0409f45140805b18e977129f34f4ecc48e139187`), 75,047,705 bytes smaller than the previous 0.4.0 image. The toolchain stages 51 Python distributions including Scriptorium and its Google extra. The installed-resource check verifies that both replacement libraries are present and rejects any distribution from the former PDF stack. [PDF backend and licence inventory](../../research/blueprints/pdf.md)
+
+## Previous Scriptorium 0.4.0 image on Apple silicon
 
 The DMG is 598,992,413 bytes. Its SHA-256 is `db0c22046a58d1fea1445542b14932ae0d2ad63a5376a8def639b1270d374953`. The image checksum, deep strict signature check and installed-resource checks passed on a private mounted copy.
 
@@ -61,7 +65,7 @@ Decimal MB. Installed sizes are allocated bytes from `du -sk` on the staging tre
 | uv | 28.9 | 28.9 | 12.3 | 12.3 |
 | Prepared TinyTeX | 303.2 | 303.2 | 113.8 | 113.8 |
 
-Removing Intel Quarto, retaining only `drive.v3.json`, and removing pip, selected test trees and interpreter entry points reduced the installed footprint. Precompiling Python added compressed bytes. A separate install of the same Scriptorium wheel with `pymupdf<2`, the other frozen constraints, and the same trimming selected 1.28.2. Python measured 266.7 MB installed and 75.9 MB compressed, saving approximately 151 MB and 63 MB respectively. The production payload still contains PyMuPDF 2.0.
+Removing Intel Quarto, retaining only `drive.v3.json`, and removing pip, selected test trees and interpreter entry points reduced the installed footprint. Precompiling Python added compressed bytes. These figures describe the original installer. The PDF backend now uses pypdf and PDFium.
 
 ## Isolated macOS checks
 
@@ -95,4 +99,4 @@ CI and release call the same workflow. Independent build runners cache upstream 
 
 Actionlint 1.7.12 and PowerShell's parser passed locally. The Windows archive contents, TinyTeX's batch launcher and tlperl, and the Windows uv licence generator were checked on this Mac. The Windows uv binary lacks an embedded cargo-auditable section, so its notices cover the pinned Cargo.lock, including optional and development crates. macOS has an embedded inventory. TeX package documentation licences and READMEs are taken from the corresponding dated archives and checked against installed tlpdb hashes.
 
-**Hosted-runner verification is pending an authorized push.** Windows still needs a native fetch and tlmgr run, an NSIS size measurement, install and uninstall checks, and clean Bash, Perl, backend, render and UI runs. The hosted macOS job also awaits execution. The fully integrated app's selection of the toolchain from a normal login environment depends on the other workers' changes. The generated macOS notices occupy 2,617,861 bytes, cover 57 installed Python distributions, and incorporate notices from the added TeX packages’ documentation archives. The publisher still needs to fulfill the corresponding-source offer and review the flagged PyMuPDF AGPL/commercial terms and the missing licence file in the typst-gather 0.1.2 upstream tag before distribution.
+**Hosted-runner verification is pending an authorized push.** Windows still needs a native fetch and tlmgr run, an NSIS size measurement, install and uninstall checks, and clean Bash, Perl, backend, render and UI runs. The hosted macOS job also awaits execution. The fully integrated app's selection of the toolchain from a normal login environment depends on the other workers' changes. The generated macOS notices occupy 2,617,861 bytes, cover 57 installed Python distributions, and incorporate notices from the added TeX packages’ documentation archives. The publisher still needs to fulfill the corresponding-source offer and review the missing licence file in the typst-gather 0.1.2 upstream tag before distribution.

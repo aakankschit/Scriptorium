@@ -237,7 +237,7 @@ def diff(ref: str, reviews_dir: Path, *, render_in: Path | None = None, rebuild:
     one is given, so the paper's own .tex and PDF are left alone. The ledger is read
     again once the render is done, so answers written meanwhile are kept. Returns
     the round's state."""
-    from . import review   # PyMuPDF and RapidFuzz: only when there is a PDF to read or write
+    from . import review
     lock = lock or contextlib.nullcontext()
     with lock:
         p = R.Paper(reviews_dir, root)

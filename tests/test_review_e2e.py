@@ -25,6 +25,9 @@ from pathlib import Path
 import pytest
 
 from conftest import CLI, FIXTURE, TESTS
+from pdfkit import highlight
+from pypdf import PdfReader
+from scriptorium.pdf import Document
 
 pytestmark = pytest.mark.e2e
 failures: list[str] = []
@@ -73,7 +76,7 @@ def test_review_round(kernel_python, e2e_env):
                 ["git", "config", "user.name", "Test"], ["git", "add", "-A"], ["git", "commit", "-qm", "draft 1"]):
         run(cmd, paper)
     sha = run(["git", "rev-parse", "--short=10", "HEAD"], paper).stdout.strip()
-    run([*CLI, "send", "--to", "AR"], paper)
+    run([*CLI, "send", "--to", "AL"], paper)
     sent = json.loads((paper / "reviews" / "sends.json").read_text())["sends"]
     folder = paper / "reviews" / sent[0]["dir"]
     copies = list(folder.glob("*.pdf"))
@@ -102,14 +105,14 @@ def test_review_round(kernel_python, e2e_env):
     root_qmd.write_text(root_qmd.read_text().replace("  The advantage grows as the recovery window widens.\n", ""))
 
     print("intake")
-    out = run(rev + ["intake", ann, "--reviewer", "Ada Reviewer"], paper).stdout
+    out = run(rev + ["intake", ann, "--reviewer", "Ada Lovelace"], paper).stdout
     expect(f"stamped build {sha}" in out, "intake read the stamp and anchored against that commit")
-    rd = next((paper / "reviews").glob("*_reviewer/comments.json"), None) or next((paper / "reviews").glob("*/comments.json"))
+    rd = next((paper / "reviews").glob("*_lovelace/comments.json"), None) or next((paper / "reviews").glob("*/comments.json"))
     data = json.loads(rd.read_text())
     cs = data["comments"]
-    expect(data["round"]["prefix"] == "AR1", f"round prefix AR1 (got {data['round']['prefix']})")
+    expect(data["round"]["prefix"] == "AL1", f"round prefix AL1 (got {data['round']['prefix']})")
     expect(len(cs) == 7, f"7 comments, the reply folded in and the stray click dropped (got {len(cs)})")
-    expect([c["id"] for c in cs] == [f"AR1.0{i}" for i in range(1, 8)], "IDs AR1.01 to AR1.07 in page order")
+    expect([c["id"] for c in cs] == [f"AL1.0{i}" for i in range(1, 8)], "IDs AL1.01 to AL1.07 in page order")
     for w in want:
         c = next((c for c in cs if c["comment"].startswith(w["comment"])), None)
         if c is None:
@@ -145,10 +148,10 @@ def test_review_round(kernel_python, e2e_env):
     groups = run(led + ["groups"], paper).stdout
     expect("_methods.qmd" in groups, "groups lists open comments by paragraph")
     md = (rd.parent / "comments.md").read_text()
-    expect("AR1.01" in md and "applied" in md, "comments.md regenerated after each change")
+    expect("AL1.01" in md and "applied" in md, "comments.md regenerated after each change")
 
     print("diff against the version sent")
-    out = run(rev + ["diff", "AR1"], paper).stdout
+    out = run(rev + ["diff", "AL1"], paper).stdout
     print("  " + out.strip().replace("\n", "\n  "))
     expect("kept when it was sent" in out, "the baseline is the .tex send kept")
     expect((rd.parent / "diff.pdf").exists(), "diff.pdf built")
@@ -162,20 +165,20 @@ def test_review_round(kernel_python, e2e_env):
            f"the reworded sentence is found as it reads now, with a line number ({warm.get('diff')})")
     cut = next(c for c in live if c["comment"].startswith("By how much"))
     expect((cut.get("diff") or {}).get("view") == "removed", f"the deleted abstract sentence is found struck ({cut.get('diff')})")
-    marks = json.loads(run([py, "-c",
-                            "import pymupdf,sys,json; d=pymupdf.open(sys.argv[1]); out={'red':0,'blue':0,'ids':[]}\n"
-                            "for p in d:\n"
-                            "  for b in p.get_text('dict')['blocks']:\n"
-                            "    for l in b.get('lines',[]):\n"
-                            "      for s in l['spans']:\n"
-                            "        c=s['color']; r,g,bl=c>>16&255,c>>8&255,c&255\n"
-                            "        if r>150 and g<90 and bl<90 and s['text'].strip(): out['red']+=1\n"
-                            "        if bl>150 and r<90 and g<90 and s['text'].strip(): out['blue']+=1\n"
-                            "        if s['text'].startswith('AR1.'): out['ids'].append(s['text'])\n"
-                            "print(json.dumps(out))", rd.parent / "diff.pdf"], paper).stdout)
+    spans = [s for p in Document(rd.parent / "diff.pdf") for s in p.spans]
+    marks = {"red": 0, "blue": 0, "ids": []}
+    for span in spans:
+        color = span["color"]
+        red, green, blue = color >> 16 & 255, color >> 8 & 255, color & 255
+        if red > 150 and green < 90 and blue < 90:
+            marks["red"] += 1
+        if blue > 150 and red < 90 and green < 90:
+            marks["blue"] += 1
+        if span["text"].startswith("AL1."):
+            marks["ids"].append(span["text"])
     expect(marks["red"] > 0 and marks["blue"] > 0, f"deletions red and additions blue ({marks['red']}, {marks['blue']} spans)")
     expect(sorted(marks["ids"]) == sorted(c["id"] for c in live), f"each comment's ID in the margin ({marks['ids']})")
-    run(led + ["letter", "AR1"], paper)
+    run(led + ["letter", "AL1"], paper)
     letter = (rd.parent / "letter.md").read_text()
     expect("Added: up to 5% of the library." in letter and "Title and abstract" in letter,
            "response letter by section, with the responses")
@@ -184,30 +187,24 @@ def test_review_round(kernel_python, e2e_env):
     expect("removed text shown struck" in letter, "the letter says when the passage was cut")
 
     print("respond: the comment/response table")
-    out = run(rev + ["respond", "AR1", "--author", "The authors"], paper).stdout
+    out = run(rev + ["respond", "AL1", "--author", "The authors"], paper).stdout
     print("  " + out.strip().replace("\n", "\n  "))
     table = (rd.parent / "response.md").read_text()
     expect("| ID | p. | Section | Comment | Response | Status | Now at |" in table, "response.md has the table's columns")
     expect(f"diff p. {warm['diff']['page']}, l. {warm['diff']['line']}" in table and "(removed)" in table,
            "Now at gives each comment's page and line in the diff")
     expect("| Methods |" in table and "| Title and abstract |" in table, "each row names its section")
-    expect("reusing the diff built" in out, "respond reuses the diff `diff AR1` just built")
+    expect("reusing the diff built" in out, "respond reuses the diff `diff AL1` just built")
     docx = rd.parent / "response.docx"
     expect(docx.exists() and docx.stat().st_size > 5000, "and writes a Word copy")
 
     print("reply PDF")
-    run(rev + ["reply-pdf", "AR1", "--author", "The authors"], paper)
-    check = run([py, "-c",
-                 "import pymupdf,sys,json; d=pymupdf.open(sys.argv[1]); n=[]; r=0; cited=0\n"
-                 "for p in d:\n"
-                 "  for a in p.annots():\n"
-                 "    c=(a.info or {}).get('content') or ''\n"
-                 "    if c.startswith('[AR1.'): n.append(c[:8])\n"
-                 "    if d.xref_get_key(a.xref,'IRT')[0]=='xref' and (a.info or {}).get('title')=='The authors':\n"
-                 "      r+=1; cited+=('(diff p.' in c)\n"
-                 "print(json.dumps({'numbered': len(n), 'replies': r, 'cited': cited}))",
-                 rd.parent / "replied.pdf"], paper).stdout
-    res = json.loads(check)
+    run(rev + ["reply-pdf", "AL1", "--author", "The authors"], paper)
+    annotations = [ref.get_object() for page in PdfReader(rd.parent / "replied.pdf").pages
+                   for ref in page.annotations or []]
+    replies = [a for a in annotations if "/IRT" in a and a.get("/T") == "The authors"]
+    res = {"numbered": sum(str(a.get("/Contents", "")).startswith("[AL1.") for a in annotations),
+           "replies": len(replies), "cited": sum("(diff p." in a["/Contents"] for a in replies)}
     expect(res == {"numbered": 7, "replies": 7, "cited": 7}, f"replied.pdf: every comment numbered and answered, "
            f"each reply citing its diff page ({res})")
 
@@ -215,32 +212,26 @@ def test_review_round(kernel_python, e2e_env):
     for cmd in (["git", "add", "-A"], ["git", "commit", "-qm", "draft 2"]):
         run(cmd, paper)
     sha2 = run(["git", "rev-parse", "--short=10", "HEAD"], paper).stdout.strip()
-    expect("reusing" not in run(rev + ["diff", "AR1"], paper).stdout, "a new commit means a new diff (its stamp)")
+    expect("reusing" not in run(rev + ["diff", "AL1"], paper).stdout, "a new commit means a new diff (its stamp)")
     full2 = run(["git", "rev-parse", "HEAD"], paper).stdout.strip()
     expect((paper / ".scriptorium" / "tex" / full2 / "manuscript.tex").exists(),
            "a diff built from a commit keeps that .tex as the next round's baseline")
     ann2 = paper / "diff-annotated.pdf"
-    run([py, "-c",
-         "import pymupdf,sys; d=pymupdf.open(sys.argv[1])\n"
-         "for p in d:\n"
-         "  q=p.search_for('small random sample', quads=True)\n"
-         "  if q:\n"
-         "    a=p.add_highlight_annot(q); a.set_info(title='Ada Reviewer', content='Better. Say how small.'); a.update(); break\n"
-         "d.save(sys.argv[2])", rd.parent / "diff.pdf", ann2], paper)
-    out = run(rev + ["intake", ann2, "--reviewer", "Ada Reviewer"], paper).stdout
+    highlight(rd.parent / "diff.pdf", ann2, "small random sample", "Better. Say how small.", "Ada Lovelace")
+    out = run(rev + ["intake", ann2, "--reviewer", "Ada Lovelace"], paper).stdout
     expect(f"stamped build {sha2}" in out, "intake reads the diff PDF's stamp")
     r2 = json.loads(next(p for p in (paper / "reviews").glob("*/comments.json")
-                         if json.loads(p.read_text())["round"]["prefix"] == "AR2").read_text())
+                         if json.loads(p.read_text())["round"]["prefix"] == "AL2").read_text())
     c2 = r2["comments"]
     want_line = line_of(methods, "first scores a small random sample")
-    expect(len(c2) == 1 and (c2[0]["anchor"] or {}).get("line") == want_line and "AR1." not in c2[0]["context"],
-           f"AR2.01 anchored to _methods.qmd:{want_line}, margin IDs kept out of its text "
+    expect(len(c2) == 1 and (c2[0]["anchor"] or {}).get("line") == want_line and "AL1." not in c2[0]["context"],
+           f"AL2.01 anchored to _methods.qmd:{want_line}, margin IDs kept out of its text "
            f"(got {(c2[0]['anchor'] or {}).get('line') if c2 else None})")
 
     print("a round sent before .tex files were kept")
     kept = folder / "manuscript.tex"
     kept.rename(paper / "kept.tex.bak")
-    out = run(rev + ["diff", "AR1"], paper).stdout
+    out = run(rev + ["diff", "AL1"], paper).stdout
     expect("rendering it again" in out and (rd.parent / "diff.pdf").exists(),
            "with no kept .tex, the sent commit is rendered again in a worktree")
     wts = run(["git", "worktree", "list"], paper).stdout.strip().splitlines()
@@ -250,7 +241,7 @@ def test_review_round(kernel_python, e2e_env):
     methods.write_text("<!-- note -->\n" + methods.read_text())
     loc = run(rev + ["locate"], paper).stdout
     expect("anchor(s) changed" in loc and "moved" in loc, "locate follows the moved sentences")
-    stale = run(led + ["letter", "AR1"], paper).stderr
+    stale = run(led + ["letter", "AL1"], paper).stderr
     expect("sources changed after diff.pdf was built" in stale, "the letter warns when the diff is out of date")
 
     if not a.keep:

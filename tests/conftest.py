@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pymupdf
+import pdfkit
 import pytest
 
 import wordkit
@@ -171,20 +171,15 @@ def fake_tex(monkeypatch) -> list[dict]:
                        encoding="utf-8", newline="\n")
         out = repo / "_output"
         out.mkdir(exist_ok=True)
-        doc = pymupdf.open()
-        page = doc.new_page()
-        page.insert_textbox(pymupdf.Rect(72, 72, 540, 760), "\n".join(lines), fontsize=11, fontname="helv")
-        doc.set_toc([[1, lines[0].lstrip("# ").split(" {")[0], 1]])
-        doc.save(out / f"{root.stem}.pdf")
+        rows = [((72, 84 + i*15), line, 11, (0, 0, 0)) for i, line in enumerate(lines)]
+        pdfkit.paper(out / f"{root.stem}.pdf", rows, title=lines[0].lstrip("# ").split(" {")[0])
         return tex, "lualatex"
 
     def build(old, new, compile_dir, out_dir, engine="lualatex", stamp=None, lineno=True, name="diff"):
         builds.append({"old": Path(old).read_text(), "new": Path(new).read_text(), "old_path": Path(old),
                        "stamp": stamp, "name": name})
-        doc = pymupdf.open()
-        doc.new_page().insert_text((72, 72), f"diff {name}: {stamp}", fontsize=9)
         Path(out_dir).mkdir(parents=True, exist_ok=True)
-        doc.save(Path(out_dir) / f"{name}.pdf")
+        pdfkit.paper(Path(out_dir) / f"{name}.pdf", [((72, 72), f"diff {name}: {stamp}", 9, (0, 0, 0))])
         return {"added": 2, "deleted": 1, "tex_errors": []}
 
     def render_docx(repo, root, python=None):
@@ -207,13 +202,10 @@ def diffs(fake_tex, monkeypatch) -> list[dict]:
     def build(old, new, compile_dir, out_dir, engine="lualatex", stamp=None, lineno=True, name="diff"):
         before = set(Path(old).read_text().splitlines())
         lines = [ln for ln in Path(new).read_text().splitlines() if not ln.startswith("\\")]
-        doc = pymupdf.open()
-        page = doc.new_page()
-        page.insert_text((72, 40), f"{stamp}", fontsize=6)
-        for i, ln in enumerate(lines):
-            page.insert_text((72, 90 + 16 * i), ln, fontsize=10, color=(0, 0, 0) if ln in before else (0, 0, 1))
+        rows = [((72, 40), str(stamp), 6, (0, 0, 0))]
+        rows.extend(((72, 90 + 16*i), line, 10, (0, 0, int(line not in before))) for i, line in enumerate(lines))
         Path(out_dir).mkdir(parents=True, exist_ok=True)
-        doc.save(Path(out_dir) / f"{name}.pdf")
+        pdfkit.paper(Path(out_dir) / f"{name}.pdf", rows)
         built.append({"name": name, "stamp": stamp})
         return {"added": sum(ln not in before for ln in lines), "deleted": 0, "tex_errors": []}
 

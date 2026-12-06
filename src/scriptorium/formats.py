@@ -1878,9 +1878,9 @@ def pdf_engine(pdf: Path) -> str:
     """The LaTeX engine that made a PDF, as the PDF says of itself (pdflatex when it
     does not say)."""
     try:
-        import pymupdf
-        with pymupdf.open(pdf) as doc:
-            made_by = f"{(doc.metadata or {}).get('producer') or ''} {(doc.metadata or {}).get('creator') or ''}".lower()
+        from pypdf import PdfReader
+        meta = PdfReader(pdf).metadata or {}
+        made_by = f"{meta.get('/Producer', '')} {meta.get('/Creator', '')}".lower()
     except Exception:   # an unreadable PDF tells nothing: the default engine is tried
         return "pdflatex"
     return "lualatex" if "luatex" in made_by else "xelatex" if "xetex" in made_by or "xdvipdfmx" in made_by \

@@ -711,19 +711,16 @@ def diff_pdf(rev: str, reviews_dir: Path, *, render_in: Path | None = None, rebu
     if not p.can_diff():
         from .texdiff import MISSING_LATEXDIFF
         raise SystemExit(f"error: {MISSING_LATEXDIFF}")
-    from . import review   # PyMuPDF: only when there is a PDF to write
-    import pymupdf
+    from . import review
+    from .pdf import Document
     with reply.DIFF_LOCK:
         plain = review.plain_diff(base, p.repo, p.cfg, p.root, p.docs, p.reviews_dir, rebuild=rebuild,
                                   render_in=render_in)
         out = review.output_dir(p.repo) / f"diff-since-{review.safe_label(rev)}.pdf"
-        doc = pymupdf.open(plain["pdf"])
-        try:
-            sends.put_legend(doc[0], sends.DIFF_LEGEND.format(base=plain["label"], who="you"))
-            with lock:
-                out.parent.mkdir(parents=True, exist_ok=True)
-                doc.save(str(out) + ".tmp", garbage=3, deflate=True)
-                os.replace(str(out) + ".tmp", out)
-        finally:
-            doc.close()
+        doc = Document(plain["pdf"])
+        sends.put_legend(doc[0], sends.DIFF_LEGEND.format(base=plain["label"], who="you"))
+        with lock:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            doc.save(str(out) + ".tmp")
+            os.replace(str(out) + ".tmp", out)
     return {"pdf": str(out.resolve()), "label": plain["label"]}
