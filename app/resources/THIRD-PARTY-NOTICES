@@ -1,6 +1,6 @@
 Scriptorium toolchain redistribution notices
 
-PyMuPDF 2.0 is dual licensed under the GNU Affero General Public License, version 3 (AGPLv3), or an Artifex commercial licence. The installed wheel includes COPYING.
+PDF processing uses pypdf (BSD-3-Clause) and pypdfium2 (Apache-2.0 or BSD-3-Clause) with PDFium (BSD-3-Clause). PDFium's component notices accompany the installed wheel and appear in the generated notices.
 
 Written offer for corresponding source
 For at least three years from distribution of this installer and for as long as required by the applicable licence, Scriptorium offers anyone possessing this notice a complete machine-readable copy of the corresponding source for the GPL-covered components in this installer, including the build and installation scripts. Request it from the distributor who supplied the installer, identifying the Scriptorium version, platform and toolchainId in manifest.json. Electronic delivery is free. Physical distribution, if requested, costs at most the cost of conveying the source.

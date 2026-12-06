@@ -1,5 +1,6 @@
 """Verify the installed resource tree with its own interpreter on the native host."""
 import hashlib
+import importlib.metadata as metadata
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,10 @@ for path in root.rglob("*"):
 site = Path(sysconfig.get_path("purelib"))
 docs = site / "googleapiclient/discovery_cache/documents"
 assert [p.name for p in docs.glob("*.json")] == ["drive.v3.json"] and get_static_doc("drive", "v3")
+# Guard the actual release payload as well as the dependency lock.
+installed = {d.metadata["Name"].lower().replace("_", "-") for d in metadata.distributions()}
+assert {"pypdf", "pypdfium2"} <= installed
+assert not any(name.startswith("pymupdf") for name in installed), installed
 assert Path(scriptorium.__cached__).is_file()
 assert (site / "scriptorium/data/template/figures/.gitkeep").is_file()
 scripts = Path(sysconfig.get_path("scripts"))

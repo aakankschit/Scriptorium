@@ -22,6 +22,9 @@ with (stage / "THIRD-PARTY-NOTICES").open("w", encoding="utf-8", newline="\n") a
     section("Shipped builds", json.dumps(pins["platforms"][platform], indent=2))
     for wheel in sorted(metadata.distributions(), key=lambda d: d.metadata["Name"].lower()):
         terms = wheel.metadata.get("License-Expression") or wheel.metadata.get("License", "")
+        if not terms:
+            terms = " / ".join(c.split(" :: ")[-1] for c in wheel.metadata.get_all("Classifier", [])
+                               if c.startswith("License ::") and c.split(" :: ")[-1] != "OSI Approved")
         section(f"{wheel.metadata['Name']} {wheel.version}", terms.strip() or "See package notices below.")
     seen = {}
     for root in [stage / tool for tool in ("quarto", "git", "python", "uv")] + [tex]:
