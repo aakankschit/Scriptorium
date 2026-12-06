@@ -20,7 +20,12 @@ with (stage / "THIRD-PARTY-NOTICES").open("w", encoding="utf-8", newline="\n") a
 
     print((app / "resources/THIRD-PARTY-NOTICES").read_text(encoding="utf-8"), file=out)
     section("Shipped builds", json.dumps(pins["platforms"][platform], indent=2))
-    for wheel in sorted(metadata.distributions(), key=lambda d: d.metadata["Name"].lower()):
+    wheels = sorted(metadata.distributions(), key=lambda d: d.metadata["Name"].lower())
+    python_terms = f"{len(wheels)} distributions. certifi and pathspec use MPL-2.0."
+    if platform == "win32-x64":
+        python_terms += " NumPy includes GCC runtime code under GPL-3.0-or-later WITH GCC-exception-3.1."
+    section("Bundled Python distributions", python_terms)
+    for wheel in wheels:
         terms = wheel.metadata.get("License-Expression") or wheel.metadata.get("License", "")
         if not terms:
             terms = " / ".join(c.split(" :: ")[-1] for c in wheel.metadata.get_all("Classifier", [])

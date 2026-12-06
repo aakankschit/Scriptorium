@@ -10,6 +10,8 @@ The end-to-end tests skip themselves when Quarto, LaTeX, latexdiff, uv or a kern
 
 The paper template is `src/scriptorium/data/template/` (Copier, with `[[ ]]` and `[% %]` as its Jinja delimiters so Quarto's `{{< >}}` shortcodes pass through). Its questions are in `src/scriptorium/data/questions.yml`.
 
+Copier loads the extension in `packaging/jinja2-ansible-filters/`. Keep filters used by older template tags when adding or changing a filter, because Update Paper Template renders the old and new versions. Project installs with uv use the local source. For a wheel-only installation, supply both the Scriptorium wheel and the filter wheel from the same checkout.
+
 The desktop app's build steps, tests, and layout are below ([Build and run](#build-and-run), [Tests](#tests), [Layout](#layout)). The plugin has its own steps in [plugin/README.md](../plugin/README.md) (under *Develop*).
 
 ## Cutting a release

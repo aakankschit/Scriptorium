@@ -1,6 +1,7 @@
 """Verify the installed resource tree with its own interpreter on the native host."""
 import hashlib
 import importlib.metadata as metadata
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,17 @@ for path in root.rglob("*"):
     if path.is_symlink():
         assert path.resolve(strict=True).is_relative_to(root), path
 site = Path(sysconfig.get_path("purelib"))
+# The upstream wheel installs a package directory. Our wheel ships a single
+# module. Check the bytes against the checkout, including on a cached build.
+source = Path(__file__).resolve().parents[2] / "packaging/jinja2-ansible-filters"
+module = site / "jinja2_ansible_filters.py"
+assert not (site / "jinja2_ansible_filters").exists(), "Upstream Copier filter package in bundled Python"
+assert Path(importlib.util.find_spec("jinja2_ansible_filters").origin) == module
+assert module.read_bytes() == (source / module.name).read_bytes()
+filters, = metadata.distributions(name="jinja2-ansible-filters")
+assert filters.version == "1.3.2+scriptorium" and filters.metadata["License-Expression"] == "MIT"
+licence, = [f for f in filters.files if f.name == "LICENSE"]
+assert licence.locate().read_bytes() == (source / "LICENSE").read_bytes()
 docs = site / "googleapiclient/discovery_cache/documents"
 assert [p.name for p in docs.glob("*.json")] == ["drive.v3.json"] and get_static_doc("drive", "v3")
 # Guard the actual release payload as well as the dependency lock.

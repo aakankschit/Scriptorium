@@ -43,7 +43,7 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: app/vendor/${{ matrix.vendor }}
-          key: prepared-${{ matrix.vendor }}-${{ hashFiles('app/toolchain.json', 'app/scripts/*.mjs', 'app/scripts/*.py', 'app/resources/THIRD-PARTY-NOTICES', 'src/scriptorium/**', 'pyproject.toml', 'hatch_build.py', 'uv.lock') }}
+          key: prepared-${{ matrix.vendor }}-${{ hashFiles('app/toolchain.json', 'app/scripts/*.mjs', 'app/scripts/*.py', 'app/resources/THIRD-PARTY-NOTICES', 'src/scriptorium/**', 'packaging/jinja2-ansible-filters/**', 'pyproject.toml', 'hatch_build.py', 'uv.lock') }}
       - run: npm ci
         working-directory: app
       - run: npm run ${{ matrix.command }}
