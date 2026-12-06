@@ -2,7 +2,7 @@
 
 Download a bundled release, open its installer and start Scriptorium. See the platform and first-launch notes in [Download and install](../README.md#download-and-install).
 
-The Apple silicon download is about 599 MB. Allow about 2.1 GB installed (1.8 GB for the app and 0.32 GB for unpacked TeX), plus space for your papers and their environments.
+The macOS download is about 521 MB and the Windows installer about 675 MB. Allow about 2 GB once installed (the app plus its unpacked LaTeX), plus space for your papers and their environments.
 
 ## What comes with the app
 
@@ -21,11 +21,23 @@ The Apple silicon download is about 599 MB. Allow about 2.1 GB installed (1.8 GB
 - **New Paper…** creates a paper with an example figure. The default Python 3.13 environment uses the included interpreter. Building the environment downloads the paper’s Python packages. Selecting another Python version may download that interpreter too.
 - **Open Paper…** opens an existing paper. Its Python environment appears in the status bar.
 
-If Gatekeeper blocks the first launch on macOS, look for **Open Anyway** in **System Settings › Privacy & Security**. If PDFs or the backend still fail after **Open Anyway**, quit Scriptorium and run the following command once for the copy you downloaded from the official release. Reopen Scriptorium afterward. This workaround still awaits a supervised test on a downloaded copy.
+### The security warning
 
-```sh
-xattr -dr com.apple.quarantine /Applications/Scriptorium.app
-```
+Scriptorium is free software and is not signed with a paid Apple or Microsoft certificate, so your computer warns you the first time.
+
+**macOS**
+
+1. Open Scriptorium. When macOS says it cannot check the app, choose **Done**.
+2. Open **System Settings › Privacy & Security**, scroll down and choose **Open Anyway**, then confirm.
+3. If previews or PDFs still fail, quit Scriptorium, open **Terminal**, paste this line once and press Return, then open Scriptorium again:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Scriptorium.app
+   ```
+
+**Windows**
+
+If SmartScreen says it protected your PC, choose **More info › Run anyway**.
 
 ## Use your own tools
 
@@ -57,7 +69,7 @@ curl -fsSL https://claude.ai/install.sh | bash  # or brew install --cask claude-
 
 **Windows**
 
-The bundled Windows build includes Git Bash for Claude Code. Native verification is pending. For a standalone Claude Code installation, follow the maker’s setup instructions. [Git for Windows](https://git-scm.com/downloads/win)
+The Windows build includes the Git Bash that Claude Code needs. For a standalone Claude Code installation, follow the maker’s setup instructions. [Git for Windows](https://git-scm.com/downloads/win)
 
 ```powershell
 irm https://claude.ai/install.ps1 | iex

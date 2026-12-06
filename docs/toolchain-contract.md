@@ -30,7 +30,7 @@ The app expands TinyTeX.tar.gz under `~/Library/Application Support/Scriptorium`
 
 `SCRIPTORIUM_TEX_BIN` selects the TeX binaries for the backend and Quarto. Only app-managed TeX receives `SCRIPTORIUM_TEX_OWNED=1`, which allows automatic package repair. An explicit TeX selection leaves package management to its owner.
 
-Native Windows installer and subprocess verification is pending CI.
+The Windows installer and its tool resolution are verified by the clean-runner smoke on `windows-latest` (installer workflow, first green run 47610505398).
 
 ## Paper template history
 
