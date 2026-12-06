@@ -43,6 +43,10 @@ installed = {d.metadata["Name"].lower().replace("_", "-") for d in metadata.dist
 assert {"pypdf", "pypdfium2"} <= installed
 assert not any(name.startswith("pymupdf") for name in installed), installed
 assert Path(scriptorium.__cached__).is_file()
+assert Path(json.__cached__).is_file()
+assert not (root / "python/tcl").exists()
+for module_name in ("_tkinter", "tkinter", "idlelib", "turtle", "turtledemo"):
+    assert importlib.util.find_spec(module_name) is None, module_name
 assert (site / "scriptorium/data/template/figures/.gitkeep").is_file()
 scripts = Path(sysconfig.get_path("scripts"))
 assert not any(scripts.glob("scriptorium*"))
