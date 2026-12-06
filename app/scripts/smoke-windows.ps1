@@ -106,11 +106,12 @@ for name in ("lualatex", "latexdiff", "bibtex", "kpsewhich"):
     requireFile '../pdfs/diff.pdf'
     if ((Get-FileHash $db).Hash -ne $before) { throw 'Render altered installed TeX packages' }
     & "$root\python\python.exe" -I -B -c @'
-import pathlib, pymupdf
+import pathlib
+import pypdfium2 as pdfium
 for path in pathlib.Path('../pdfs').rglob('*.pdf'):
-    with pymupdf.open(path) as doc:
-        assert doc[0].get_text().strip(), path
-        doc[0].get_pixmap(matrix=pymupdf.Matrix(.8,.8)).save(path.with_suffix('.png'))
+    with pdfium.PdfDocument(path) as doc:
+        assert doc[0].get_textpage().get_text_bounded().strip(), path
+        doc[0].render(scale=0.8, draw_annots=True).to_pil().save(path.with_suffix('.png'))
 '@
     "SMOKE_PAGES=$work\pdfs" >> $env:GITHUB_ENV
 } finally {

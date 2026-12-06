@@ -12,7 +12,7 @@ import shutil
 from datetime import date
 from pathlib import Path
 
-import pymupdf
+from scriptorium.pdf import Document
 import pytest
 
 from scriptorium import review, sends, texdiff
@@ -48,12 +48,12 @@ def test_a_send_is_stamped_kept_tagged_and_committed(paper, fake_tex, capsys):
     assert folder.name == f"{TODAY}_{head[:10]}"
     assert sorted(p.name for p in folder.iterdir()) == ["SI.tex", "manuscript.tex", f"my-paper-{TODAY}.pdf"]
     assert s["sha256"][s["pdf"]] == sends.sha256(folder / s["pdf"])
-    doc = pymupdf.open(folder / s["pdf"])
-    assert doc.page_count == 2 and s["documents"]["manuscript"]["pages"] == [1, 1] \
+    doc = Document(folder / s["pdf"])
+    assert len(doc) == 2 and s["documents"]["manuscript"]["pages"] == [1, 1] \
         and s["documents"]["SI"]["pages"] == [2, 2]
     stamp = f"scriptorium build {head[:10]} {TODAY} for JS, JD"
-    assert all(stamp in p.get_text() for p in doc), "every page carries the stamp"
-    assert [t[1] for t in doc.get_toc() if t[0] == 1] == ["Manuscript", "Supporting Information"]
+    assert all(stamp in p.text for p in doc), "every page carries the stamp"
+    assert [t.title for t in doc.reader.outline if not isinstance(t, list)] == ["Manuscript", "Supporting Information"]
     assert "Adaptive selection" in (folder / "manuscript.tex").read_text()
 
     assert "John Smith" in git(paper, "tag", "-l", "--format=%(contents)", f"sent/{TODAY}")
@@ -85,8 +85,8 @@ def test_each_recipient_is_diffed_against_the_version_they_last_had(paper, fake_
     assert len(fake_tex) == 4, "JS and JD last had different versions: a diff each, per document"
     si_for_jd = next(b for b in fake_tex if b["name"] == "diff-SI" and first["dir"] in b["old_path"].as_posix())
     assert "small random" in si_for_jd["new"] and "small random" not in si_for_jd["old"]
-    pdf = pymupdf.open(paper / "reviews" / third["dir"] / third["diffs"]["JD"]["pdf"])
-    assert pdf.page_count == 2 and "the version you last read" in pdf[0].get_text()
+    pdf = Document(paper / "reviews" / third["dir"] / third["diffs"]["JD"]["pdf"])
+    assert len(pdf) == 2 and "the version you last read" in pdf[0].text
 
 
 def test_recipients_who_last_had_the_same_version_share_one_diff(paper, fake_tex):
@@ -135,7 +135,7 @@ def test_allow_dirty_stamps_it_and_skips_the_tag(paper, fake_tex, capsys):
     assert send("--to", "JS", "--allow-dirty", "--no-commit") == 0
     s = registry(paper)[0]
     assert s["dirty"] and s["tag"] is None and git(paper, "tag", "-l") == ""
-    assert "+dirty" in pymupdf.open(paper / "reviews" / s["dir"] / s["pdf"])[0].get_text()
+    assert "+dirty" in Document(paper / "reviews" / s["dir"] / s["pdf"])[0].text
     assert "recorded in sends.json; commit" in capsys.readouterr().out
 
 
@@ -203,8 +203,8 @@ def test_diff_for_a_coauthor_uses_their_last_send(paper, fake_tex, capsys):
     assert review.main(["diff", "--for", "js"]) == 0
     out = capsys.readouterr().out
     assert "kept when it was sent" in out and "diff-for-JS.pdf" in out
-    pdf = pymupdf.open(paper / "_output" / "diff-for-JS.pdf")
-    assert pdf.page_count == 2 and "the version JS last read" in pdf[0].get_text()
+    pdf = Document(paper / "_output" / "diff-for-JS.pdf")
+    assert len(pdf) == 2 and "the version JS last read" in pdf[0].text
     head = git(paper, "rev-parse", "HEAD")
     assert (paper / ".scriptorium" / "tex" / head / "SI.tex").exists(), "a clean render is cached as a baseline"
 
@@ -218,15 +218,8 @@ def test_diff_for_a_coauthor_uses_their_last_send(paper, fake_tex, capsys):
 
 
 def annotate(pdf: Path, out: Path, phrase: str, note: str, author: str = "") -> None:
-    doc = pymupdf.open(pdf)
-    for page in doc:
-        quads = page.search_for(phrase, quads=True)
-        if quads:
-            a = page.add_highlight_annot(quads)
-            a.set_info(title=author, content=note)
-            a.update()
-            break
-    doc.save(out)
+    from pdfkit import highlight
+    highlight(pdf, out, phrase, note, author)
 
 
 def test_status_and_intake_from_a_coauthor(paper, fake_tex, capsys):

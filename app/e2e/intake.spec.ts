@@ -12,17 +12,10 @@ function makeReviewPdf(paper: string, output: string, annotated: boolean): void 
   const sentence = readFileSync(path.join(paper, INTRO), 'utf8').split('\n')[2]
   execFileSync('uv', ['run', 'python', '-c', `
 import sys
-import pymupdf
-
+sys.path.insert(0, 'tests')
+from pdfkit import review_fixture
 output, sentence, note = sys.argv[1:]
-with pymupdf.open() as doc:
-    page = doc.new_page()
-    page.insert_text((72, 72), sentence)
-    if note:
-        mark = page.add_highlight_annot(page.search_for("Ultralarge libraries"))
-        mark.set_info(title="John Smith", content=note, creationDate="D:20261128100500+00'00'")
-        mark.update()
-    doc.save(output)
+review_fixture(output, sentence, note, "Ultralarge libraries", "John Smith")
 `, output, sentence, annotated ? NOTE : ''], { cwd: REPO_DIR })
 }
 

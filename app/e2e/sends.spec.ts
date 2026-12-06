@@ -101,14 +101,15 @@ test('Who Has What opens Send and Import Review for the selected coauthor', asyn
       'python',
       '-c',
       `
-import pymupdf, sys
-with pymupdf.open() as doc:
-    page = doc.new_page()
-    page.insert_text((72, 72), "Adaptive selection")
-    mark = page.add_text_annot((72, 72), "Clarify the method")
-    mark.set_info(title="John Smith")
-    mark.update()
-    doc.save(sys.argv[1])
+import sys
+sys.path.insert(0, 'tests')
+from pdfkit import Rect, mark, paper
+from pypdf import PdfWriter
+path = sys.argv[1]
+paper(path, [((72, 72), "Adaptive selection", 11, (0, 0, 0))])
+writer = PdfWriter(clone_from=path)
+mark(writer, 0, 'Text', [Rect(72, 752, 90, 770)], 'Clarify the method', 'John Smith')
+writer.write(path)
 `,
       incoming,
     ],

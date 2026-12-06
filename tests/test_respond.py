@@ -10,7 +10,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
-import pymupdf
+from scriptorium.pdf import Document
 import pytest
 
 from scriptorium import ledger, respond, review, texdiff
@@ -68,8 +68,8 @@ def test_respond_writes_the_table_the_diff_and_the_replied_pdf(paper, diffs, cap
     assert (rd / "diff.pdf").exists() and (rd / "replied.pdf").exists()
     assert "JS1: response.md, diff.pdf, replied.pdf" in out and "no final response yet (1): JS1.02" in out
 
-    replies = [a for p in pymupdf.open(rd / "replied.pdf") for a in p.annots()
-               if (a.info or {}).get("title") == "Lead Author"]
+    replies = [a for p in Document(rd / "replied.pdf") for a in p.annotations
+               if a.obj.get("/T") == "Lead Author"]
     assert len(replies) == 2, "replies are signed with the paper's first author"
 
     # Respond again after a status change: the same diff, only the margin IDs recoloured.
@@ -78,8 +78,7 @@ def test_respond_writes_the_table_the_diff_and_the_replied_pdf(paper, diffs, cap
     assert respond.main(["respond", "JS1", "--no-docx"]) == 0
     assert len(diffs) == n, "nothing changed in the text, so the diff is not built again"
     assert "reusing the diff built" in capsys.readouterr().out
-    ids = {s["text"]: s["color"] for p in pymupdf.open(rd / "diff.pdf") for b in p.get_text("dict")["blocks"]
-           for ln in b.get("lines", []) for s in ln["spans"] if s["text"].startswith("JS1.")}
+    ids = {s["text"]: s["color"] for p in Document(rd / "diff.pdf") for s in p.spans if s["text"].startswith("JS1.")}
     assert set(ids) == {"JS1.01", "JS1.02"} and all(c >> 8 & 255 > 100 and c >> 16 & 255 < 50 for c in ids.values()), \
         f"both IDs green now that both are resolved: {ids}"
 

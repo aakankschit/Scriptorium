@@ -479,12 +479,11 @@ def test_prepare_copies_a_quarto_extension_and_lets_quarto_install_nothing(paper
 
 
 def a_pdf(path: Path, producer: str) -> Path:
-    import pymupdf
-    doc = pymupdf.open()
-    doc.new_page()
-    doc.set_metadata({"producer": producer})
-    doc.save(path)
-    doc.close()
+    from pypdf import PdfWriter
+    writer = PdfWriter()
+    writer.add_blank_page(595, 842)
+    writer.add_metadata({"/Producer": producer})
+    writer.write(path)
     return path
 
 

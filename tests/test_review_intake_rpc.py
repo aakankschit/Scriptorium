@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pymupdf
+import pdfkit
 import pytest
 
 import wordkit
@@ -28,17 +28,8 @@ SENTENCE = "The advantage grows as the recovery window widens."
 
 
 def review_pdf(path: Path, *, annotated: bool = True, stamp: str | None = None, author: str = "John Smith") -> Path:
-    with pymupdf.open() as doc:
-        page = doc.new_page()
-        page.insert_text((72, 72), SENTENCE)
-        if stamp:
-            page.insert_text((72, 730), f"scriptorium build {stamp}", fontsize=8)
-        if annotated:
-            mark = page.add_highlight_annot(page.search_for("recovery window"))
-            mark.set_info(title=author, content="Which window?", creationDate="D:20261128100500+00'00'")
-            mark.update()
-        doc.save(path)
-    return path
+    return pdfkit.review_fixture(path, SENTENCE, "Which window?" if annotated else "",
+                                 "recovery window", author, stamp)
 
 
 def test_inspect_a_stamped_pdf_finds_its_send_and_recipient(paper, fake_tex, client, tmp_path):

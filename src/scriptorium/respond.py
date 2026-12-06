@@ -423,7 +423,7 @@ class Paper:
 def write_round(p: Paper, rd: Path, data: dict, *, diff: bool, docx: bool, author: str | None,
                 rebuild: bool) -> dict:
     """Everything for one round. Returns {md, docx, diff, replied} (paths or None)."""
-    from . import review   # PyMuPDF and RapidFuzz: only when there is a PDF to read or write
+    from . import review
     out: dict = {"md": rd / "response.md", "docx": None, "diff": None, "replied": None}
     r = data["round"]
     if diff and not p.can_diff():
