@@ -42,6 +42,11 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/scriptorium"]
 
+[tool.hatch.build.targets.sdist]
+# Hatch only reads the root ignore file. Keep local Electron installs and
+# generated payloads out of the Python source distribution as well.
+exclude = ["/app/node_modules", "/app/out", "/app/dist", "/app/vendor", "/app/test-results", "/app/playwright-report"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
