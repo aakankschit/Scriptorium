@@ -2,6 +2,10 @@ Scriptorium toolchain redistribution notices
 
 PDF processing uses pypdf (BSD-3-Clause) and pypdfium2 (Apache-2.0 or BSD-3-Clause) with PDFium (BSD-3-Clause). PDFium's component notices accompany the installed wheel and appear in the generated notices.
 
+Copier uses Scriptorium's independently written MIT-licensed template filters. The Python distribution inventory below gives the installed version under the name jinja2-ansible-filters. Its MIT licence accompanies the module.
+
+Portions of this software use the FreeType Project (https://freetype.org/) under the FreeType License. The complete FreeType notices are included with PDFium and Pillow.
+
 Written offer for corresponding source
 For at least three years from distribution of this installer and for as long as required by the applicable licence, Scriptorium offers anyone possessing this notice a complete machine-readable copy of the corresponding source for the GPL-covered components in this installer, including the build and installation scripts. Request it from the distributor who supplied the installer, identifying the Scriptorium version, platform and toolchainId in manifest.json. Electronic delivery is free. Physical distribution, if requested, costs at most the cost of conveying the source.
 

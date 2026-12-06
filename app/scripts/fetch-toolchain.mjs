@@ -32,16 +32,23 @@ async function fingerprint(path) {
   }
 }
 await fingerprint(resolve(app, '../src/scriptorium'))
+const filters = resolve(app, '../packaging/jinja2-ansible-filters')
+await fingerprint(filters)
 for (const file of ['../hatch_build.py', '../pyproject.toml', '../uv.lock', 'resources/THIRD-PARTY-NOTICES',
-  'scripts/fetch-toolchain.mjs', 'scripts/trim-python.py', 'scripts/toolchain-notices.py', 'scripts/uv-notices.py']) inputs.update(await readFile(join(app, file)))
+  'scripts/fetch-toolchain.mjs', 'scripts/check-installed.py', 'scripts/trim-python.py', 'scripts/toolchain-notices.py', 'scripts/uv-notices.py']) inputs.update(await readFile(join(app, file)))
 const buildId = inputs.digest('hex')
 const required = ['TinyTeX.tar.gz', 'THIRD-PARTY-NOTICES', ...(windows
   ? ['python/python.exe', 'quarto/bin/quarto.exe', 'uv/uv.exe', 'git/cmd/git.exe', 'git/bin/bash.exe']
   : ['python/bin/python3', 'quarto/bin/quarto', 'uv/uv', 'git/bin/git'])]
 const previous = await readFile(join(output, 'manifest.json'), 'utf8').then(JSON.parse).catch(() => ({}))
 const exists = path => access(path).then(() => true, () => false)
+function checkInstalled(root) {
+  run(join(root, 'python', windows ? 'python.exe' : 'bin/python3'),
+    ['-I', '-B', join(app, 'scripts/check-installed.py'), root, join(app, 'toolchain.json')])
+}
 if (previous.toolchainId === toolchainId && previous.buildId === buildId &&
     (await Promise.all(required.map(name => exists(join(output, name))))).every(Boolean)) {
+  checkInstalled(output)
   console.log('Toolchain is current:', output)
   process.exit(0)
 }
@@ -90,12 +97,16 @@ try {
   env.PATH = gitBin + (windows ? ';' : ':') + process.env.PATH
   env.GIT_EXEC_PATH = join(stage, 'git', ...(windows ? ['ucrt64'] : []), 'libexec/git-core')
   run(uv, ['build', '--python', python, '--wheel', '--out-dir', work], { cwd, env })
-  const wheel = (await readdir(work)).find(f => f.endsWith('.whl'))
+  const wheel = (await readdir(work)).find(f => f.startsWith('scriptorium-') && f.endsWith('.whl'))
+  run(uv, ['build', filters, '--python', python, '--wheel', '--out-dir', work], { cwd, env })
+  const filterWheel = (await readdir(work)).find(f => f.startsWith('jinja2_ansible_filters-') && f.endsWith('.whl'))
   const constraints = join(work, 'constraints.txt')
-  run(uv, ['export', '--frozen', '--no-dev', '--extra', 'google', '--no-emit-project',
-    '--no-hashes', '--output-file', constraints], { cwd, env, stdio: ['ignore', 'ignore', 'inherit'] })
-  run(uv, ['pip', 'install', '--only-binary', ':all:', '--python', python, '--constraint', constraints,
-    join(work, wheel) + '[google]'], { cwd, env })
+  run(uv, ['export', '--locked', '--no-dev', '--extra', 'google', '--no-emit-project',
+    '--no-emit-package', 'jinja2-ansible-filters', '--no-hashes', '--output-file', constraints], { cwd, env, stdio: ['ignore', 'ignore', 'inherit'] })
+  // Install from the two built wheels and locked constraints. Project source
+  // overrides apply to uv sync, while this installer is wheel-only.
+  run(uv, ['pip', 'install', '--no-config', '--only-binary', ':all:', '--python', python, '--constraint', constraints,
+    join(work, wheel) + '[google]', join(work, filterWheel)], { cwd, env })
 
   if (platform === 'darwin-arm64') await rm(join(stage, 'quarto/bin/tools/x86_64'), { recursive: true })
   run(python, ['-I', '-B', join(app, 'scripts/trim-python.py')])
@@ -128,6 +139,7 @@ try {
   run(python, ['-I', '-B', join(app, 'scripts/uv-notices.py'), uv, await archive(manifest.uvCargoLock),
     join(cache, 'crates'), join(stage, 'THIRD-PARTY-NOTICES')])
   await writeFile(join(stage, 'manifest.json'), JSON.stringify({ ...manifest, toolchainId, buildId }, null, 2) + '\n')
+  checkInstalled(stage)
   const backup = join(vendor, '.previous-' + randomUUID())
   const replace = await exists(output)
   if (replace) await rename(output, backup)

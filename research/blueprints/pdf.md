@@ -18,7 +18,11 @@ The migration adds two distributions. pypdf 7.2.0 ships a universal Python wheel
 
 PDFium uses BSD-3-Clause. Its wheel retains the third-party terms for FreeType (FTL), HarfBuzz, ICU, AGG, Abseil, Highway, JPEG, OpenJPEG, PNG, TIFF, Little CMS, zlib, Brotli, libyuv, fast_float, dragonbox, simdutf and the LLVM components. The installer reproduces the wheel's complete licence directory. The notices also cover other build configurations. In particular, the GNU runtime notice under `cibw_musl` covers the musl build, and the GPL references in ICU's notice describe upstream configure scripts. Neither script nor musl runtime is in the two selected PDF wheels. [PDFium component licences](https://github.com/pypdfium2-team/pypdfium2/tree/stable/BUILD_LICENSES)
 
-**Existing copyleft components.** Copier requires jinja2-ansible-filters (declared GPL3), and pathspec uses MPL-2.0. Requests uses certifi (MPL-2.0). NumPy's Windows wheel also identifies GCC runtime code in its OpenBLAS DLL under GPL-3.0-or-later with GCC-exception-3.1. The Apple silicon NumPy wheel includes that upstream notice but has no matching bundled GCC runtime dylib. These remain distribution considerations for the release owner. Separate toolchain programs, including Git and TeX components, retain their existing notices.
+Pillow's wheel reproduces both FreeType licence options. Scriptorium uses the FreeType Project under the FreeType License. Pillow's XZ notice also covers command-line tools and scripts. Its liblzma library uses 0BSD.
+
+**Copier and the paper templates.** The installer builds `jinja2-ansible-filters 1.3.2+scriptorium` from the MIT-licensed source in this repository. Each shipped template from v0.1.0 through v0.4.0 uses five extension filters. JSON and YAML format the front matter and saved answers. Regular expression replacement and search format journal settings, derive slugs and validate answers. The date filter writes the creation date in STATUS.md. Twelve new paper trees (three answer sets at each tag) and three v0.2.0 → v0.4.0 updates matched upstream 1.3.2 byte for byte, including the saved answers. [Filter source](../../packaging/jinja2-ansible-filters/jinja2_ansible_filters.py)
+
+**Audit result.** Neither target contains a Python distribution licensed under GPL, LGPL or AGPL. The installed-resource check verifies the replacement module and its MIT licence against the checkout and rejects the upstream package directory or duplicate distribution metadata. Certifi and pathspec retain their MPL-2.0 source and notices. NumPy's Windows wheel identifies GCC runtime code in its OpenBLAS DLL under GPL-3.0-or-later WITH GCC-exception-3.1. The Apple silicon NumPy wheel includes that upstream notice and has no matching bundled GCC runtime dylib. Separate toolchain programs, including Git and TeX components, retain their existing notices.
 
 | Distribution | Version | Declared licence |
 | --- | --- | --- |
@@ -40,7 +44,7 @@ PDFium uses BSD-3-Clause. Its wheel retains the third-party terms for FreeType (
 | httplib2 | 0.32.1 | MIT |
 | idna | 3.20 | BSD-3-Clause |
 | Jinja2 | 3.1.6 | BSD License |
-| jinja2-ansible-filters | 1.3.2 | GPL3 |
+| jinja2-ansible-filters | 1.3.2+scriptorium | MIT |
 | MarkupSafe | 3.0.4 | BSD-3-Clause |
 | numpy | 2.5.4 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
 | oauthlib | 4.0.1 | BSD-3-Clause |
