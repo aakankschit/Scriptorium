@@ -1,6 +1,10 @@
 # Scriptorium installer verification
 
-## Scriptorium 0.4.0 on Apple silicon
+## Apple silicon PDF backend replacement
+
+The rebuilt DMG is 523,944,708 bytes (SHA-256 `4f44033c1c25f8d9d776fe7f0409f45140805b18e977129f34f4ecc48e139187`), 75,047,705 bytes smaller than the previous 0.4.0 image. The toolchain stages 51 Python distributions including Scriptorium and its Google extra. The installed-resource check verifies that both replacement libraries are present and rejects any distribution from the former PDF stack. [PDF backend and licence inventory](../../research/blueprints/pdf.md)
+
+## Previous Scriptorium 0.4.0 image on Apple silicon
 
 The DMG is 598,992,413 bytes. Its SHA-256 is `db0c22046a58d1fea1445542b14932ae0d2ad63a5376a8def639b1270d374953`. The image checksum, deep strict signature check and installed-resource checks passed on a private mounted copy.
 
