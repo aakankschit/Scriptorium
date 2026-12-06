@@ -8,19 +8,36 @@ A desktop app for the lead author of a scientific paper written in Quarto. It ke
 
 ## Download and install
 
-1. Download the installer for your computer from **Assets** on the [releases page](https://github.com/aakankschit/Scriptorium/releases/latest).
-2. On **macOS** (Apple silicon, macOS 13 or later), open the DMG and drag **Scriptorium** to Applications. If Gatekeeper blocks first launch of the ad-hoc build, look for **Open Anyway** in **System Settings › Privacy & Security**.
-3. Open Scriptorium and choose **New Paper…** or **Open Paper…**. The bundled build includes the writing and rendering tools. It prepares LaTeX on first launch.
+Everything Scriptorium needs comes in the installer: Quarto, LaTeX, Python, uv and Git. Nothing else to install.
 
-The Apple silicon download is about 599 MB. Allow about 2.1 GB installed (1.8 GB for the app and 0.32 GB for unpacked TeX), plus space for your papers and their environments.
+| | macOS (Apple silicon, macOS 13 or later) | Windows 10/11 (x64) |
+|---|---|---|
+| Download | `Scriptorium-<version>-arm64.dmg`, about 521 MB | `Scriptorium-<version>-x64-Setup.exe`, about 675 MB |
+| Space needed | about 2 GB, plus your papers | about 2 GB, plus your papers |
 
-If PDFs or the backend still fail after **Open Anyway**, quit Scriptorium and run the following command once for the copy you downloaded from the official release. Reopen Scriptorium afterward. This workaround still awaits a supervised test on a downloaded copy.
+1. Download the installer for your computer from **Assets** on the [latest release](https://github.com/aakankschit/Scriptorium/releases/latest).
+2. Install it.
+   - **macOS:** open the DMG and drag **Scriptorium** to **Applications**.
+   - **Windows:** run the Setup.exe.
+3. Open Scriptorium and choose **New Paper…** or **Open Paper…**. The first launch prepares LaTeX once, with a progress bar.
 
-```sh
-xattr -dr com.apple.quarantine /Applications/Scriptorium.app
-```
+### First launch: the security warning
 
-**Windows 10/11 x64** is awaiting CI verification for the bundled installer. For a released Windows build, open the Setup.exe. If SmartScreen flags the unsigned installer, choose **More info › Run anyway**.
+Scriptorium is free software and is not signed with a paid Apple or Microsoft certificate, so your computer warns you the first time.
+
+**macOS**
+
+1. Open Scriptorium. When macOS says it cannot check the app, choose **Done**.
+2. Open **System Settings › Privacy & Security**, scroll down and choose **Open Anyway**, then confirm.
+3. If previews or PDFs still fail, quit Scriptorium, open **Terminal**, paste this line once and press Return, then open Scriptorium again:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Scriptorium.app
+   ```
+
+**Windows**
+
+If SmartScreen says it protected your PC, choose **More info › Run anyway**.
 
 ## Features
 
