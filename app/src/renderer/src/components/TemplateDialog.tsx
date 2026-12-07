@@ -10,6 +10,21 @@ interface Preview extends Changes { token: string }
 interface Choice { versions: string[]; suggested: string | null; original: boolean }
 interface Applied extends Changes { version: string }
 
+/** A render writes into the paper too (the figures its code cells draw land in `figures/`), and the update refuses a
+ * paper that changed after its preview. So the preview and the apply start when no render is under way, and a person
+ * who closes the window meanwhile is not held: this ends with them too. */
+function rendersIdle(): Promise<void> {
+  const busy = (): boolean => Object.values(get().renders).some((r) => r.status === 'queued' || r.status === 'rendering')
+  return new Promise((resolve) => {
+    if (!busy()) return resolve()
+    const stop = useStore.subscribe(() => {
+      if (busy() && get().templateOpen) return
+      stop()
+      resolve()
+    })
+  })
+}
+
 export function TemplateDialog() {
   const open = useStore((s) => s.templateOpen)
   const repo = useStore((s) => s.info?.repo)
@@ -21,8 +36,9 @@ export function TemplateDialog() {
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const active = useRef(false)
+  const waiting = useRef(false)
   function close() {
-    if (active.current) return
+    if (active.current && !waiting.current) return
     setChoice(null)
     setBase('')
     set({ templateOpen: false })
@@ -30,16 +46,32 @@ export function TemplateDialog() {
     setPreview(null)
     setError('')
   }
+  /** Wait for the render under way, saying so. */
+  async function idle(then: string) {
+    waiting.current = true
+    setStatus('Waiting for the preview to finish rendering…')
+    await rendersIdle()
+    waiting.current = false
+    setStatus(then)
+  }
   async function run(apply: boolean, original = false) {
     if (active.current) return
     active.current = true
-    setStatus(apply ? 'Saving a version and merging changes…' : 'Checking template changes…')
+    const working = apply ? 'Saving a version and merging changes…' : 'Checking template changes…'
+    setStatus(working)
     setError('')
     try {
+      await idle(working)
+      if (!get().templateOpen) return
       if (apply && Object.values(get().conflicts).some(Boolean)) {
         throw new Error('Resolve the editor’s external file changes, then preview the template update again.')
       }
       if (apply && !(await saveAll())) throw new Error('Save your edits and preview the update again.')
+      if (apply) {
+        // saving may have started a render
+        await idle(working)
+        if (!get().templateOpen) return
+      }
       if (get().info?.repo !== repo) return
       if (apply && preview) {
         const result = await window.api.backendCall<Applied>('template.apply', { token: preview.token })
@@ -61,6 +93,7 @@ export function TemplateDialog() {
       setError(unwrapped(e instanceof Error ? e.message : String(e)))
       setPreview(null)
     } finally {
+      waiting.current = false
       setStatus('')
       active.current = false
     }

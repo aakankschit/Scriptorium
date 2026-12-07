@@ -26,6 +26,8 @@ const OTHER_SMITH = {
 const BASE: ZoteroState = { mode: 'ok', version: '10.0.9', better_bibtex: '9.0.77', groups: [], items: [JONES, PERIOD], collections: [] }
 
 const palette = (page: Page): Locator => page.getByRole('dialog', { name: 'Insert citation' })
+// Every `menu(..., 'insert-citation')` that is followed by typing waits for the palette's input to have the keyboard first:
+// the command and the window's focus arrive a few milliseconds after the call returns, and a key sent before lands in the editor.
 const refsDialog = (page: Page): Locator => page.getByRole('dialog', { name: 'References and Zotero' })
 const completion = (page: Page): Locator => page.locator('.cm-tooltip-autocomplete')
 const bib = (paper: string): string => readFileSync(path.join(paper, 'references.bib'), 'utf8')
@@ -144,6 +146,7 @@ test.describe('references from Zotero', () => {
     await endOfManuscript(page)
     await page.keyboard.type('Stacking helps')
     await menu(running.app, 'insert-citation')
+    await expect(palette(page).locator('input')).toBeFocused()
     await expect(palette(page)).toBeVisible()
     await page.keyboard.type('stacking')
     const row = palette(page).locator('.cite-row[data-kind="zotero"]')
@@ -190,6 +193,7 @@ test.describe('references from Zotero', () => {
     })
     expect(item).toEqual({ accelerator: 'CmdOrCtrl+Shift+C' })
     await menu(running.app, 'insert-citation')
+    await expect(palette(page).locator('input')).toBeFocused()
     await expect(palette(page)).toBeVisible()
     await page.keyboard.type('sampling reagents')
     await expect(palette(page).locator('.cite-row[data-kind="zotero"] .cite-key')).toHaveText('smith:2021:J.Chem.')
@@ -220,6 +224,7 @@ test.describe('references from Zotero', () => {
     await endOfManuscript(page)
     await page.keyboard.type('Stacking helps')
     await menu(running.app, 'insert-citation')
+    await expect(palette(page).locator('input')).toBeFocused()
     await page.keyboard.type('stacking')
     await expect(palette(page).locator('.cite-row[data-kind="zotero"]')).toHaveCount(1)
     await page.keyboard.press('Enter')
@@ -249,6 +254,7 @@ test.describe('references from Zotero', () => {
     await endOfManuscript(page)
     await page.keyboard.type('Selection adapts')
     await menu(running.app, 'insert-citation')
+    await expect(palette(page).locator('input')).toBeFocused()
     await expect(palette(page)).toBeVisible()
     await expect(palette(page).locator('.cite-zotero')).toContainText('Zotero is not open.')
     await expect(palette(page).getByRole('button', { name: 'Try again' })).toBeVisible()
@@ -348,6 +354,7 @@ test.describe('references from Zotero', () => {
     await endOfManuscript(page)
     await page.keyboard.type('A survey')
     await menu(running.app, 'insert-citation')
+    await expect(palette(page).locator('input')).toBeFocused()
     await page.keyboard.type('unrelated survey')
     const row = palette(page).locator('.cite-row[data-kind="zotero"]')
     await expect(row.locator('.cite-key')).toHaveText('smith2020')
@@ -362,6 +369,7 @@ test.describe('references from Zotero', () => {
 
     // picked with an item that can be added: that one goes in, the conflict is said, and the palette keeps the keyboard
     await menu(running.app, 'insert-citation')
+    await expect(palette(page).locator('input')).toBeFocused()
     await page.keyboard.type('unrelated survey')
     await expect(row).toHaveCount(1)
     await page.keyboard.press('Tab')
@@ -451,6 +459,7 @@ test.describe('references from Zotero', () => {
     await endOfManuscript(page)
     // a search, two adds by Enter and Tab, a link, a refresh: everything the window asks of Zotero
     await menu(running.app, 'insert-citation')
+    await expect(palette(page).locator('input')).toBeFocused()
     await page.keyboard.type('2021')
     await expect(palette(page).locator('.cite-row[data-kind="zotero"]')).toHaveCount(1)
     await page.keyboard.press('Tab')
