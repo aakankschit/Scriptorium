@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -9,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from scriptorium import doctor, pyenv, scaffold, server, texdiff, texpackages
+
+APP = Path(__file__).resolve().parents[1] / "app"
 
 
 def program(folder, name, source):
@@ -167,3 +170,22 @@ def test_deferred_paper_setup_respects_python_version(tmp_path, monkeypatch, com
     ]
     version.write_text("3.14\n")
     assert pyenv._make_env(tmp_path, [], uv)["run"] == [[uv["uv"], command]]
+
+
+def test_gh_is_pinned_from_the_official_release_for_each_platform():
+    pins = json.loads((APP / "toolchain.json").read_text(encoding="utf-8"))["platforms"]
+    names = {"darwin-arm64": "macOS_arm64.zip", "win32-x64": "windows_amd64.zip"}
+    assert set(pins) == set(names)
+    for platform, pin in ((p, pins[p]["gh"]) for p in names):
+        version = pin["version"].removeprefix("v")
+        assert pin["url"] == f"https://github.com/cli/cli/releases/download/v{version}/gh_{version}_{names[platform]}"
+        assert re.fullmatch(r"[0-9a-f]{64}", pin["sha256"])
+    assert pins["darwin-arm64"]["gh"]["version"] == pins["win32-x64"]["gh"]["version"]
+
+
+def test_gh_is_staged_checked_and_carried_in_the_notices():
+    scripts = APP / "scripts"
+    fetch = (scripts / "fetch-toolchain.mjs").read_text(encoding="utf-8")
+    assert "'gh/bin/gh.exe'" in fetch and "'gh/bin/gh'" in fetch
+    assert '"gh"' in (scripts / "toolchain-notices.py").read_text(encoding="utf-8")
+    assert "gh/bin" in (scripts / "check-installed.py").read_text(encoding="utf-8")

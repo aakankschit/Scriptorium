@@ -29,6 +29,7 @@ Scriptorium grew out of the `manuscript-kit` Claude Code plugin. See [plan.md](p
 | [The assistant](app-assistant.md) | Claude, ChatGPT, Gemini, and local Ollama models in the window |
 | [The `scriptorium` command](command.md) | Starting a paper, sending versions, taking comments in, responding, publishing to Google Docs |
 | [References from Zotero](references.md) | Citing from the editor, the citation palette, linking a library and Refresh |
+| [Working with coauthors on GitHub](collaboration.md) | Signing in to GitHub, opening a paper from it, comments as issues, responding, getting coauthors' versions, conflicts |
 | [History and versions](history.md) | Versions, checkpoints, undoable assistant turns, change bars, and per-comment layers |
 | [Journal formats](journal-formats.md) | The PDF as a journal sets it, the bundle a journal is sent, journals of your own |
 | [The Claude Code plugin](../plugin/README.md) | Skills, agents and the `/comments` pane |

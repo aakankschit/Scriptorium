@@ -1,5 +1,5 @@
 import { setLayout } from '../actions'
-import { dockTab, useStore } from '../store'
+import { dockTab, hasReplyRounds, useStore } from '../store'
 import { PreviewPane } from './PreviewPane'
 import { ReplyPane } from './ReplyPane'
 
@@ -9,7 +9,7 @@ const NAMES: Record<Tab, string> = { paper: 'Paper', reply: 'Reply' }
 /** The pane beside the editor that shows what is being made: the rendered paper, or the reply to a
  * round of comments. The assistant has a pane of its own next to it, so either stays in view while talking. */
 export function Dock() {
-  const hasRounds = useStore((s) => s.rounds.length > 0)
+  const hasRounds = useStore((s) => hasReplyRounds(s.rounds))
   const tab = useStore(dockTab)
   const tabs: Tab[] = hasRounds ? ['paper', 'reply'] : ['paper']
   return (

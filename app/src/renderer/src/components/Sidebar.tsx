@@ -1,4 +1,5 @@
 import { Overlaps } from './HistoryParts'
+import { commentLabel } from '../lib/issues'
 import { HistorySection } from './VersionParts'
 import { useMemo, useState, type ReactNode } from 'react'
 import { currentDocument, openFile } from '../actions'
@@ -145,12 +146,12 @@ function Reviews() {
         <button
           key={round.prefix}
           className={'round-row' + (filter.round === round.prefix ? ' active' : '')}
-          title={`${round.reviewer}, round ${round.round ?? '?'}${round.received ? ', received ' + round.received : ''}. Click to show only this round.`}
+          title={round.source === 'github' ? 'The comments made as issues on GitHub. Click to show only these.' : `${round.reviewer}, round ${round.round ?? '?'}${round.received ? ', received ' + round.received : ''}. Click to show only this round.`}
           aria-pressed={filter.round === round.prefix}
           onClick={() => setCommentFilter({ round: filter.round === round.prefix ? null : round.prefix })}
         >
-          <span className="round-prefix">{round.prefix}</span>
-          <span className="file-name">{round.reviewer}</span>
+          {round.source !== 'github' && <span className="round-prefix">{round.prefix}</span>}
+          <span className="file-name">{round.source === 'github' ? 'GitHub issues' : round.reviewer}</span>
           <span className={'badge' + (round.open ? '' : ' quiet')}>
             {round.open} open
           </span>
@@ -164,7 +165,7 @@ function Reviews() {
           title={comment.comment ?? ''}
           onClick={() => void revealComment(comment.id)}
         >
-          <span className="comment-row-id">{comment.id}</span>
+          <span className="comment-row-id">{commentLabel(comment.id)}</span>
           <span className="file-name">{comment.comment?.trim() || '(highlight only)'}</span>
           {(!place || place.state === 'gone') && <span className="badge quiet">{place ? 'removed' : 'not placed'}</span>}
         </button>

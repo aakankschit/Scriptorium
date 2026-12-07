@@ -984,8 +984,22 @@ input:focus-visible {
 .card-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 18px;
+  gap: 2px 6px;
+  min-height: 18px;
+  /* the chips wrap onto another row rather than push the close button out; it stays at the top right */
+  flex-wrap: wrap;
+  position: relative;
+}
+.card-head:has(.card-close) {
+  padding-right: 24px;
+}
+.card-head .card-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.card-head > .spacer {
+  display: none;
 }
 .card-id {
   font: 600 11.5px var(--font-mono);
@@ -4098,3 +4112,650 @@ section[aria-label='Preview'] > .dock-bar {
 .send-add input { width: 100%; }
 .send-form summary { cursor: pointer; }
 .send-card a { color: var(--accent); }
+
+/* ---- Comments as GitHub issues ---- */
+.cm-comment-gutter {
+  width: 26px;
+}
+.cm-editor {
+  position: relative;
+}
+.cm-comment-button {
+  position: absolute;
+  left: 2px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.cm-comment-button:hover {
+  filter: brightness(1.1);
+}
+.card-box-label {
+  display: block;
+  margin: 7px 0 2px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.margin-drafts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.chip-button.on {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+}
+.card.draft {
+  border-left-color: var(--accent);
+  border-style: dashed;
+  border-left-style: solid;
+}
+.card-status[data-status='draft'] {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--text);
+}
+.card-kind[data-state='open'] {
+  background: color-mix(in srgb, var(--ok) 20%, transparent);
+  color: var(--text);
+}
+.card-author {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.card-pending {
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.card-pending[data-pending='untrusted'] {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--text);
+}
+.card-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.card-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+.card-people {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.card-warn {
+  margin: 6px 0;
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 11.5px;
+}
+.card-note {
+  margin: 4px 0;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.card-pending-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 11.5px;
+}
+.card-pending-row span {
+  flex: 1;
+  min-width: 0;
+}
+.card-people-row .field-label {
+  margin: 6px 0 2px;
+}
+.issue-tools .card-response {
+  margin-top: 6px;
+}
+.reply-author {
+  font-weight: 600;
+}
+.card-change .chip-button {
+  margin-top: 4px;
+}
+.assignees {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0;
+}
+.assignee {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  font-size: 11.5px;
+  line-height: 18px;
+  background: var(--bg-raised);
+}
+.assignee button {
+  border: none;
+  background: none;
+  padding: 0 2px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.assignee button:hover {
+  color: var(--danger);
+}
+.assignee-note {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+.assignees select {
+  font: inherit;
+  font-size: 11.5px;
+  max-width: 150px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 1px 3px;
+}
+.status-github[data-tone='warn'] {
+  color: var(--warn-text);
+}
+.status-issues {
+  color: var(--danger);
+}
+.submit-drafts {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.submit-drafts li {
+  padding: 7px 10px;
+}
+.submit-drafts li + li {
+  border-top: 1px solid var(--border);
+}
+.submit-pick {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.submit-where {
+  font: 600 11.5px var(--font-mono);
+}
+.submit-text {
+  margin: 3px 0 0 22px;
+  font-size: 12.5px;
+}
+.submit-quote {
+  margin: 2px 0 0 22px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.submit-drafts .assignees {
+  margin-left: 22px;
+}
+.submit-summary {
+  margin-top: 10px;
+}
+.submit-created {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+.github-code {
+  margin: 8px 0;
+  padding: 12px;
+  text-align: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-raised);
+}
+.github-code-digits {
+  margin: 6px 0 10px;
+  font: 700 34px var(--font-mono);
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+.github-code-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+.github-waiting {
+  color: var(--text-dim);
+}
+.github-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 6px 0;
+  font-size: 13px;
+}
+.github-facts dt {
+  color: var(--text-dim);
+}
+.github-facts dd {
+  margin: 0;
+}
+.github-coauthors {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.github-coauthors li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.github-coauthor-name {
+  flex: 1;
+  min-width: 0;
+}
+.github-coauthor-initials {
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+.github-coauthors select {
+  font: inherit;
+  font-size: 12.5px;
+  max-width: 220px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 2px 4px;
+}
+
+/* ---------------------------------------------------------------------------
+   Getting coauthors' versions, deciding what to keep, Open from GitHub
+   --------------------------------------------------------------------------- */
+.sync-incoming {
+  font-variant-numeric: tabular-nums;
+}
+.sync-quiet {
+  color: var(--text-faint);
+}
+.status-item[data-tone='warn'] {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-radius: 4px;
+  padding: 0 6px;
+}
+.sync-version {
+  align-items: baseline;
+}
+.sync-subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+}
+.sync-note {
+  margin: 8px 0;
+  padding: 7px 9px;
+  border-left: 3px solid var(--busy);
+  border-radius: 4px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.sync-outcome {
+  margin: 4px 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--ok);
+  border-radius: 4px;
+  background: var(--bg-raised);
+  line-height: 1.5;
+}
+.sync-outcome[data-tone='warn'] {
+  border-left-color: var(--busy);
+}
+.sync-outcome[data-tone='info'] {
+  border-left-color: var(--accent);
+}
+.sync-failure .version-error {
+  margin-top: 0;
+}
+.sync-details {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sync-details summary {
+  cursor: pointer;
+}
+.sync-details pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 140px;
+  overflow: auto;
+  border-radius: 4px;
+  background: var(--code-bg);
+  font: 11.5px/1.45 var(--font-mono);
+  white-space: pre-wrap;
+  user-select: text;
+}
+.identity-offer {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-raised);
+}
+.identity-gap {
+  margin-top: 8px;
+}
+.identity-will {
+  margin: 8px 0;
+  font-size: 12.5px;
+}
+.identity-offer .button {
+  margin-top: 4px;
+}
+
+/* the window for what to keep: tall, and left only by finishing or by cancelling after a question */
+.merge-dialog {
+  width: min(900px, 94vw);
+  max-height: 90vh;
+}
+.merge-overlay {
+  padding-top: 4vh;
+  background: rgba(0, 0, 0, 0.32);
+}
+.merge-count {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+.merge-count[data-done] {
+  color: var(--ok);
+}
+.merge-file {
+  margin: 10px 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.merge-file[data-settled] {
+  opacity: 0.75;
+}
+.merge-file-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+  border-radius: 8px 8px 0 0;
+}
+.merge-file[data-settled] .merge-file-head {
+  border-bottom: 0;
+  border-radius: 8px;
+}
+.merge-file-name {
+  flex: 1;
+  min-width: 0;
+  font: 600 12px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.merge-file-state {
+  color: var(--text-dim);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.merge-file-state[data-done] {
+  color: var(--ok);
+}
+.merge-passage {
+  padding: 10px;
+}
+.merge-passage + .merge-passage {
+  border-top: 1px solid var(--border);
+}
+.merge-passage-title {
+  margin-bottom: 4px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.merge-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.merge-side {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.merge-side-title {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+.merge-side[data-side='mine'] .merge-side-title {
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg));
+}
+.merge-side[data-side='theirs'] .merge-side-title {
+  background: color-mix(in srgb, var(--busy) 28%, var(--bg));
+}
+.merge-words,
+.merge-around {
+  margin: 0;
+  font: 12px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.merge-words {
+  padding: 6px 8px;
+}
+.merge-around {
+  padding: 2px 8px;
+  color: var(--text-faint);
+}
+.merge-choose {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.chip-button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.merge-result-label {
+  display: block;
+  margin: 8px 0 3px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+.merge-result {
+  font: 12px/1.5 var(--font-mono);
+  resize: vertical;
+}
+.merge-whole {
+  padding: 10px;
+}
+.merge-confirm {
+  font-weight: 500;
+  align-self: center;
+}
+.button.danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.gh-repos {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.gh-repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 6px 10px;
+  text-align: left;
+  border-radius: 0;
+}
+.gh-repo:hover {
+  background: var(--bg-hover);
+}
+.gh-repo[aria-pressed='true'] {
+  background: var(--bg-selected);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.gh-repo-name {
+  font-weight: 600;
+  font-size: 13px;
+}
+.gh-private {
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-dim);
+  font-size: 10.5px;
+}
+.gh-repo-when {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+.gh-repo-about {
+  flex-basis: 100%;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.gh-none {
+  padding: 8px 10px;
+  margin: 0;
+}
+.gh-where-label {
+  margin-top: 6px;
+}
+.gh-log {
+  max-height: 150px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+}
+
+.github-account-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.github-signout {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-soft, var(--bg));
+}
+
+/* The items of the status bar keep their words; the long sentences (a failed reading of the issues, a notice)
+ * are what gives way when the window is narrow, and say what they are at the start. */
+.statusbar > * {
+  flex-shrink: 0;
+}
+.statusbar > .spacer {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.statusbar > .status-issues,
+.statusbar > .status-notice {
+  flex-shrink: 1;
+  display: block;
+  min-width: 12ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* the margin's filter bar stays one row at the narrowest margin: the chip gives way, with its full words in its title */
+.margin-bar .chip-button {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.margin-bar > :not(.chip-button):not(.spacer) {
+  flex-shrink: 0;
+}
+
+/* Status bar, with every item showing at once (issues, ↓ n, "not finished", versions not pushed, GitHub, references, Python,
+ * backend, line and column) in a window 1280 wide: the Python item, whose full words are in its title, gives way after the
+ * issues sentence, so that no other item is cut off or wraps to a second row. */
+.statusbar > .status-env {
+  /* a small share: the issues sentence gives way first, and this only when that is not enough */
+  flex-shrink: 0.05;
+  display: block;
+  min-width: 10ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.statusbar > .status-env .status-dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: baseline;
+}
+.statusbar > .status-issues {
+  /* the long sentence takes nearly all of what has to give, so that the Python item is not touched until it has given all it can */
+  flex-shrink: 40;
+}

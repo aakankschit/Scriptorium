@@ -3,6 +3,7 @@ import { ReplyFlag } from './HistoryParts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { COMMENT_STATUSES, SHARE_ROLES, type ReplyAccess, type ReplyRound, type ReplyRow, type ReplyThread, type ShareRole } from '@shared/types'
 import { draftWithAssistant } from '../chat'
+import { assistantMayRead } from '../lib/issues'
 import { currentAssistant } from '../lib/assistants'
 import { describeDiff, describeReply, needsSignIn, parseEmails, plain, ROLE_NAMES, when } from '../lib/replyStatus'
 import { byWhom, openThreads, placeThreads, quotedWords, said } from '../lib/replyThreads'
@@ -514,13 +515,15 @@ function Row({ round, row, threads }: { round: ReplyRound; row: ReplyRow; thread
           {where}
         </span>
         <span className="spacer" />
-        <button
-          className="chip-button claude"
-          title={`Ask ${who} to propose the response to this comment. Nothing is recorded until you agree.`}
-          onClick={() => draftWithAssistant(row.id)}
-        >
-          Draft with {who}
-        </button>
+        {assistantMayRead(comment) && (
+          <button
+            className="chip-button claude"
+            title={`Ask ${who} to propose the response to this comment. Nothing is recorded until you agree.`}
+            onClick={() => draftWithAssistant(row.id)}
+          >
+            Draft with {who}
+          </button>
+        )}
         <select aria-label={'Status of ' + row.id} value={comment.status} onChange={(e) => void updateComment(row.id, { status: e.target.value })}>
           {COMMENT_STATUSES.map((status) => (
             <option key={status} value={status}>

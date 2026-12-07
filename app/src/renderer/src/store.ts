@@ -4,16 +4,20 @@ import type { ExportState } from './formats'
 import type { JournalsState } from './journals'
 import type { NewPaperState } from './newPaper'
 import type { CiteState, ReferencesState } from './references'
+import type { ConflictViewState, GetLatestState, OpenFromGitHubState, SyncCheckState } from './lib/sync'
 import type {
   BackendStatus,
   ChangeCandidate,
   ChangeState,
   ChatAbout,
   ChatStatus,
+  CommentDraft,
   CommentPlace,
   CompareTarget,
   DoctorReport,
   EnvList,
+  GitHubPeople,
+  GitHubStatus,
   GoogleStatus,
   HistoryStatus,
   Layer,
@@ -34,6 +38,8 @@ import type {
   ReviewComment,
   ReviewRound,
   Settings,
+  SubmitPreview,
+  SubmitResult,
   TimelineEntry,
   Touched,
   TroubleKind,
@@ -41,6 +47,67 @@ import type {
   UndoResult,
   ZoteroStatus,
 } from '@shared/types'
+
+/** A comment being written: the selected words, and what is said about them. `key` is set when a draft is being edited. */
+export interface Composer {
+  key: string | null
+  file: string
+  line: number
+  end_line: number
+  quote: string
+  context: string
+  comment: string
+  /** The box to suggest a change is open. */
+  suggesting: boolean
+  replacement: string
+  assignees: string[]
+  busy: boolean
+  error: string | null
+}
+
+/** The submit window: which drafts are ticked and what the backend said it would do about them. */
+export interface SubmitState {
+  phase: 'review' | 'busy' | 'done'
+  picked: Record<string, boolean>
+  preview: SubmitPreview | null
+  previewing: boolean
+  /** Why the preview could not be made (signed out, not on GitHub, offline). */
+  blocked: string | null
+  acknowledged: boolean
+  result: SubmitResult | null
+  error: string | null
+}
+
+/** A status change that would reach GitHub, waiting for the person to say yes or no. */
+export interface PostAsk {
+  comment: string
+  status: string
+  slug: string | null
+  words: string[]
+  always: boolean
+}
+
+/** The sign-in to GitHub. */
+export interface GitHubSignIn {
+  phase: 'idle' | 'starting' | 'waiting' | 'failed'
+  code: string | null
+  url: string | null
+  why: string | null
+}
+
+/** Signing out of GitHub: asking first, then working. `note` is what to say afterwards (another account may show). */
+export interface GitHubSignOut {
+  phase: 'idle' | 'asking' | 'working' | 'failed'
+  why: string | null
+  note: string | null
+}
+
+/** Reading the issues from GitHub. `why` is what went wrong, when something did. */
+export interface IssueSyncState {
+  busy: boolean
+  at: number | null
+  why: string | null
+}
 
 export type Phase = 'loading' | 'welcome' | 'opening' | 'ready'
 
@@ -87,6 +154,25 @@ export interface AppState {
   places: Record<string, CommentPlace>
   selectedComment: string | null
   commentFilter: CommentFilter
+  /** Comments made here and not yet sent to GitHub, as the backend keeps them. */
+  commentDrafts: CommentDraft[]
+  /** The comment being written, if any. */
+  composer: Composer | null
+  /** The submit window, while it is open. */
+  submitting: SubmitState | null
+  /** A status change waiting for the person to say whether it goes to GitHub. */
+  postAsk: PostAsk | null
+  /** Who is signed in to GitHub and what the paper's repository is; null until asked. */
+  github: GitHubStatus | null
+  /** Who can be given an issue, and which coauthor is which login; null until asked. */
+  githubPeople: GitHubPeople | null
+  githubSignIn: GitHubSignIn
+  githubSignOut: GitHubSignOut
+  /** The GitHub window is showing. */
+  githubOpen: boolean
+  issueSync: IssueSyncState
+  /** The comments whose change is being sent to GitHub now. */
+  issuePosting: string[]
   /** The sign-in to Google; null until the backend has said. */
   google: GoogleStatus | null
   /** A sign-in is under way in the browser. */
@@ -190,9 +276,19 @@ export interface AppState {
   /** Where the branch stands against its remote: what is not pushed, when the last version was saved. */
   remote: RemoteStatus | null
   /** The Save a Version dialog, while it is open. */
-  saving: { message: string; picked: Record<string, boolean>; name: string; busy: boolean; error: string | null } | null
+  saving: { message: string; picked: Record<string, boolean>; name: string; busy: boolean; error: string | null; errorKind?: string | null } | null
   /** The Push dialog, while it is open. */
-  pushing: { busy: boolean; checking: boolean; error: string | null } | null
+  pushing: { busy: boolean; checking: boolean; error: string | null; errorKind?: string | null } | null
+  /** Getting coauthors' versions: the Get the Latest window, while it is open. */
+  getLatest: GetLatestState | null
+  /** A merge that is not finished: its window (the question on opening, then the files to decide); null when none is showing. */
+  conflictView: ConflictViewState | null
+  /** The paper is in the middle of a merge: Save a Version and Push Versions wait for it. */
+  merging: boolean
+  /** Looking for coauthors' versions in the background (the `↓ n` item in the status bar). */
+  syncCheck: SyncCheckState
+  /** The Open from GitHub window, while it is open. */
+  openFromGitHub: OpenFromGitHubState | null
   /** The paper's history, newest first, for the whole paper or the file in front. */
   timeline: TimelineEntry[]
   timelineScope: 'paper' | 'file'
@@ -243,6 +339,8 @@ export interface CommentFilter {
   round: string | null
   /** Only comments not yet closed, or all of them. */
   status: 'open' | 'all'
+  /** Only the issues assigned to this GitHub login; absent or null for every comment. */
+  assignee?: string | null
 }
 
 export const DEFAULT_LAYOUT: Layout = {
@@ -288,6 +386,17 @@ export const useStore = create<AppState>(() => ({
   places: {},
   selectedComment: null,
   commentFilter: { round: null, status: 'open' },
+  commentDrafts: [],
+  composer: null,
+  submitting: null,
+  postAsk: null,
+  github: null,
+  githubPeople: null,
+  githubSignIn: { phase: 'idle', code: null, url: null, why: null },
+  githubSignOut: { phase: 'idle', why: null, note: null },
+  githubOpen: false,
+  issueSync: { busy: false, at: null, why: null },
+  issuePosting: [],
   google: null,
   googleBusy: false,
   replies: [],
@@ -344,6 +453,11 @@ export const useStore = create<AppState>(() => ({
   remote: null,
   saving: null,
   pushing: null,
+  getLatest: null,
+  conflictView: null,
+  merging: false,
+  syncCheck: { busy: false, at: null, why: null },
+  openFromGitHub: null,
   timeline: [],
   timelineScope: 'paper',
   historyOpen: false,
@@ -386,10 +500,17 @@ export function placeOf(state: Pick<AppState, 'places'>, comment: ReviewComment)
 
 export function passesFilter(comment: ReviewComment, filter: CommentFilter): boolean {
   if (filter.round && comment.round !== filter.round) return false
-  return filter.status === 'all' || comment.open
+  if (filter.assignee && !comment.issue?.assignees.some((a) => a.toLowerCase() === filter.assignee!.toLowerCase())) return false
+  // a change that has not reached GitHub stays in view: its card is where it is sent from
+  return filter.status === 'all' || comment.open || !!comment.issue?.pending
 }
 
 /** What the right pane shows. A paper with no rounds of comments has nothing to reply to. */
 export function dockTab(state: Pick<AppState, 'layout' | 'rounds'>): 'paper' | 'reply' {
-  return state.layout.dockTab === 'reply' && state.rounds.length === 0 ? 'paper' : state.layout.dockTab
+  return state.layout.dockTab === 'reply' && !hasReplyRounds(state.rounds) ? 'paper' : state.layout.dockTab
+}
+
+/** Whether any round can be replied to. The round of GitHub issues is answered on GitHub, and has no reply document. */
+export function hasReplyRounds(rounds: readonly { source: string | null }[]): boolean {
+  return rounds.some((r) => r.source !== 'github')
 }

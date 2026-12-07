@@ -44,10 +44,39 @@ def _kernel_python() -> str | None:
 
 
 @pytest.fixture(autouse=True)
+def scratch_config_dir(tmp_path, monkeypatch) -> Path:
+    """No test reads or writes the person's real settings folder (~/.config/scriptorium: the Google sign-in, the
+    issues cache): a scratch folder, whatever a test then sets itself."""
+    folder = tmp_path / "scriptorium-config"
+    monkeypatch.setenv("SCRIPTORIUM_CONFIG_DIR", str(folder))
+    return folder
+
+
+@pytest.fixture(autouse=True)
 def no_zotero(monkeypatch) -> None:
     """Every test starts with Zotero nowhere (subprocess servers inherit it), whatever
     an earlier test pointed it at."""
     monkeypatch.setenv("SCRIPTORIUM_ZOTERO", NO_ZOTERO)
+
+
+@pytest.fixture(scope="session")
+def _signed_out_gh(tmp_path_factory) -> dict:
+    """One stand-in for `gh`, signed out, made once: the environment that points at it."""
+    import fakegh
+    fake = fakegh.FakeGitHub(tmp_path_factory.mktemp("no-github"))
+    fake.state = {**fake.state, "signed_in": False}
+    return fake.env()
+
+
+@pytest.fixture(autouse=True)
+def no_real_github(_signed_out_gh, monkeypatch) -> None:
+    """GitHub is nowhere, and the real `gh` of this computer (signed in, perhaps) is never run: a
+    test that wants GitHub installs the stand-in itself, `fakegh.FakeGitHub(folder).activate(monkeypatch)`,
+    which replaces these variables."""
+    for k, v in _signed_out_gh.items():
+        monkeypatch.setenv(k, v)
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

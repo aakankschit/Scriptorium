@@ -1,6 +1,7 @@
 /** Versions in the window: Save a Version, Push, the History list in the sidebar, Compare With,
  * putting the whole paper back, and a passage's layers. */
 
+import { commentLabel } from '../lib/issues'
 import { useEffect, useState } from 'react'
 import type { HistoryFile, Layer, TimelineEntry } from '@shared/types'
 import { compareWith } from '../history'
@@ -34,7 +35,10 @@ import {
   setTimelineScope,
 } from '../versions'
 import { since, slug, when } from '../lib/versionText'
+import { explainFailure } from '../lib/sync'
+import { openGetLatest } from '../sync'
 import { useDialogFocus } from './dialogFocus'
+import { IdentityOffer } from './SyncParts'
 import { ChevronIcon, CloseIcon } from './icons'
 
 /** One empty list, so that a selector gives the same answer when nothing has changed. */
@@ -160,9 +164,10 @@ export function SaveDialog() {
       </section>
       {state.error && (
         <p className="version-error" role="alert">
-          {state.error}
+          {explainFailure(state.error, state.errorKind).kind === 'identity' ? explainFailure(state.error, state.errorKind).sentence : state.error}
         </p>
       )}
+      {state.error && explainFailure(state.error, state.errorKind).kind === 'identity' && <IdentityOffer after={() => editSave({})} />}
     </Dialog>
   )
 }
@@ -175,7 +180,9 @@ export function PushDialog() {
   const state = useStore((s) => s.pushing)
   const remote = useStore((s) => s.remote)
   const terminal = useStore((s) => terminalName(s.platform))
-  if (!state) return null
+  // Get the Latest, opened from here, is shown instead; Push Versions is back as soon as it is closed
+  const getting = useStore((s) => s.getLatest !== null || s.conflictView !== null)
+  if (!state || getting) return null
   const close = cancelPush
   const ahead = remote ? (remote.ahead ?? remote.unpushed.length) : 0
   const noRemote = remote && !remote.remote
@@ -198,7 +205,7 @@ export function PushDialog() {
             Cancel
           </button>
           {!noRemote && (
-            <button className="button primary" disabled={state.busy || state.checking || !remote || ahead === 0} onClick={() => void confirmPush()}>
+            <button className="button primary" disabled={state.busy || state.checking || !remote || ahead === 0 || behind > 0} onClick={() => void confirmPush()}>
               {state.busy ? 'Pushing…' : ahead ? `Push ${count(ahead, 'Version')}` : 'Push'}
             </button>
           )}
@@ -241,9 +248,14 @@ export function PushDialog() {
             </section>
           )}
           {behind > 0 && (
-            <p className="version-error" role="alert">
-              The remote has {count(behind, 'version')} this computer does not have. Bring {behind === 1 ? 'it' : 'them'} in first, in {terminal} in the paper’s folder: <code>git pull</code>.
-            </p>
+            <div className="version-error" role="alert">
+              <p>
+                Your coauthors have {count(behind, 'version')} that this computer does not have. Get {behind === 1 ? 'it' : 'them'} first: they come in beside yours, and then you can push.
+              </p>
+              <button className="button primary" onClick={() => void openGetLatest('push')}>
+                Get the Latest…
+              </button>
+            </div>
           )}
           {remote.fetched && behind === 0 && <p className="np-hint">Checked: the remote has nothing this computer lacks.</p>}
           <p className="np-hint">Named versions and sends go with the versions they mark. The app’s own checkpoints stay on this computer.</p>
@@ -580,7 +592,7 @@ export function CompareOtherButton() {
 function layerTitle(l: Layer, i: number, all: Layer[]): string {
   if (!l.comment) return 'Before any change'
   const newest = i === all.length - 1
-  return newest && l.state === 'stands' ? `${l.comment} · now` : l.comment
+  return newest && l.state === 'stands' ? `${commentLabel(l.comment)} · now` : commentLabel(l.comment)
 }
 
 export function LayersDialog() {
@@ -607,7 +619,7 @@ export function LayersDialog() {
     >
       {state.loading && <p className="np-hint">Looking…</p>}
       {state.error && <p className="version-error">{state.error}</p>}
-      {!state.loading && !state.error && layers.length === 0 && <p>No change is recorded for {state.comment}.</p>}
+      {!state.loading && !state.error && layers.length === 0 && <p>No change is recorded for {commentLabel(state.comment)}.</p>}
       {layers.map((l, i) => (
         <div key={i} className="layer" data-now={(i === layers.length - 1 && l.state === 'stands') || undefined}>
           <div className="layer-head">
@@ -625,7 +637,7 @@ export function LayersDialog() {
             </span>
             <span className="spacer" />
             {canPutBack && i === layers.length - 2 && (
-              <button className="chip-button" title={`Replace ${newest!.comment}’s words with these, in the editor`} onClick={() => void putBackLayer(newest!)}>
+              <button className="chip-button" title={`Replace ${commentLabel(newest!.comment!)}’s words with these, in the editor`} onClick={() => void putBackLayer(newest!)}>
                 Put back
               </button>
             )}

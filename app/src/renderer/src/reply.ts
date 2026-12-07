@@ -6,7 +6,7 @@ import type { GoogleStatus, ReplyAccess, ReplyRound, ReplyState, ReplyThread, Sh
 import { notify, saveAll, setLayout } from './actions'
 import { plain } from './lib/replyStatus'
 import { SyncQueue } from './lib/syncQueue'
-import { dockTab, get, set, type AppState, type ReplyShow, type ReplySync, type ReplyThreads, type ReplyView } from './store'
+import { dockTab, get, hasReplyRounds, set, type AppState, type ReplyShow, type ReplySync, type ReplyThreads, type ReplyView } from './store'
 
 const api = window.api
 /** How long after the last change to an answer the Doc is updated: a run of edits is one upload. */
@@ -92,7 +92,7 @@ export function resetReply(): void {
 
 /** Read where each round's reply stands, and update the Docs that are behind. Called whenever the ledger was read. */
 export async function loadReply(): Promise<void> {
-  if (!get().rounds.length) {
+  if (!hasReplyRounds(get().rounds)) {
     set({ replies: [], people: [], replyRound: null })
     return
   }
@@ -104,14 +104,17 @@ export async function loadReply(): Promise<void> {
   if (run !== loadRun) return
   if (google.ok) set({ google: google.result })
   if (!state.ok) return
+  // the round of GitHub issues has no reply document: the backend leaves it out, and so does this
+  const issueRounds = new Set(get().rounds.filter((r) => r.source === 'github').map((r) => r.prefix))
+  const replies = state.result.rounds.filter((r) => !issueRounds.has(r.prefix))
   set((s) => ({
-    replies: state.result.rounds,
+    replies,
     people: state.result.people,
-    replyRound: pickRound(s, state.result.rounds),
+    replyRound: pickRound(s, replies),
   }))
   const { settings, google: signIn, replySync } = get()
   if (!settings?.replyAuto || signIn?.signed_in === false) return
-  for (const round of state.result.rounds) {
+  for (const round of replies) {
     const sync = replySync[round.prefix]
     // signing in again, or making a deleted Doc again, is for the person to do
     const stuck = sync?.phase === 'failed' && (sync.kind === 'sign-in' || sync.kind === 'gone')

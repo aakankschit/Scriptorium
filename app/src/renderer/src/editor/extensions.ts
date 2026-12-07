@@ -1,5 +1,6 @@
 /** What every editor buffer is set up with: language, look, keys. */
 
+import { commentLabel } from '../lib/issues'
 import { unifiedMergeView } from '@codemirror/merge'
 import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -34,6 +35,7 @@ import { Tag, tags as t } from '@lezer/highlight'
 import type { MarkdownConfig } from '@lezer/markdown'
 import { lineFirstDiff } from '../lib/lineDiff'
 import { changeBarsCompartment } from './changeBars'
+import { commentButton } from './commentButton'
 import { citationExtension, type CitationSource } from './citations'
 import { figureExtension, type FigureSource } from './figures'
 
@@ -322,8 +324,8 @@ class ChangeChip extends WidgetType {
   toDOM(): HTMLElement {
     const chip = document.createElement('button')
     chip.className = 'cm-change-chip'
-    chip.textContent = this.comment
-    chip.title = `Changed for ${this.comment}. Click for this passage layer by layer.`
+    chip.textContent = commentLabel(this.comment)
+    chip.title = `Changed for ${commentLabel(this.comment)}. Click for this passage layer by layer.`
     chip.onmousedown = (e) => {
       e.preventDefault()
       onChangeChip?.(this.comment, this.record)
@@ -418,6 +420,7 @@ export function bufferExtensions(path: string, hooks: BufferHooks, figures?: Fig
     matchPlugin(includeMatcher),
     flashField,
     commentField,
+    /\.(qmd|md|markdown)$/i.test(path) ? commentButton : [],
     changeMarkField,
     compareCompartment.of([]),
     changeBarsCompartment.of([]),

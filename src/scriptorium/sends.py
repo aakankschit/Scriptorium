@@ -169,13 +169,17 @@ def author_entries(repo: Path, root: Path) -> list[dict]:
 
 def coauthors(cfg: dict, repo: Path, root: Path) -> dict[str, dict]:
     """Everyone a version can go to, by initials: the paper's authors, then the
-    `[coauthors]` table, which adds people and overrides names or initials."""
+    `[coauthors]` table, which adds people and overrides names or initials. Each has a `github`:
+    the login that person's issues and assignments go by (`[coauthors.JS] github = "jsmith"`), or None."""
     people: dict[str, dict] = {}
     for i, a in enumerate(author_entries(repo, root)):
         people.setdefault(L.initials_of(a["name"]), {**a, "author": i + 1})
     for k, v in (cfg.get("coauthors") or {}).items():
         v = v if isinstance(v, dict) else {"name": str(v)}
         people[k.upper()] = {**people.get(k.upper(), {}), **v}
+    for person in people.values():
+        login = person.get("github")
+        person["github"] = login.strip().lstrip("@") if isinstance(login, str) and login.strip() else None
     return people
 
 
@@ -786,6 +790,8 @@ def gather(cfg: dict, repo: Path, reviews_dir: Path, root: Path) -> dict:
     for rd in L.rounds(reviews_dir):
         data = L.load(rd)
         rnd = data["round"]
+        if rnd.get("source") == "github":
+            continue   # issues are not a version someone read: nothing was sent for them
         live = [c for c in data["comments"] if c["status"] != "duplicate"]
         ini = rnd["initials"]
         row(ini)

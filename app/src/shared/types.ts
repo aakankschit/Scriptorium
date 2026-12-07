@@ -249,7 +249,7 @@ export interface NewPaperMade {
   commit: boolean
 }
 
-export type ToolKey = 'backendOverride' | 'quartoPath' | 'texBin' | 'uvPath' | 'gitPath' | 'lfsPath'
+export type ToolKey = 'backendOverride' | 'quartoPath' | 'texBin' | 'uvPath' | 'gitPath' | 'lfsPath' | 'ghPath'
 export interface ToolRow { key: ToolKey; label: string; source: 'bundled' | 'own' | 'missing'; path: string; version?: string; override: boolean }
 export interface SetupState { rows: ToolRow[]; progress: number | null; error: string | null }
 export interface NewPaperResult {
@@ -388,6 +388,8 @@ export interface ReviewComment {
   anchor: { file: string; line: number; text: string } | null
   /** Where the ledger last recorded the sentence. */
   where: CommentPlace | null
+  /** The GitHub issue this comment is, for the round of issues; null for every other comment. */
+  issue: IssueInfo | null
 }
 
 export const COMMENT_STATUSES = ['open', 'applied', 'partial', 'answered', 'declined', 'deferred', 'duplicate', 'noted'] as const
@@ -521,7 +523,7 @@ export type ZoteroTrouble = 'closed' | 'off' | 'old' | 'error'
  * Zotero could not be read, when that was the trouble. */
 export type BackendAnswer<T> =
   | { ok: true; result: T }
-  | { ok: false; message: string; kind: TroubleKind | null; code?: number | null; zotero?: ZoteroTrouble | null }
+  | { ok: false; message: string; kind: TroubleKind | null; code?: number | null; zotero?: ZoteroTrouble | null; data?: string | null }
 
 // ---------------------------------------------------------------------------
 // References, and the Zotero app on this computer
@@ -927,6 +929,8 @@ export interface VersionInfo {
   short: string
   subject: string
   time: string
+  /** Who made it (incoming versions from `sync.status`); absent on older backends. */
+  author?: string | null
 }
 
 /** What `versions.save` made. */
@@ -974,6 +978,27 @@ export interface RemoteStatus {
   fetched: boolean
   fetch_error: string | null
 }
+
+// ---- GitHub and coauthors (docs/collaboration-contract.md, section 5) ----
+// RemoteStatus and VersionInfo are the contract's names for what `versions.remote` gives and for one version.
+
+export interface GitHubAccount { installed: boolean; signed_in: boolean; login: string | null; name: string | null; why: string | null; id?: number | null; email?: string | null }
+export interface GitHubRepo { slug: string; url: string; private: boolean; visibility: 'public' | 'private' | 'internal'; has_issues: boolean; can_push: boolean; default_branch: string }
+export interface GitHubStatus { account: GitHubAccount; repo: GitHubRepo | null; repo_why: string | null }
+export interface GitHubPerson { login: string; name: string | null }
+export interface CoauthorLink { initials: string; name: string; email: string | null; github: string | null }
+export interface GitHubPeople { me: string | null; assignable: GitHubPerson[]; coauthors: CoauthorLink[] }
+export interface GitHubRepoChoice { slug: string; private: boolean; description: string | null; updated: string | null }
+export interface CommentDraft { key: string; file: string; line: number; end_line: number; quote: string; context: string; comment: string; suggestion: { old: string; new: string } | null; assignees: string[]; created: string; sha: string | null }
+export interface IssueInfo { number: number; url: string; state: 'open' | 'closed'; state_reason: string | null; author: string; assignees: string[]; pending: 'held' | 'retry' | null; pending_why: string | null; trusted: boolean; edited: boolean }
+export interface SubmitPreview { slug: string; url: string; private: boolean; visibility: string; has_issues: boolean; can_push: boolean; count: number; people: { login: string; name: string | null; count: number }[]; unassignable: string[]; unlinked: number; problems: string[] }
+export interface SubmitResult { created: { key: string; number: number; url: string; assignees: string[]; dropped: string[]; dropped_why: string | null }[]; failed: { key: string; why: string } | null; remaining: string[] }
+export interface IssueSync { synced: string | null; total: number; new: number[]; changed: number[]; pushed: number[]; why: string | null }
+/** Why a sync call failed, as the backend names it (the JSON-RPC error's `data`, or `sync.status`'s top-level `kind`). */
+export type SyncKind = 'offline' | 'signed-out' | 'no-remote' | 'no-access' | 'unfinished' | 'identity' | 'behind' | 'other'
+export interface SyncStatus extends RemoteStatus { kind?: SyncKind | null; state: 'idle' | 'merging'; incoming: VersionInfo[]; incoming_files: string[]; overlap: string[]; identity: { name: string; email: string } | null }
+export interface ConflictFile { path: string; kind: 'text' | 'binary' | 'deleted'; base: string | null; ours: string | null; theirs: string | null; merged: string | null }
+export type PullResult = { state: 'current' } | { state: 'needs_version'; files: string[] } | { state: 'conflicts'; files: ConflictFile[] } | { state: 'merged'; versions: number; files: string[] }
 
 /** A version the editor can compare with (`versions.targets`). */
 export interface CompareTarget {
@@ -1212,6 +1237,7 @@ export interface Settings {
   uvPath: string
   gitPath: string
   lfsPath: string
+  ghPath: string
   backendOverride: string
   recent: string[]
   layout: Layout
@@ -1227,6 +1253,8 @@ export interface Settings {
   claudeAuth: ClaudeAuth | null
   /** The last chat about each paper with each assistant, to go back to. */
   chats: Record<string, Partial<Record<AssistantId, { sessionId: string; at: string }>>>
+  /** By paper folder: post my status changes to GitHub without asking ("Do this from now on for this paper"). */
+  githubPost: Record<string, boolean>
 }
 
 export interface InitialState {
@@ -1280,6 +1308,11 @@ export type MenuAction =
   | 'save-version'
   | 'push-versions'
   | 'show-history'
+  | 'open-from-github'
+  | 'comment-selection'
+  | 'submit-comments'
+  | 'sync-issues'
+  | 'get-latest'
 
 /** One key for each thing rendered: a document in a format, and for a PDF set as a journal, in which. */
 export const renderKey = (job: RenderJob): string =>

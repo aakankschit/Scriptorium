@@ -32,7 +32,7 @@ with (stage / "THIRD-PARTY-NOTICES").open("w", encoding="utf-8", newline="\n") a
                                if c.startswith("License ::") and c.split(" :: ")[-1] != "OSI Approved")
         section(f"{wheel.metadata['Name']} {wheel.version}", terms.strip() or "See package notices below.")
     seen = {}
-    for root in [stage / tool for tool in ("quarto", "git", "python", "uv")] + [tex]:
+    for root in [stage / tool for tool in ("quarto", "git", "python", "uv", "gh")] + [tex]:
         for path in sorted(root.rglob("*")):
             if path.is_symlink() or not path.is_file():
                 continue

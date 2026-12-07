@@ -6,6 +6,12 @@ uv run pytest -m "not e2e"                                     # seconds: no Qua
 SCRIPTORIUM_TEST_PYTHON=/path/to/kernel/python uv run pytest   # plus a review round, the figure tools and a fresh scaffold, end to end
 ```
 
+Every test runs with a scratch settings folder. A guard in `tests/conftest.py` (`scratch_config_dir`, applied to every test) sets `SCRIPTORIUM_CONFIG_DIR` to a temporary folder, so no test reads or writes the real `~/.config/scriptorium` (the Google sign-in, the copy of GitHub's issues).
+
+Three test files are blind contract tests: `tests/test_issues_contract.py`, `tests/test_sync_contract.py` and `tests/test_amendments_contract.py`. They were written from [the contract](collaboration-contract.md) alone, without reading the implementation, so they check what was agreed and not what the code happens to do. Do not edit them to make code pass: a failure means the code or the contract is wrong. Each file's docstring lists what it leaves unpinned.
+
+`tests/real_github_shapes.json` holds GitHub's own answers, fetched from a public repository without signing in, with the logins and texts replaced by made-up ones. `test_github_shapes` in `tests/test_issues.py` reads the code against it, so the code is checked against GitHub's real field names and not only against the stand-in's.
+
 The end-to-end tests skip themselves when Quarto, LaTeX, latexdiff, uv or a kernel Python with matplotlib, pandas and jupyter-cache is missing. The scaffold test builds a paper environment with `uv sync`, so it needs uv's cache or a network.
 
 The paper template is `src/scriptorium/data/template/` (Copier, with `[[ ]]` and `[% %]` as its Jinja delimiters so Quarto's `{{< >}}` shortcodes pass through). Its questions are in `src/scriptorium/data/questions.yml`.
@@ -81,6 +87,8 @@ npm run e2e         # builds, then drives the real app on a scratch paper (Playw
 npm run typecheck
 ```
 
+Before a change is called done, run every spec in `e2e/`, one command per spec (`npx playwright test e2e/<name>.spec.ts`). One spec is not enough: a fault in the whole window, such as a broken store or a crash on start, can leave the spec you ran passing and show only in the others.
+
 The end-to-end tests need Quarto and a LaTeX installation. Their windows open without taking the keyboard. `e2e/debug.mjs` opens the app on any folder and saves a picture of the window, which is how to look at a change.
 
 `SCRIPTORIUM_SHOTS=folder` saves pictures of the window as the tests go, and `SCRIPTORIUM_THEME=dark` runs them in the dark theme.
@@ -116,6 +124,9 @@ Every test launch runs this checkout's backend (`uv run --project <repository> s
   - One test runs the Journals window on the real backend with a temporary journals folder: adds a journal in each non-downloading way (Springer Nature by name/style, RSC by name, ACS from `achemso`, a definition file, a local Quarto format), sets one as the paper's, and removes them.
 - **New papers.** Made in temporary folders by the real `scriptorium new`, skipping the uv build step, under a test git identity.
 - **Zotero.** No test talks to Zotero on your computer. Launches point the backend at an address where nothing answers ("not open"), or in `e2e/references.spec.ts` at a stand-in (`tests/fakezotero.py`, started with `uv run`) whose request log verifies Zotero is only read.
+- **GitHub.** Sign-in is `gh`'s own, so it is shared with any `gh` a developer uses in Terminal. Tests and e2e never use it: they run on the stand-in below, behind a guard, and never sign in or out of a real account. Nothing has been run against real GitHub yet. No test reaches GitHub, or the `gh` of whoever runs it. `tests/fakegh.py` is a stand-in for `gh` driven by a folder (`state.json`, `control.json`, `calls.jsonl`): signed in or out, repositories, issues, and failures such as offline or forbidden. Its docstring is the manual, and `FakeGitHub(folder).activate(monkeypatch)` points a test at it. Git remotes are bare repositories on disk, redirected so the paper still shows a `github.com` address.
+  - A guard in `tests/conftest.py` (`no_real_github`, applied to every test) points `SCRIPTORIUM_GH` at a signed-out stand-in and clears `GH_TOKEN` and `GITHUB_TOKEN`, so a test that forgot to install its own stand-in cannot run the real `gh`.
+  - Every e2e launch has a stand-in for GitHub, signed out unless the test passes `launch(paper, undefined, { github })` to seed it (who is signed in, repositories, issues). The app is told about it through the `ghPath` setting, which wins over any `gh` on the PATH. `Running.github` holds its folder for the test to read.
 - **Google.** No test talks to Google or sees your sign-in. Reply tests run the real backend against a stand-in (`tests/serve_fake_google.py`, started with `uv run`), which records requests for the tests to read.
 
 ### Opt-in live and real-tool checks

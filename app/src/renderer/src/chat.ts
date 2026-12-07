@@ -4,7 +4,8 @@
 import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, ChatEvent, ChatMode, ClaudeAuth, EditPreview } from '@shared/types'
 import { notify, openFile, requestRender, saveAll, setLayout } from './actions'
 import { editor } from './editor/controller'
-import { currentAssistant, currentEffort, currentRow, draftMessage, fixMessage, modelRows, usable } from './lib/assistants'
+import { currentAssistant, currentEffort, currentRow, messageFor, modelRows, usable } from './lib/assistants'
+import { assistantMayRead, contextComment, NOT_FOR_ASSISTANTS } from './lib/issues'
 import { diffLines } from './lib/diff'
 import { addUser, answered, applyEvent, contextLabel, EMPTY_CHAT, withContext, withPast, type ChatContext, type ChatState } from './lib/transcript'
 import { checkTouched, checkTurnTouched, refreshHistory } from './history'
@@ -198,7 +199,8 @@ export function currentContext(): ChatContext {
     file: at?.path ?? s.active,
     line: at?.line ?? null,
     selection: selection?.text.trim() || null,
-    comment: s.chatComment ?? s.selectedComment,
+    // the comment that is merely selected is attached by itself: one from someone who is not a coauthor is left out
+    comment: contextComment(s.chatComment ?? s.selectedComment, s.comments),
   }
 }
 
@@ -318,8 +320,16 @@ export function toggleChat(): void {
   if (open) focusBox()
 }
 
+/** A card's assistant button was pressed (a card that is from someone who is not a coauthor has none): say so, and stop, if the comment may not go. */
+function mayUse(commentId: string): boolean {
+  if (assistantMayRead(get().comments.find((c) => c.id === commentId))) return true
+  notify(NOT_FOR_ASSISTANTS, 'info')
+  return false
+}
+
 /** Start a message about a review comment: the box is ready, the comment goes along as context. */
 export function askAssistant(commentId: string): void {
+  if (!mayUse(commentId)) return
   set({ chatComment: commentId })
   showChat()
   focusBox()
@@ -327,9 +337,12 @@ export function askAssistant(commentId: string): void {
 
 /** Hand a review comment to the assistant to resolve: Claude through its review-walk skill, the others by the steps. */
 export function fixWithAssistant(commentId: string): void {
+  const comment = get().comments.find((c) => c.id === commentId)
+  const message = comment && messageFor('fix', get().assist?.current ?? 'claude', comment)
+  if (!message) return void notify(NOT_FOR_ASSISTANTS, 'info')
   const at = editor.cursor()
   void sendChat(
-    fixMessage(get().assist?.current ?? 'claude', commentId),
+    message,
     { file: at?.path ?? get().active, line: null, selection: null, comment: commentId },
     commentId,
   )
@@ -337,8 +350,11 @@ export function fixWithAssistant(commentId: string): void {
 
 /** Ask the assistant to propose the response to a review comment. It is recorded only when the author agrees. */
 export function draftWithAssistant(commentId: string): void {
+  const comment = get().comments.find((c) => c.id === commentId)
+  const message = comment && messageFor('draft', get().assist?.current ?? 'claude', comment)
+  if (!message) return void notify(NOT_FOR_ASSISTANTS, 'info')
   // a response is being drafted, not the text changed: nothing of this turn is the comment's change
-  void sendChat(draftMessage(commentId), { file: get().active, line: null, selection: null, comment: commentId }, null)
+  void sendChat(message, { file: get().active, line: null, selection: null, comment: commentId }, null)
 }
 
 // ---------------------------------------------------------------------------
@@ -359,7 +375,7 @@ async function runTool(name: AppToolName, args: Record<string, unknown>): Promis
         selection: selection ? { text: selection.text, from_line: selection.fromLine, to_line: selection.toLine } : null,
         open_files: s.tabs,
         unsaved_files: Object.keys(s.dirty).filter((path) => s.dirty[path]),
-        selected_comment: s.selectedComment,
+        selected_comment: contextComment(s.selectedComment, s.comments),
         preview_document: s.previewDoc,
       }
     }
@@ -374,7 +390,7 @@ async function runTool(name: AppToolName, args: Record<string, unknown>): Promis
     }
     case 'show_comment': {
       const id = String(args.id ?? '')
-      if (!s.comments.some((c) => c.id === id)) throw new Error(`There is no review comment ${id} in this paper's ledger.`)
+      if (!s.comments.some((c) => c.id === id)) throw new Error(`There is no review comment ${id} in this paper's ledger.`) // for the assistant: the stored ID
       await revealComment(id)
       return `Comment ${id} is selected, and the editor is at its sentence.`
     }

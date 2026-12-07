@@ -1,4 +1,5 @@
 import { AppliedDialog, ChangesDialog, HistoryStatusItem, UndoDialog } from './HistoryParts'
+import { ConflictDialog, GetLatestDialog, SyncStatusItem } from './SyncParts'
 import { ComparePicker, LayersDialog, PushDialog, RestorePaperDialog, SaveDialog, VersionStatusItems } from './VersionParts'
 import { useEffect, useRef, useState } from 'react'
 import { renderKey, type RenderFormat } from '@shared/types'
@@ -14,6 +15,8 @@ import { showReply } from '../reply'
 import { previewJob, set, useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
 import { ExportDialog } from './ExportDialog'
+import { GitHubDialog } from './GitHubDialog'
+import { GitHubStatusItem, IssueSyncItem, PostAskDialog, SubmitDialog } from './IssueParts'
 import { JournalsDialog } from './JournalsDialog'
 import { CloseIcon } from './icons'
 import { ChecksDialog, DoctorStatusItem, EnvStatusItem, PythonDialog } from './PythonPanel'
@@ -172,7 +175,10 @@ export function StatusBar() {
         <span className="spacer" />
         <HistoryStatusItem />
         <VersionStatusItems />
+        <SyncStatusItem />
         <ChatStatusItem />
+        <IssueSyncItem />
+        <GitHubStatusItem />
         <ReplyStatusItem />
         <ReferencesStatusItem />
         <DoctorStatusItem />
@@ -198,6 +204,11 @@ export function StatusBar() {
       <ComparePicker />
       <RestorePaperDialog />
       <LayersDialog />
+      <SubmitDialog />
+      <PostAskDialog />
+      <GitHubDialog />
+      <GetLatestDialog />
+      <ConflictDialog />
       {versions && <BackendVersionDialog {...versions} close={() => setVersions(null)} />}
     </>
   )

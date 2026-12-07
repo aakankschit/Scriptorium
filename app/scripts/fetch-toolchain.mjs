@@ -38,8 +38,8 @@ for (const file of ['../hatch_build.py', '../pyproject.toml', '../uv.lock', 'res
   'scripts/fetch-toolchain.mjs', 'scripts/check-installed.py', 'scripts/trim-python.py', 'scripts/toolchain-notices.py', 'scripts/uv-notices.py']) inputs.update(await readFile(join(app, file)))
 const buildId = inputs.digest('hex')
 const required = ['TinyTeX.tar.gz', 'THIRD-PARTY-NOTICES', ...(windows
-  ? ['python/python.exe', 'quarto/bin/quarto.exe', 'uv/uv.exe', 'git/cmd/git.exe', 'git/bin/bash.exe']
-  : ['python/bin/python3', 'quarto/bin/quarto', 'uv/uv', 'git/bin/git'])]
+  ? ['python/python.exe', 'quarto/bin/quarto.exe', 'uv/uv.exe', 'git/cmd/git.exe', 'git/bin/bash.exe', 'gh/bin/gh.exe']
+  : ['python/bin/python3', 'quarto/bin/quarto', 'uv/uv', 'git/bin/git', 'gh/bin/gh'])]
 const previous = await readFile(join(output, 'manifest.json'), 'utf8').then(JSON.parse).catch(() => ({}))
 const exists = path => access(path).then(() => true, () => false)
 function checkInstalled(root) {
@@ -82,7 +82,8 @@ try {
     const file = await archive(pin)
     const dest = name === 'tinytex' ? work : join(stage, name)
     await mkdir(dest, { recursive: true })
-    const strip = name === 'python' || (name === 'uv' && !windows)
+    // The macOS gh archive wraps everything in one folder; the Windows one does not.
+    const strip = name === 'python' || (name === 'uv' && !windows) || (name === 'gh' && !windows)
     if (windows && file.endsWith('.exe')) {
       run('7z', ['x', '-t7z', '-y', '-o' + dest, file])
       continue

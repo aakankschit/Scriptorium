@@ -68,6 +68,8 @@ def rounds_on(send: dict, reviews_dir: Path, registry: dict) -> list[tuple[Path,
     out = []
     for rd in L.rounds(reviews_dir):
         d = L.load(rd)
+        if d["round"].get("source") == "github":
+            continue   # answered on GitHub
         s = sends.round_send(d["round"], registry["sends"])
         if s and s["id"] == send["id"]:
             out.append((rd, d))
@@ -79,6 +81,9 @@ def resolve(ref: str, reviews_dir: Path) -> Target:
     rd = L.find_round(reviews_dir, ref)
     if rd is not None:
         data = L.load(rd)
+        if data["round"].get("source") == "github":
+            raise SystemExit(f"error: {data['round']['prefix']} is the comments from GitHub issues. They are answered on "
+                             "GitHub: set a comment's status and the app posts the response to its issue.")
         return Target("round", [(rd, data)], sends.round_send(data["round"], registry["sends"]), registry)
     send = sends.find_send(registry["sends"], ref) if re.match(r"^(sent/)?\d{4}-\d{2}-\d{2}", ref) else None
     if send is None:

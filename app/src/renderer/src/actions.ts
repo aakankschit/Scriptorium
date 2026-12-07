@@ -6,12 +6,13 @@ import { listenToChat, loadChat, newChat, showChat, toggleChat } from './chat'
 import { editor } from './editor/controller'
 import { refreshThumbs, resetFigures, runCellAtCursor } from './figures'
 import { listenToExport, loadFormats, openExport } from './formats'
+import { commentOnSelection, listenToGitHub, loadDrafts, openSubmit, resetIssues, syncIssues } from './issues'
 import { listenToNewPaper, openNewPaper } from './newPaper'
 import { checkPaperSoon, environmentDescribed, loadEnvironment, lookOnReturn, openChecks, openPython } from './python'
 import { buildDiff, resetReply, showReply, updateNow } from './reply'
 import { listenToReferences, openCitePalette, openReferences, refreshFromZotero, reloadRefsSoon, resetReferences } from './references'
 import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate } from './reviews'
-import { allFiles, DEFAULT_LAYOUT, documentOf, get, previewJob, set } from './store'
+import { allFiles, DEFAULT_LAYOUT, documentOf, get, hasReplyRounds, previewJob, set } from './store'
 import { unwrapped } from './lib/errors'
 
 const api = window.api
@@ -22,6 +23,8 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined
 
 import { compareOpened, loadHistory, refreshHistorySoon, showChanges, toggleCompareWithLast } from './history'
 import { openPicker, openPush, openSave, showHistory } from './versions'
+import { checkIncoming, openGetLatest, resetSync, startSync } from './sync'
+import { listenToCloneLog, openFromGitHub } from './openFromGitHub'
 
 function message(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e)
@@ -74,6 +77,12 @@ export async function boot(): Promise<void> {
     listenToNewPaper(),
     listenToExport(),
     ...listenToReferences(),
+    ...listenToGitHub(),
+    // the issues are read again when the window comes back, at most every five minutes
+    onWindowFocus(() => get().phase === 'ready' && void syncIssues('focus')),
+    // coauthors' versions are looked for when the window comes back too, at most every five minutes (its own limit)
+    onWindowFocus(() => get().phase === 'ready' && void checkIncoming('focus')),
+    listenToCloneLog(),
   ]
   if (initial.paper) await openPaper(initial.paper)
   else set({ phase: 'welcome' })
@@ -167,6 +176,7 @@ export async function openPaper(folder: string): Promise<void> {
       selectedComment: null,
       commentFilter: { round: null, status: 'open' },
     })
+    resetIssues()
     resetReply()
     resetReferences()
     loadEnvironment(info)
@@ -174,6 +184,11 @@ export async function openPaper(folder: string): Promise<void> {
     void loadChat()
     reportDirty()
     void loadReviews()
+    void loadDrafts()
+    // never waited for: the paper opens at once, and a failure shows in the status bar
+    void syncIssues('open')
+    resetSync()
+    void startSync().catch(() => {}) // a look for coauthors' versions never stops a paper opening
     void loadHistory()
     if (!reopening) {
       for (const path of tabs) await openFile(path, undefined, false)
@@ -501,7 +516,7 @@ async function onMenu(action: MenuAction): Promise<void> {
       if (phase === 'ready') set({ importReviewOpen: true })
       break
     case 'show-reply':
-      if (phase === 'ready' && get().rounds.length) showReply()
+      if (phase === 'ready' && hasReplyRounds(get().rounds)) showReply()
       break
     case 'update-reply':
       if (phase === 'ready') updateNow()
@@ -552,6 +567,21 @@ async function onMenu(action: MenuAction): Promise<void> {
       break
     case 'refresh-references':
       if (phase === 'ready') await refreshFromZotero()
+      break
+    case 'comment-selection':
+      if (phase === 'ready') await commentOnSelection()
+      break
+    case 'submit-comments':
+      if (phase === 'ready') await openSubmit()
+      break
+    case 'sync-issues':
+      if (phase === 'ready') await syncIssues('asked')
+      break
+    case 'get-latest':
+      if (phase === 'ready') await openGetLatest('menu')
+      break
+    case 'open-from-github':
+      await openFromGitHub()
       break
   }
 }

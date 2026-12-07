@@ -274,7 +274,7 @@ def test_recipients_and_people(paper):
             sends.parse_recipients(bad)
     from scriptorium import config
     people = sends.coauthors(config.load(), paper, paper / "manuscript.qmd")
-    assert people["JS"] == {"name": "John Smith", "email": "js@example.org", "author": 2}
+    assert people["JS"] == {"name": "John Smith", "email": "js@example.org", "author": 2, "github": None}
     assert people["XY"]["name"] == "Xavier Young" and people["LA"]["author"] == 1
     assert sends.paper_slug(paper) == "my-paper"
 

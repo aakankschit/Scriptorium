@@ -33,6 +33,7 @@ import { CODEX_MISSING, CodexSession, lookAtCodex } from './codex'
 import { resolveEnv } from './env'
 import { lookAtOllama } from './ollama'
 import { buildMenu } from './menu'
+import * as github from './github'
 import * as newPaper from './newPaper'
 import { execTool } from './proc'
 import { prepareTex } from './tex'
@@ -566,7 +567,7 @@ async function answer<T>(call: Promise<T>): Promise<BackendAnswer<T>> {
     const kind = data && KINDS.includes(data) ? (data as TroubleKind) : null
     const zotero = data && ZOTERO_KINDS.includes(data) ? (data as ZoteroTrouble) : null
     const code = e instanceof RpcFailure ? e.code : null
-    return { ok: false, message: e instanceof Error ? e.message : String(e), kind, code, zotero }
+    return { ok: false, message: e instanceof Error ? e.message : String(e), kind, code, zotero, data }
   }
 }
 
@@ -769,6 +770,46 @@ function registerIpc(): void {
     answer(sessionOf(event.sender).replyDiff(round, !!rebuild)),
   )
   ipcMain.handle('versions:diff', (event, rev: string, rebuild: boolean) => answer(sessionOf(event.sender).versionDiff(String(rev), !!rebuild)))
+  // GitHub, with or without a paper: who is signed in, signing in, the repositories, copying one
+  ipcMain.handle('github:account', async () => {
+    const tools = await toolsNow()
+    return github.account(tools.argv, tools.env)
+  })
+  ipcMain.handle('github:login', async (event) => {
+    const tools = await toolsNow()
+    return github.login(tools.argv, tools.env, code => send(event.sender, 'github:code', code)).done
+  })
+  ipcMain.handle('github:logout', async () => {
+    const tools = await toolsNow()
+    return github.logout(tools.argv, tools.env)
+  })
+  ipcMain.handle('github:cancel-login', () => github.cancelLogin())
+  ipcMain.handle('github:repos', async () => {
+    const tools = await toolsNow()
+    return github.repos(tools.argv, tools.env)
+  })
+  ipcMain.handle('github:clone', async (event, slug: string, parent: string) => {
+    const tools = await toolsNow()
+    return github.clone(tools.argv, tools.env, String(slug), String(parent), line => send(event.sender, 'github:clone-log', line))
+  })
+  ipcMain.handle('github:pick-parent', async (event, from: string) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Where to Put the Paper',
+      message: 'Choose the folder to copy the paper into',
+      defaultPath: isFolder(from) ? from : undefined,
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('shell:external', async (_event, url: string): Promise<boolean> => {
+    if (!github.isGitHubUrl(url)) return false
+    // a test's window opens no browser over whoever is at the computer
+    if (quiet) (globalThis as { scriptoriumExternal?: string }).scriptoriumExternal = url
+    else await shell.openExternal(url)
+    return true
+  })
   ipcMain.handle('shell:open', async (_event, file: string) => {
     // a test's window opens nothing over whoever is at the computer
     if (quiet) (globalThis as { scriptoriumOpened?: string }).scriptoriumOpened = String(file)

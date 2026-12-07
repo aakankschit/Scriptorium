@@ -478,7 +478,7 @@ def zotero_link(p: dict) -> dict:
 # other lines the anchor could have been) stays in the ledger.
 COMMENT_FIELDS = ("id", "seq", "page", "type", "author", "created", "comment", "quote", "quote_kind", "context",
                   "replies", "crop_size", "kind", "status", "response", "links", "group", "proposal",
-                  "suggestion", "resolved_in", "flags", "updated", "document", "changes")
+                  "suggestion", "resolved_in", "flags", "updated", "document", "changes", "issue")
 
 
 def reviews_dir() -> Path:
@@ -488,7 +488,8 @@ def reviews_dir() -> Path:
 
 def comment_view(rd: Path, data: dict, c: dict) -> dict:
     """A ledger entry as the app shows it: with its round, where it is now, and
-    its crop's path from the paper's folder."""
+    its crop's path from the paper's folder. `issue` is what GitHub says of a comment that
+    came from an issue (null for every other comment)."""
     repo = Path.cwd()
     out = {k: c.get(k) for k in COMMENT_FIELDS}
     anchor = c.get("anchor")
@@ -592,11 +593,19 @@ def review_intake(p: dict) -> dict:
 
 @method("ledger.set")
 def ledger_set(p: dict) -> dict:
-    """Change a comment's status, response, kind, group or flags. Returns the comment."""
+    """Change a comment's status, response, kind, group or flags. Returns the comment.
+    This never calls GitHub (it runs on the reader thread). For a comment from a GitHub issue, a new
+    status that disagrees with the issue's open or closed is only noted here: held back (`post` false) or
+    to be sent (`post` true, noted "retry"); the app then calls `issues.push`, and `issues.sync` retries."""
     cid = _one(p, "id", str)
+    post = p.get("post", False)
+    if not isinstance(post, bool):
+        raise SystemExit("error: post is true or false")
     L.set_fields(reviews_dir(), cid, status=p.get("status"), kind=p.get("kind"), response=p.get("response"),
                  group=p["group"] if "group" in p else L.UNSET, resolved_in=p.get("resolved_in"),
                  flag=p.get("flag") or (), unflag=p.get("unflag") or ())
+    if cid.upper().startswith(f"{L.ISSUE_PREFIX}."):
+        L.note_issue_status(reviews_dir(), cid, p.get("status"), post)
     return comment_view(*L.locate_id(reviews_dir(), cid))
 
 
@@ -1102,6 +1111,205 @@ def changes_note(p: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# GitHub, the comments that come as issues, and versions between coauthors
+# ---------------------------------------------------------------------------
+#
+# What waits on GitHub is slow and holds up nothing: it takes WORK_LOCK only around what it
+# writes. Errors arrive as their sentences (GitHubError and HistoryError are SystemExits).
+
+def _paper_repo() -> Path:
+    return Path(settings()["repo"])
+
+
+def _coauthors() -> dict[str, dict]:
+    cfg = settings()
+    repo = Path(cfg["repo"])
+    return sends.coauthors(cfg, repo, sends.root_document(cfg, repo))
+
+
+@method("github.status", slow=True, locked=False)
+def github_status(_: dict) -> dict:
+    """Who is signed in to GitHub, and the paper's repository: `{account, repo, repo_why}`. `repo` is null,
+    with `repo_why`, when the paper is not on GitHub, the person is signed out or GitHub cannot be reached."""
+    from . import github
+    account = github.account()
+    repo_path = _paper_repo()
+    facts = why = None
+    if github.slug(repo_path) and not account["signed_in"]:
+        why = "Sign in to GitHub to see this paper's repository."
+    else:
+        try:
+            facts = github.repo_facts(repo_path)
+        except github.GitHubError as e:
+            why = str(e)
+    return {"account": account, "repo": facts, "repo_why": why}
+
+
+@method("github.people", slow=True, locked=False)
+def github_people(_: dict) -> dict:
+    """`{me, assignable, coauthors}`: the signed-in login, the people an issue in the paper's repository can
+    be assigned to (a name only where a coauthor is linked to that login), and each coauthor with the
+    GitHub login linked to them. Without GitHub (offline, signed out) `assignable` is empty."""
+    from . import github
+    coauthors = [{"initials": ini, "name": v.get("name") or ini, "email": v.get("email") or None,
+                  "github": v.get("github")} for ini, v in _coauthors().items()]
+    names = {c["github"].lower(): c["name"] for c in coauthors if c["github"]}
+    try:
+        assignable = [{"login": a["login"], "name": a.get("name") or names.get(a["login"].lower())}
+                      for a in github.assignable(_paper_repo())]
+    except github.GitHubError:
+        assignable = []
+    return {"me": github.account()["login"], "assignable": assignable, "coauthors": coauthors}
+
+
+@method("github.link_coauthor")
+def github_link_coauthor(p: dict) -> dict:
+    """Write `github = "login"` in the coauthor's `[coauthors.X]` table of the paper's settings (the table is
+    made for a coauthor found only in _authors.yml); a null or empty `login` takes it out. Returns the coauthor."""
+    from . import github
+    from .issues import LOGIN
+    from .refs import write
+    ini = _one(p, "initials", str).strip().upper()
+    login = p.get("login")
+    if login is not None and not isinstance(login, str):
+        raise SystemExit("error: login is a string, or nothing to unlink")
+    login = (login or "").strip().lstrip("@") or None
+    if login is not None and not LOGIN.match(login):
+        raise github.GitHubError(f"{login!r} is not a GitHub login. It is letters, digits and hyphens, as on github.com.")
+    people = _coauthors()
+    if ini not in people:
+        raise SystemExit(f"error: no coauthor has the initials {ini}. Add them under Review first.")
+    repo = _paper_repo()
+    path = kitconfig.config_path(repo)
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    write(path, kitconfig.edit_table(old, f"coauthors.{ini}", {"github": login}))
+    person = _coauthors()[ini]
+    return {"initials": ini, "name": person.get("name") or ini, "email": person.get("email") or None,
+            "github": person.get("github")}
+
+
+@method("issues.drafts")
+def issues_drafts(_: dict) -> list[dict]:
+    """The comments written and not yet sent."""
+    from . import issues
+    return issues.drafts(_paper_repo())
+
+
+@method("issues.draft_save")
+def issues_draft_save(p: dict) -> dict:
+    """Make or change a draft (by its `key`). Returns it, with the key, time and version it was made against."""
+    from . import issues
+    return issues.save_draft(_paper_repo(), _one(p, "draft", dict))
+
+
+@method("issues.draft_delete")
+def issues_draft_delete(p: dict) -> dict:
+    from . import issues
+    issues.delete_draft(_paper_repo(), _one(p, "key", str))
+    return {}
+
+
+@method("issues.preview", slow=True, locked=False)
+def issues_preview(p: dict) -> dict:
+    """What submitting these drafts would do, and who GitHub would email. Nothing is sent."""
+    from . import issues
+    return issues.preview(_paper_repo(), _one(p, "keys", list))
+
+
+@method("issues.submit", slow=True, locked=False)
+def issues_submit(p: dict) -> dict:
+    """Make one issue per draft (stopping at the first that fails)."""
+    from . import issues
+    return issues.submit(_paper_repo(), _one(p, "keys", list), lock=WORK_LOCK)
+
+
+@method("issues.sync", slow=True, locked=False)
+def issues_sync(_: dict) -> dict:
+    """Read the issues and their replies from GitHub; send the changes that were waiting to be."""
+    from . import issues
+    return issues.sync(_paper_repo(), reviews_dir(), lock=WORK_LOCK)
+
+
+@method("issues.reply", slow=True, locked=False)
+def issues_reply(p: dict) -> dict:
+    """Post a reply on the issue behind comment `id`. Returns the comment."""
+    from . import issues
+    cid = _one(p, "id", str)
+    issues.reply(_paper_repo(), cid, _one(p, "text", str), reviews_dir=reviews_dir(), lock=WORK_LOCK)
+    return comment_view(*L.locate_id(reviews_dir(), cid))
+
+
+@method("issues.assign", slow=True, locked=False)
+def issues_assign(p: dict) -> dict:
+    """Replace the assignees of the issue behind comment `id`. Returns the comment, with `dropped` (logins GitHub did
+    not assign) and `dropped_why` (a clause saying why, or null)."""
+    from . import issues
+    cid = _one(p, "id", str)
+    r = issues.assign(_paper_repo(), cid, _one(p, "logins", list), reviews_dir=reviews_dir(), lock=WORK_LOCK)
+    return {**comment_view(*L.locate_id(reviews_dir(), cid)), "dropped": r["dropped"], "dropped_why": r["dropped_why"]}
+
+
+@method("issues.push", slow=True, locked=False)
+def issues_push(p: dict) -> dict:
+    """Post the status change of comment `id` that was held back or did not get through. Returns the comment.
+    (Unlike `ledger.set` with `post`, this does not hold up the paper while GitHub answers.)"""
+    from . import issues
+    cid = _one(p, "id", str)
+    issues.push_status(_paper_repo(), reviews_dir(), cid, post=True, lock=WORK_LOCK)
+    return comment_view(*L.locate_id(reviews_dir(), cid))
+
+
+@method("sync.status", slow=True, locked=False)
+def sync_status(p: dict) -> dict:
+    """The remote's versions as `versions.remote` has them, and what getting them would bring."""
+    from . import sync
+    return sync.status(Path.cwd(), fetch=bool(p.get("fetch")))
+
+
+@method("sync.pull", slow=True)
+def sync_pull(_: dict) -> dict:
+    """Get the coauthors' versions: `current`, `needs_version`, `conflicts` or `merged`."""
+    from . import sync
+    return sync.pull(Path.cwd(), reviews_dir())
+
+
+@method("sync.conflicts")
+def sync_conflicts(_: dict) -> list[dict]:
+    from . import sync
+    return sync.conflicts(Path.cwd())
+
+
+@method("sync.resolve")
+def sync_resolve(p: dict) -> list[dict]:
+    """Settle one conflicting file with `text` (what it should say) or `side` ("ours" or "theirs")."""
+    from . import sync
+    text, side = p.get("text"), p.get("side")
+    if (text is None) == (side is None) or (text is not None and not isinstance(text, str)) \
+            or (side is not None and side not in ("ours", "theirs")):
+        raise SystemExit('error: give the resolved text, or side "ours" or "theirs"')
+    return sync.resolve(Path.cwd(), _one(p, "path", str), text=text, side=side)
+
+
+@method("sync.finish")
+def sync_finish(_: dict) -> dict:
+    from . import sync
+    return sync.finish(Path.cwd())
+
+
+@method("sync.abort")
+def sync_abort(_: dict) -> dict:
+    from . import sync
+    return sync.abort(Path.cwd())
+
+
+@method("sync.identity")
+def sync_identity(p: dict) -> dict:
+    """Set the name and email versions of this paper are saved under (this paper's settings only)."""
+    from . import sync
+    return sync.set_identity(Path.cwd(), _one(p, "name", str), _one(p, "email", str))
+
+
+# ---------------------------------------------------------------------------
 # The protocol
 # ---------------------------------------------------------------------------
 
@@ -1140,7 +1348,10 @@ class Server:
             code = e.code
             message = code if isinstance(code, str) else f"the command stopped (exit {code})"
             # `kind` names trouble the app handles itself: "sign-in", "offline", "gone"
-            self.error(rid, COMMAND_ERROR, message, getattr(e, "kind", None))
+            # (a failed `sync.*` call always carries one: offline, signed-out, no-remote, no-access, identity,
+            # unfinished or other; `versions.push` says "behind" when the remote has versions to get first)
+            kind = getattr(e, "kind", None) or ("other" if getattr(fn, "__name__", "").startswith("sync_") else None)
+            self.error(rid, COMMAND_ERROR, message, kind)
         except Exception as e:   # noqa: BLE001  (one bad request must not end the server)
             self.error(rid, INTERNAL_ERROR, f"{type(e).__name__}: {e}", traceback.format_exc()[-4000:])
         else:

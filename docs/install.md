@@ -13,6 +13,7 @@ The macOS download is about 521 MB and the Windows installer about 675 MB. Allow
 | TinyTeX, LuaLaTeX and latexdiff | Typeset PDFs and mark changes between versions |
 | uv | Build a separate Python environment for each new paper |
 | Git and Git LFS | Save versions and track figure files |
+| GitHub CLI (`gh`) | Sign in to GitHub and copy a paper from it; it keeps the sign-in |
 
 ## First launch
 
@@ -43,7 +44,7 @@ If SmartScreen says it protected your PC, choose **More info › Run anyway**.
 
 Open **Scriptorium › Setup…** on macOS or **Help › Setup…** on Windows. Each row shows where its tool comes from.
 
-![Setup showing all six tools marked Bundled](images/setup.webp)
+![Setup showing the tools the app found, each marked Bundled](images/setup.webp)
 
 - Choose **Use my own…** beside a tool and select its executable. For LaTeX, select the folder containing the TeX binaries.
 - Choose **Use the bundled one** to clear an override. Reopen the paper to apply a tool change to its backend session.

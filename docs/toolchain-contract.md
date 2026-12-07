@@ -14,10 +14,12 @@ Setup prefers an explicit choice, then the shipped copy, then the login PATH. An
 | uv | `uvPath` | `uv/uv` | `uv/uv.exe` |
 | Git | `gitPath` | `git/bin/git` | `git/cmd/git.exe` |
 | Git LFS | `lfsPath` | `git/libexec/git-core/git-lfs` | `git/ucrt64/bin/git-lfs.exe` |
+| GitHub CLI | `ghPath` | `gh/bin/gh` | `gh/bin/gh.exe` |
 
 - Launch the bundled backend with the interpreter and `-I -B -m scriptorium`. An explicit backend command may include arguments.
 - Subprocesses inherit the selected tools ahead of the system PATH. For bundled Git, set `GIT_EXEC_PATH` to `git/libexec/git-core` on macOS or `git/ucrt64/libexec/git-core` on Windows. A custom Git LFS can override Git's subcommand search.
 - On Windows, include PortableGit's `ucrt64/bin` for LFS and TinyTeX's `tlpkg/tlperl/bin` for Perl. Exclude PortableGit's `usr/bin` from the added directories. Pass `git/bin/bash.exe` as `CLAUDE_CODE_GIT_BASH_PATH` unless the user supplied a value.
+- GitHub's `gh` is pinned from the official `cli/cli` release archive and its licence goes in the notices. Its folder is **not** added to the PATH, so an assistant's shell cannot find it through the app. The app exports the resolved path as `SCRIPTORIUM_GH` and removes the variable when `gh` is missing. The backend uses `$SCRIPTORIUM_GH` when it names an executable, else `gh` on the PATH. A person's own `gh` is the fallback, and `ghPath` overrides both. `gh` keeps its own sign-in, so a person already signed in to `gh` is signed in to Scriptorium.
 - `SCRIPTORIUM_TOOLCHAIN` identifies the toolchain root for diagnostics. `SCRIPTORIUM_NO_SYSTEM_TOOLS=1` is the test switch that suppresses login PATH and conventional tool searches.
 
 ## Paper environments

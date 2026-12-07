@@ -1097,7 +1097,7 @@ def test_a_rejected_push_says_to_pull_first(paper, tmp_path):
     commit_all(paper, "mine", when(4))
     before = state(paper)
     m = raises(versions().push, paper)
-    assert "git pull" in m, m
+    assert "Get the Latest" in m, m
     assert bare_refs(b)["refs/heads/main"] == theirs
     after = state(paper)
     assert (after["head"], after["staged"], after["disk"]) == (before["head"], before["staged"], before["disk"])

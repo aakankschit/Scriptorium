@@ -25,6 +25,11 @@
         "version": "v2026.12.04",
         "url": "https://github.com/rstudio/tinytex-releases/releases/download/v2026.12.04/TinyTeX-1-darwin-v2026.12.04.tar.xz",
         "sha256": "e2e921e6f5af4a49ff326c7082f82657228dda3fe6294187ee0177b88824b268"
+      },
+      "gh": {
+        "version": "v2.106.1",
+        "url": "https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_macOS_arm64.zip",
+        "sha256": "629e8b6ea3d0e915091e65ef6477515c839885eba7c188383dc8773702c746d1"
       }
     },
     "win32-x64": {
@@ -52,6 +57,11 @@
         "version": "v2026.12.04",
         "url": "https://github.com/rstudio/tinytex-releases/releases/download/v2026.12.04/TinyTeX-1-windows-v2026.12.04.exe",
         "sha256": "2b2293bfbdf03557b5a680f32a6aaee7f35ec9653a776c4e215522b83155e8c0"
+      },
+      "gh": {
+        "version": "v2.106.1",
+        "url": "https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_windows_amd64.zip",
+        "sha256": "13a7ffb0aee8d0a172a6749916dd6d7b6b5013d4c3b08ef0533c6be769f61425"
       }
     }
   },

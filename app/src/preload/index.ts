@@ -13,6 +13,8 @@ import type {
   ClaudeAuth,
   FileChange,
   FileContent,
+  GitHubAccount,
+  GitHubRepoChoice,
   InitialState,
   MenuAction,
   NewPaperAnswers,
@@ -96,6 +98,21 @@ const api = {
     ipcRenderer.invoke('backend:try', method, params),
   replyView: (round: string): Promise<BackendAnswer<{ path: string }>> => ipcRenderer.invoke('reply:view', round),
   replyDiff: (round: string, rebuild = false): Promise<BackendAnswer<ReplyRound>> => ipcRenderer.invoke('reply:diff', round, rebuild),
+  /** Who is signed in to GitHub on this computer. */
+  githubAccount: (): Promise<GitHubAccount> => ipcRenderer.invoke('github:account'),
+  /** Sign in to GitHub: the one-time code arrives through `onGithubCode`, and this resolves with the account
+   * (not signed in, with `why`, if it was cancelled or did not finish). One sign-in at a time. */
+  githubLogin: (): Promise<GitHubAccount> => ipcRenderer.invoke('github:login'),
+  githubLogout: (): Promise<GitHubAccount> => ipcRenderer.invoke('github:logout'),
+  githubCancelLogin: (): Promise<void> => ipcRenderer.invoke('github:cancel-login'),
+  onGithubCode: (fn: (code: { code: string; url: string }) => void) => on('github:code', fn),
+  githubRepos: (): Promise<GitHubRepoChoice[]> => ipcRenderer.invoke('github:repos'),
+  /** Copy a repository into `parent/<name>`; what git says arrives through `onGithubCloneLog`. The folder it made. */
+  githubClone: (slug: string, parent: string): Promise<string> => ipcRenderer.invoke('github:clone', slug, parent),
+  onGithubCloneLog: (fn: (line: string) => void) => on('github:clone-log', fn),
+  pickCloneParent: (from: string): Promise<string | null> => ipcRenderer.invoke('github:pick-parent', from),
+  /** Open a link to github.com in the browser. Any other address is refused (false). */
+  openExternal: (url: string): Promise<boolean> => ipcRenderer.invoke('shell:external', url),
   pickGoogleClient: (): Promise<string | null> => ipcRenderer.invoke('google:pick-client'),
   chatStatus: (): Promise<ChatStatus> => ipcRenderer.invoke('chat:status'),
   /** Look at assistants (all of them, if none is named) without starting a chat. What is learned arrives through `onChatStatus`. */

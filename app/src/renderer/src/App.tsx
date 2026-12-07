@@ -21,7 +21,9 @@ import { QuickOpen } from './components/QuickOpen'
 import { Sidebar } from './components/Sidebar'
 import { LogDrawer, StatusBar } from './components/StatusBar'
 import { openNewPaper } from './newPaper'
-import { useStore } from './store'
+import { openFromGitHub } from './openFromGitHub'
+import { OpenFromGitHub } from './components/OpenFromGitHub'
+import { hasReplyRounds, useStore } from './store'
 
 const SIDEBAR = { min: 160, max: 420 }
 const DOCK = { min: 300, max: 1100 }
@@ -77,7 +79,8 @@ function TitleBar() {
   const info = useStore((s) => s.info)
   const platform = useStore((s) => s.platform)
   const layout = useStore((s) => s.layout)
-  const hasRounds = useStore((s) => s.rounds.length > 0)
+  const hasRounds = useStore((s) => hasReplyRounds(s.rounds))
+  const hasMargin = useStore((s) => s.rounds.length > 0 || s.commentDrafts.length > 0 || s.composer !== null)
   const who = useStore((s) => currentAssistant(s.assist)?.name ?? 'Claude')
   // with its pane put away, the button says when the assistant waits for a say
   const asking = useStore((s) => s.chat.items.some((item) => item.kind === 'ask' && item.state === 'waiting'))
@@ -97,7 +100,7 @@ function TitleBar() {
       <div className="titlebar-title" title={info?.repo}>
         {info ? info.name : 'Scriptorium'}
       </div>
-      {info && hasRounds && (
+      {info && hasMargin && (
         <button
           className={'icon-button' + (layout.marginOpen ? ' on' : '')}
           title={`Show or hide the review comments (${shortcut('comments', platform)})`}
@@ -159,6 +162,9 @@ function Welcome() {
         <button className="button" onClick={() => void openNewPaper()}>
           New Paper…
         </button>
+        <button className="button" onClick={() => void openFromGitHub()}>
+          Open from GitHub…
+        </button>
       </div>
       {recent.length > 0 && (
         <div className="recent">
@@ -180,7 +186,8 @@ export function App() {
   const layout = useStore((s) => s.layout)
   const quickOpen = useStore((s) => s.quickOpen)
   const citing = useStore((s) => s.cite !== null)
-  const hasRounds = useStore((s) => s.rounds.length > 0)
+  // a comment being written, or drafts waiting to be sent, have the margin even in a paper with no rounds
+  const hasMargin = useStore((s) => s.rounds.length > 0 || s.commentDrafts.length > 0 || s.composer !== null)
 
   useEffect(() => {
     void boot()
@@ -206,7 +213,7 @@ export function App() {
               <EditorPane />
               {layout.logOpen && <LogDrawer />}
             </div>
-            {hasRounds && layout.marginOpen && (
+            {hasMargin && layout.marginOpen && (
               <>
                 <Splitter side="margin" />
                 <div className="pane" style={{ width: layout.marginWidth }}>
@@ -238,6 +245,7 @@ export function App() {
       )}
       <NewPaper />
       <InitPaper />
+      <OpenFromGitHub />
       <Setup />
     </div>
   )

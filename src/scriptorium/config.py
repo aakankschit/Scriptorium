@@ -28,6 +28,8 @@ which match the layout `scriptorium new` scaffolds.
     [coauthors.JS]                   # people you send versions to, by the initials comment IDs use
     name = "John Smith"          # (the authors in _authors.yml are found without this)
     email = "js@example.org"
+    github = "jsmith"            # their GitHub login: issues are assigned to it (the app writes this for you;
+                                 # a coauthor found only in _authors.yml gets a [coauthors.X] table with just this)
 
     [journal_profile]                # written by `scriptorium init`; overrides the named profile
     ...
@@ -277,8 +279,39 @@ def _comment_at(line: str, i: int) -> int | None:
     return None
 
 
+def _lookup(data: dict, path: list[str]):
+    """The value at `path` in parsed TOML (None when it is not there); an in-between value that is not a table
+    is refused, as the table cannot be written under it."""
+    node = data
+    for i, part in enumerate(path):
+        if not isinstance(node, dict):
+            raise SystemExit(f"error: `{'.'.join(path[:i])}` in the settings file is not a table; change it by hand")
+        node = node.get(part)
+        if node is None:
+            return None
+    return node
+
+
+def _pruned(data: dict, path: list[str]) -> dict:
+    """`data` without the table at `path`, and without the parents that leaves empty (so that adding a table
+    under a parent that was not there compares equal)."""
+    out = copy.deepcopy(data)
+    chain = [out]
+    for part in path[:-1]:
+        nxt = chain[-1].get(part)
+        if not isinstance(nxt, dict):
+            return out
+        chain.append(nxt)
+    chain[-1].pop(path[-1], None)
+    for parent, part in zip(reversed(chain[:-1]), reversed(path[:-1])):
+        if not parent.get(part):
+            parent.pop(part, None)
+    return out
+
+
 def edit_table(text: str, table: str, values: dict[str, str | None]) -> str:
-    """`text` (a settings file) with the table `[table]` holding each key of `values`:
+    """`text` (a settings file) with the table `[table]` (or `[a.b]`, a table inside a table, as
+    `coauthors.JS`) holding each key of `values`:
     a string is written `key = "value"`, None takes the key out. Every other line stays
     byte for byte as it was, comments included; a table that is not there yet is added
     at the end, and one left with no keys loses its header too. The standard library
@@ -289,14 +322,16 @@ def edit_table(text: str, table: str, values: dict[str, str | None]) -> str:
         before = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise SystemExit(f"error: the settings file does not parse ({e}); fix it first") from e
-    if not BARE_NAME.fullmatch(table):
+    path = table.split(".")
+    if not all(BARE_NAME.fullmatch(part) for part in path):
         raise SystemExit(f"error: {table!r} is not a table name this can write")
     for k, v in values.items():
         if not isinstance(k, str) or not BARE_NAME.fullmatch(k):
             raise SystemExit(f"error: {k!r} is not a key name this can write")
         if v is not None and not isinstance(v, str):
             raise SystemExit(f"error: the value of {k} is a string, or nothing to take it out")
-    if table in before and not isinstance(before[table], dict):
+    old = _lookup(before, path)
+    if old is not None and not isinstance(old, dict):
         raise SystemExit(f"error: `{table}` in the settings file is not a table; change it by hand")
     from .pyenv import _scan   # the same reading of multi-line strings and arrays as edit_python_key's
 
@@ -330,8 +365,8 @@ def edit_table(text: str, table: str, values: dict[str, str | None]) -> str:
     def quoted(v: str) -> str:
         return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
 
-    own = next((h for h, parts in headers if parts == [table]), None)
-    old = before.get(table) or {}
+    own = next((h for h, parts in headers if parts == path), None)
+    old = old or {}
     replace: dict[int, str] = {}     # line -> its new text ("" takes it out)
     insert: list[str] = []           # new key lines, for the end of the table
     if own is None:
@@ -391,8 +426,7 @@ def edit_table(text: str, table: str, values: dict[str, str | None]) -> str:
         after = tomllib.loads(out)
     except tomllib.TOMLDecodeError:
         after = None
-    if after is None or (after.get(table) or {}) != want or \
-            {k: v for k, v in after.items() if k != table} != {k: v for k, v in before.items() if k != table}:
+    if after is None or (_lookup(after, path) or {}) != want or _pruned(after, path) != _pruned(before, path):
         raise SystemExit(f"error: could not change [{table}] in the settings file without touching something else; "
                          "change it by hand")
     return out

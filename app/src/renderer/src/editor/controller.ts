@@ -6,6 +6,7 @@ import { EditorView } from '@codemirror/view'
 import { insertCitation } from '../lib/citations'
 import { countUnknown, refreshCitations, type CitationSource } from './citations'
 import { bufferExtensions, compareCompartment, compareExtension, flashLine, proposalExtensions, setChangeMarks, setCommentMarks, type ChangeMark, type CommentMark } from './extensions'
+import { setCommentButtonHidden } from './commentButton'
 import { changeBars, changeBarsCompartment } from './changeBars'
 import { refreshFigures, type FigureSource } from './figures'
 
@@ -401,6 +402,19 @@ export class EditorController {
     if (from === to) return null
     const doc = this.view.state.doc
     return { text: doc.sliceString(from, to), fromLine: doc.lineAt(from).number, toLine: doc.lineAt(to).number }
+  }
+
+  /** Hide the Comment button beside the selection, or show it again. */
+  hideCommentButton(hidden: boolean): void {
+    setCommentButtonHidden(hidden, this.view)
+  }
+
+  /** The selection of the showing file, as offsets into its text, with the text; null when nothing is selected. */
+  selectionRange(): { path: string; from: number; to: number; text: string } | null {
+    if (!this.view || !this.current || this.proposal) return null
+    const { from, to } = this.view.state.selection.main
+    if (from === to) return null
+    return { path: this.current, from, to, text: this.view.state.doc.toString() }
   }
 
   cursor(): CursorInfo | null {

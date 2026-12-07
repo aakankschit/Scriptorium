@@ -3,6 +3,7 @@
 
 import type { CommentPlace, ReviewComment, ReviewRound } from '@shared/types'
 import { notify, openFile, saveAll } from './actions'
+import { chooseToPost, sendAfterSet } from './issues'
 import { editor } from './editor/controller'
 import { commentsIn } from './lib/comments'
 import { loadReply } from './reply'
@@ -130,8 +131,13 @@ export function applyChosen(rest: 'keep' | 'dismiss' = 'keep'): Promise<void> {
 
 async function writeComment(id: string, change: { status?: string; response?: string }): Promise<void> {
   try {
-    const updated = await api.backendCall<ReviewComment>('ledger.set', { id, ...change })
+    // a status that disagrees with an issue's open or closed may reach GitHub: that is asked about first, and
+    // here, where every way of changing a status ends (marking applied goes through other steps first)
+    const comment = get().comments.find((c) => c.id === id)
+    const post = change.status !== undefined && comment ? await chooseToPost(comment, change.status) : undefined
+    const updated = await api.backendCall<ReviewComment>('ledger.set', { id, ...change, ...(post === undefined ? {} : { post }) })
     set((s) => ({ comments: s.comments.map((c) => (c.id === id ? updated : c)) }))
+    sendAfterSet(updated, post)
     set({ rounds: await api.backendCall<ReviewRound[]>('ledger.rounds') })
     refreshHistorySoon(0)
   } catch (e) {

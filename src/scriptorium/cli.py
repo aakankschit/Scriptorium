@@ -110,6 +110,14 @@ History (checkpoints kept in the paper's .git; your branch, index and stash are 
   history comment ID   the changes recorded for a comment, and whether each still stands
   history list | checkpoint | changed A [B] | show REV PATH
 
+GitHub (through GitHub's own `gh` program; Scriptorium never sees a password)
+  github status        who is signed in to GitHub (--json for a program)
+  github login         sign in with a one-time code you type on github.com
+  github logout        sign this account out of GitHub (--json for a program)
+  github repos         the repositories you can open
+  github clone SLUG DEST
+                       copy a repository (owner/name) to a new folder
+
 Google Docs (one way: the ledger stays the record)
   google login         sign in once per computer; Scriptorium sees only the files it makes
   publish ROUND        the response table as a Google Doc, updated in place on each
@@ -199,6 +207,11 @@ def _scaffold(sub: str) -> Callable[[list[str]], int]:
 def _journal(argv: list[str]) -> int:
     from . import journals
     return journals.main(argv, prog="scriptorium journal")
+
+
+def _github(argv: list[str]) -> int:
+    from . import github
+    return github.main(argv, prog="scriptorium github")
 
 
 def _formats(sub: str) -> Callable[[list[str]], int]:
@@ -291,6 +304,7 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "google": _gdocs("google"),
     "ledger": _ledger,
     "history": _history,
+    "github": _github,
 }
 
 

@@ -107,11 +107,31 @@ def _net_env(repo: Path) -> dict:
 NET_CONFIG = ("-c", "credential.interactive=never")
 
 
+def _fetch_config(rname: str) -> tuple[str, ...]:
+    """Never fetch the checkpoints (refs/scriptorium/), whatever the remote's own fetch lines say
+    (`+refs/*:refs/*` in a mirror): a negative refspec added for this one command."""
+    return ("-c", f"remote.{rname}.fetch=^refs/scriptorium/*")
+
+
+def _credential_args() -> list[str]:
+    """The `-c` arguments that let git sign in to GitHub through `gh`, or [] when they are not
+    to be had. github.py is reached only here, and only when asked: a paper that is not on GitHub,
+    or a computer without `gh`, goes on as before."""
+    try:
+        from . import github
+        return list(github.git_credential_args())
+    except Exception:  # noqa: BLE001  (a missing or broken module must never stop a fetch or a push)
+        return []
+
+
 def _call(repo: Path, *args: str, timeout: float, env: dict | None = None,
           input: bytes | None = None) -> subprocess.CompletedProcess | None:
     """Run git in a process group of its own, with stdin closed (or `input`).
     None when it took longer than `timeout` seconds and was stopped."""
-    full = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
+    # LC_ALL=C: git's words are matched in English (an unknown identity, a refused push, a fetch that could not
+    # connect), so a coauthor whose system speaks another language must get the English ones. The C locale also
+    # makes git ignore LANGUAGE.
+    full = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", **(env or {})}
     group = ({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
              if os.name == "nt" else {"start_new_session": True})
     try:
@@ -523,7 +543,9 @@ def remote(repo: Path, *, fetch: bool = False) -> dict:
         if rname:
             res["url"] = _scrub(H.git(repo, "remote", "get-url", rname, check=False)) or None
         if fetch and rname:
-            r = _call(repo, *NET_CONFIG, "fetch", "--quiet", rname, timeout=FETCH_TIMEOUT, env=_net_env(repo))
+            r = _call(repo, *NET_CONFIG, *_fetch_config(rname), *_credential_args(), "fetch", "--quiet",
+                      rname, timeout=FETCH_TIMEOUT,
+                      env=_net_env(repo))
             if r is None:
                 res["fetch_error"] = "The remote did not answer within 30 seconds."
             elif r.returncode != 0:
@@ -583,7 +605,7 @@ def push(repo: Path) -> dict:
             args = ["push", "--follow-tags", "-u", rname, f"refs/heads/{branch}:refs/heads/{branch}"]
         env = _net_env(repo)
     # The network is not waited on with the lock held: a checkpoint must not queue behind a slow push.
-    r = _call(repo, *NET_CONFIG, *args, timeout=PUSH_TIMEOUT, env=env)
+    r = _call(repo, *NET_CONFIG, *_credential_args(), *args, timeout=PUSH_TIMEOUT, env=env)
     if r is None:
         raise HistoryError("Pushing took longer than two minutes and was stopped. Check the connection, "
                            "then push again.")
@@ -591,8 +613,10 @@ def push(repo: Path) -> dict:
         err = _text(r)
         if any("[rejected]" in line and ("fetch first" in line or "non-fast-forward" in line)
                for line in err.splitlines()):
-            raise HistoryError("The remote has versions this computer does not have yet, so it refused the push. "
-                               "Bring them here first with `git pull` in Terminal, then push again.")
+            behind = HistoryError("The remote has versions this computer does not have yet, so it refused the push. "
+                                  "Bring them here first with History ▸ Get the Latest, then push again.")
+            behind.kind = "behind"      # the app offers Get the Latest (the server returns it as the error's `data`)
+            raise behind
         raise HistoryError(f"Pushing did not work. Git said:\n{_tail(_scrub(err)) or f'exit status {r.returncode}'}")
     return remote(repo)
 

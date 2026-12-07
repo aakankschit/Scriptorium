@@ -30,6 +30,17 @@ A status or response is written to the round's `comments.json` straight away, as
 
 Nothing else writes to the ledger except **Review › Record Where Comments Are Now** (what `scriptorium locate --all` does). A ledger changed by another program is read again automatically.
 
+## Comments from GitHub issues
+
+When a paper is on GitHub, coauthors' comments can arrive as issues. They are a round called **GitHub issues**, and their IDs show as `#42`.
+
+- Cards, status buttons, **Applied / Defer / Decline** and the response box work as for any comment. A response is posted on the issue when the status closes it.
+- The Reply tab, `scriptorium respond`, the diff PDF with comment IDs, Google Docs and sends leave this round out. It is answered on GitHub.
+- Choose **GitHub issues** in the round list to see only these. **Assigned to me** shows the ones assigned to you.
+- On a public repository, an issue from someone who is not a coauthor is marked **not a coauthor**. It has no **Apply**, **Ask**, **Fix with** or **Draft with**, and its text is not given to an assistant.
+
+The steps, and what each button posts, are in [Working with coauthors on GitHub](collaboration.md).
+
 ## The Reply tab
 
 With review rounds, the pane beside the editor has a **Reply** tab next to **Paper** (the preview). Reply keeps a round's comment/response table in a Google Doc for the reviewer to read, and is where that Doc is written and discussed.

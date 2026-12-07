@@ -14,6 +14,7 @@ import { shortcut } from './lib/platform'
 import { compareWith, refreshHistory } from './history'
 import { loadReviews } from './reviews'
 import { draftSummary, findNear, when } from './lib/versionText'
+import { mergeUnderWay } from './sync'
 import { get, set } from './store'
 
 const api = window.api
@@ -74,6 +75,8 @@ export async function openSave(): Promise<void> {
   await known()
   const history = get().history
   if (!history?.ok) return notify(history?.why ?? 'This paper has no history: it is not a git repository.', 'info')
+  // while getting the latest is not finished, a version cannot be saved: the window says why, and offers to finish it
+  if (await mergeUnderWay('save')) return
   if (!(await saveAll())) return
   await refreshHistory()
   const changed = get().history?.changed ?? []
@@ -93,7 +96,7 @@ export async function openSave(): Promise<void> {
 }
 
 export function editSave(patch: Partial<{ message: string; name: string; picked: Record<string, boolean> }>): void {
-  set((s) => (s.saving ? { saving: { ...s.saving, ...patch, error: null } } : {}))
+  set((s) => (s.saving ? { saving: { ...s.saving, ...patch, error: null, errorKind: null } } : {}))
 }
 
 export function cancelSave(): void {
@@ -114,7 +117,7 @@ export async function confirmSave(): Promise<void> {
     ...(now.name.trim() ? { name: now.name.trim() } : {}),
   })
   if (!done.ok) {
-    set((s) => (s.saving ? { saving: { ...s.saving, busy: false, error: unwrapped(done.message) } } : {}))
+    set((s) => (s.saving ? { saving: { ...s.saving, busy: false, error: unwrapped(done.message), errorKind: done.data ?? null } } : {}))
     return
   }
   set({ saving: null })
@@ -146,6 +149,7 @@ export async function nameVersion(rev: string, name: string): Promise<boolean> {
 export async function openPush(): Promise<void> {
   await known()
   if (!get().history?.ok) return notify(get().history?.why ?? 'This paper has no history: it is not a git repository.', 'info')
+  if (await mergeUnderWay('push')) return
   set({ pushing: { busy: false, checking: true, error: null } })
   await refreshRemote()
   set((s) => (s.pushing ? { pushing: { ...s.pushing, checking: false } } : {}))
@@ -158,7 +162,7 @@ export function cancelPush(): void {
 /** Ask the remote what it has (a fetch: nothing of the paper changes). */
 export async function checkRemote(): Promise<void> {
   if (!get().pushing) return
-  set((s) => (s.pushing ? { pushing: { ...s.pushing, checking: true, error: null } } : {}))
+  set((s) => (s.pushing ? { pushing: { ...s.pushing, checking: true, error: null, errorKind: null } } : {}))
   const got = await refreshRemote(true)
   set((s) => (s.pushing ? { pushing: { ...s.pushing, checking: false, error: got?.fetch_error ?? null } } : {}))
 }
@@ -170,7 +174,9 @@ export async function confirmPush(): Promise<void> {
   set({ pushing: { ...now, busy: true, error: null } })
   const done = await api.backendTry<RemoteStatus>('versions.push')
   if (!done.ok) {
-    set((s) => (s.pushing ? { pushing: { ...s.pushing, busy: false, error: unwrapped(done.message) } } : {}))
+    set((s) => (s.pushing ? { pushing: { ...s.pushing, busy: false, error: unwrapped(done.message), errorKind: done.data ?? null } } : {}))
+    // the remote has versions this computer lacks: ask again what it has, so that Get the Latest is offered
+    if (done.data === 'behind') await checkRemote()
     return
   }
   set({ pushing: null, remote: done.result })

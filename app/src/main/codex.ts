@@ -22,6 +22,7 @@
 import type { ChatAnswer, ChatAsk, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
 import { version } from '../../package.json'
 import { appPrompt, applyUnifiedDiff, clip, paperFile, preview, readNow, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
+import { assistantEnv } from './env'
 import { Peer, resolveCommand } from './peer'
 
 export interface CodexSetup extends ChatSetup {
@@ -243,7 +244,7 @@ export class CodexSession implements ChatSession {
       this.end(CODEX_MISSING)
       return
     }
-    this.peer = new Peer(found.program, [...found.args, 'app-server'], this.o.cwd, this.o.env, {
+    this.peer = new Peer(found.program, [...found.args, 'app-server'], this.o.cwd, assistantEnv(this.o.env), {
       notification: (method, params) => this.take(method, (params ?? {}) as Record<string, unknown>),
       request: (method, params) => this.asked(method, (params ?? {}) as Record<string, unknown>),
       gone: (why) => {

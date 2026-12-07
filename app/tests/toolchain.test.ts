@@ -22,9 +22,9 @@ describe.each(['darwin', 'win32'] as const)('%s toolchain', platform => {
   const exe = (name: string) => name + (win ? '.exe' : '')
 
   function fakeTree(dir: string | null) {
-    const files = new Set(['scriptorium', 'quarto', 'git', 'git-lfs', 'lualatex', 'uv'].map(name => p.join(system, exe(name))))
+    const files = new Set(['scriptorium', 'quarto', 'git', 'git-lfs', 'lualatex', 'uv', 'gh'].map(name => p.join(system, exe(name))))
     if (dir) {
-      for (const file of [python, git, 'uv/' + exe('uv'), 'quarto/bin/' + exe('quarto'), (win ? 'git/ucrt64/bin' : core) + '/' + exe('git-lfs'), 'TinyTeX.tar.gz']) files.add(p.join(dir, file))
+      for (const file of [python, git, 'uv/' + exe('uv'), 'quarto/bin/' + exe('quarto'), 'gh/bin/' + exe('gh'), (win ? 'git/ucrt64/bin' : core) + '/' + exe('git-lfs'), 'TinyTeX.tar.gz']) files.add(p.join(dir, file))
     }
     vi.mocked(existsSync).mockImplementation(file => String(file) === dir || files.has(String(file)))
     vi.mocked(accessSync).mockImplementation(file => { if (!files.has(String(file))) throw new Error('absent') })
@@ -35,13 +35,15 @@ describe.each(['darwin', 'win32'] as const)('%s toolchain', platform => {
     fakeTree(dir)
     const tools = resolveToolchain(DEFAULT_SETTINGS, base, options)
     expect(tools.argv).toEqual([p.join(dir, python), '-I', '-B', '-m', 'scriptorium'])
-    expect(tools.rows.map(r => r.source)).toEqual(Array(6).fill('bundled'))
+    expect(tools.rows.map(r => r.source)).toEqual(Array(7).fill('bundled'))
     expect(tools.env.SCRIPTORIUM_TOOLCHAIN).toBe(dir)
     expect(tools.env.SCRIPTORIUM_BUNDLED_PYTHON).toBe(p.join(dir, python))
     if (win) {
       expect(tools.env.CLAUDE_CODE_GIT_BASH_PATH).toBe(p.join(dir, 'git/bin/bash.exe'))
       expect(resolveToolchain(DEFAULT_SETTINGS, { ...base, CLAUDE_CODE_GIT_BASH_PATH: 'custom' }, options).env.CLAUDE_CODE_GIT_BASH_PATH).toBe('custom')
     }
+    expect(tools.rows.find(r => r.key === 'ghPath')).toMatchObject({ label: 'GitHub CLI', source: 'bundled', path: p.join(dir, 'gh/bin/' + exe('gh')), override: false })
+    expect(tools.env.SCRIPTORIUM_GH).toBe(p.join(dir, 'gh/bin/' + exe('gh')))
     expect(tools.env.GIT_EXEC_PATH).toBe(p.join(dir, core))
     expect(tools.env.SCRIPTORIUM_TEX_OWNED).toBe('1')
     const tex = p.join(win ? base.LOCALAPPDATA! : p.join(options.home, 'Library', 'Application Support'), 'Scriptorium', 'TinyTeX')
@@ -60,6 +62,52 @@ describe.each(['darwin', 'win32'] as const)('%s toolchain', platform => {
     expect(tools.preparation).toBeNull()
     expect(tools.env.SCRIPTORIUM_TEX_BIN).toBe(system)
     expect(tools.env.SCRIPTORIUM_TEX_OWNED).toBeUndefined()
+  })
+  describe('GitHub CLI', () => {
+    const row = (tools: ReturnType<typeof resolveToolchain>) => tools.rows.find(r => r.key === 'ghPath')!
+    const folders = (tools: ReturnType<typeof resolveToolchain>) => (tools.env[win ? 'Path' : 'PATH'] || '').split(p.delimiter)
+    it('does not put the folder of gh on the PATH, bundled or not', () => {
+      fakeTree(bundle)
+      const bundled = resolveToolchain(DEFAULT_SETTINGS, base, options)
+      expect(folders(bundled)).not.toContain(p.join(bundle, 'gh/bin'))
+      const own = resolveToolchain({ ...DEFAULT_SETTINGS, ghPath: p.join(system, exe('gh')) }, base, options)
+      expect(folders(own).filter(dir => dir.toLowerCase().includes('gh'))).toEqual([])
+      expect(folders(own)).toEqual(folders(bundled))
+    })
+    it("falls back to the person's own gh on the PATH", () => {
+      fakeTree(null)
+      const tools = resolveToolchain(DEFAULT_SETTINGS, base, options)
+      expect(row(tools)).toMatchObject({ source: 'own', path: p.join(system, exe('gh')), override: false })
+      expect(tools.env.SCRIPTORIUM_GH).toBe(p.join(system, exe('gh')))
+    })
+    it('takes the ghPath setting over the bundled copy', () => {
+      fakeTree(bundle)
+      const chosen = p.join(system, exe('gh'))
+      const tools = resolveToolchain({ ...DEFAULT_SETTINGS, ghPath: chosen }, base, options)
+      expect(row(tools)).toMatchObject({ source: 'own', path: chosen, override: true })
+      expect(tools.env.SCRIPTORIUM_GH).toBe(chosen)
+    })
+    it('is missing when nothing is found, and clears SCRIPTORIUM_GH', () => {
+      fakeTree(null)
+      vi.mocked(existsSync).mockImplementation(() => false)
+      vi.mocked(accessSync).mockImplementation(() => { throw new Error('absent') })
+      vi.mocked(statSync).mockImplementation(() => ({ isFile: () => false }) as ReturnType<typeof statSync>)
+      const tools = resolveToolchain(DEFAULT_SETTINGS, { ...base, SCRIPTORIUM_GH: p.join(system, 'stale') }, options)
+      expect(row(tools)).toMatchObject({ source: 'missing', path: '' })
+      expect('SCRIPTORIUM_GH' in tools.env).toBe(false)
+    })
+    it('is missing, with the choice shown, when the chosen file is gone', () => {
+      fakeTree(bundle)
+      const gone = p.join(system, 'elsewhere', exe('gh'))
+      const tools = resolveToolchain({ ...DEFAULT_SETTINGS, ghPath: gone }, base, options)
+      expect(row(tools)).toMatchObject({ source: 'missing', path: gone, override: true })
+      expect('SCRIPTORIUM_GH' in tools.env).toBe(false)
+    })
+    it('reads the version from the manifest', () => {
+      fakeTree(bundle)
+      vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ toolchainId: 'build-01', platforms: { [platform + '-' + arch]: { gh: { version: 'v2.106.1' } } } }))
+      expect(row(resolveToolchain(DEFAULT_SETTINGS, base, options)).version).toBe('v2.106.1')
+    })
   })
   it('uses the contributor PATH without a payload', () => {
     fakeTree(null)

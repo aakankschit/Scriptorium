@@ -66,6 +66,8 @@ export function resolveToolchain(settings: Settings, base: NodeJS.ProcessEnv, o:
   const uv = tool('uvPath', 'uv', 'uv', inRoot(win ? 'uv/uv.exe' : 'uv/uv'), versions?.uv?.version)
   const git = tool('gitPath', 'Git', 'git', inRoot(win ? 'git/cmd/git.exe' : 'git/bin/git'), versions?.git?.version)
   const lfs = tool('lfsPath', 'Git LFS', 'git-lfs', inRoot(win ? 'git/ucrt64/bin/git-lfs.exe' : 'git/libexec/git-core/git-lfs'), versions?.['git-lfs']?.version)
+  // gh gets no PATH entry: an assistant's shell must not find it through the app (contract section 2).
+  const gh = tool('ghPath', 'GitHub CLI', 'gh', inRoot(win ? 'gh/bin/gh.exe' : 'gh/bin/gh'), versions?.gh?.version)
   // Dedicated bundle directories precede general-purpose directories such as /usr/local/bin.
   // git-core also contains git, so it must follow the selected git frontend.
   const commands = [quarto, uv, git]
@@ -80,6 +82,7 @@ export function resolveToolchain(settings: Settings, base: NodeJS.ProcessEnv, o:
   const env = envWithPath(base, searchPath, o.platform)
   delete env.SCRIPTORIUM_TEX_BIN
   delete env.SCRIPTORIUM_TOOLCHAIN
+  delete env.SCRIPTORIUM_GH
   if (root) {
     env.SCRIPTORIUM_TOOLCHAIN = root
     const python = inRoot(win ? 'python/python.exe' : 'python/bin/python3')!
@@ -88,6 +91,7 @@ export function resolveToolchain(settings: Settings, base: NodeJS.ProcessEnv, o:
   }
   if (git.source === 'bundled') env.GIT_EXEC_PATH = lfs.override && lfs.source === 'own' ? p.dirname(lfs.path) : core
   else if (git.path) delete env.GIT_EXEC_PATH
+  if (gh.source !== 'missing') env.SCRIPTORIUM_GH = gh.path
   if (latex.path) env.SCRIPTORIUM_TEX_BIN = latex.path
   if (latex.source === 'bundled') env.SCRIPTORIUM_TEX_OWNED = '1'
   else delete env.SCRIPTORIUM_TEX_OWNED

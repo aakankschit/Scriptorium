@@ -1577,6 +1577,10 @@ def cmd_diff(a) -> int:
         if rd is None:
             print(f"error: no round {a.round} under {a.reviews_dir}/", file=sys.stderr)
             return 1
+        if L.load(rd)["round"].get("source") == "github":
+            print(f"error: {a.round} is the comments from GitHub issues, which did not read a version of the paper: "
+                  "there is nothing to diff against", file=sys.stderr)
+            return 1
         ok = diff_round(rd, L.load(rd), repo, cfg, root, docs, reviews_dir, since=a.since,
                         lineno=not a.no_lineno, rebuild=a.rebuild)
         return 0 if ok else 1

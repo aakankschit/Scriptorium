@@ -347,3 +347,404 @@ def test_what_the_server_starts_cannot_read_the_requests_or_write_into_the_repli
     assert r.returncode == 0, r.stderr
     assert r.stdout == "answer to a request\n", "the request was still there to answer, and only the answer is in the replies"
     assert "the child read ''" in r.stderr and "the child wrote this" in r.stderr, "the child's words went to the log"
+
+
+# ---------------------------------------------------------------------------
+# GitHub, the comments that come as issues, and versions between coauthors
+# (the stand-in for gh answers; GitHub itself is never asked)
+# ---------------------------------------------------------------------------
+
+from test_issues import ghpaper  # noqa: E402,F401  (a fixture: the paper, on the stand-in's GitHub)
+
+SLUG = "jsmith/paper"
+
+
+def gh_draft(**kw) -> dict:
+    d = {"file": "sections/_intro.qmd", "line": 3, "end_line": 3, "comment": "Say what legacy selection means.",
+         "quote": "Adaptive selection recovers more top compounds than legacy selection.",
+         "context": "Adaptive selection recovers more top compounds than legacy selection.", "suggestion": None,
+         "assignees": ["jdoe"]}
+    d.update(kw)
+    return d
+
+
+@pytest.fixture
+def gh_client(ghpaper):
+    paper, fake = ghpaper
+    c = Client(paper)
+    yield c, paper, fake
+    if c.proc.poll() is None:
+        c.close()
+
+
+def submit_via_server(c: Client, n: int = 2) -> list[dict]:
+    keys = [c.result("issues.draft_save", draft=gh_draft(line=3 + i % 2, comment=f"Comment {i}."))["key"]
+            for i in range(n)]
+    done = c.result("issues.submit", keys=keys)
+    assert done["failed"] is None and len(done["created"]) == n
+    return done["created"]
+
+
+def test_github_status_names_the_account_and_the_repository(gh_client):
+    c, paper, fake = gh_client
+    s = c.result("github.status")
+    assert s["account"]["login"] == "jsmith" and s["repo_why"] is None
+    assert (s["repo"]["slug"], s["repo"]["private"], s["repo"]["has_issues"]) == (SLUG, True, True)
+
+
+def test_github_status_says_why_there_is_no_repository(gh_client):
+    c, paper, fake = gh_client
+    subprocess.run(["git", "remote", "remove", "origin"], cwd=paper, check=True)
+    s = c.result("github.status")
+    assert s["repo"] is None and "not on GitHub" in s["repo_why"] and s["account"]["signed_in"] is True
+
+
+def test_github_status_when_signed_out_or_offline_still_answers(gh_client):
+    c, paper, fake = gh_client
+    fake.control(fail="signed-out")
+    s = c.result("github.status")
+    assert s["account"]["signed_in"] is False and s["repo"] is None and "Sign in" in s["repo_why"]
+    fake.control(fail="offline")
+    s = c.result("github.status")
+    assert s["repo"] is None and "could not be reached" in s["repo_why"]
+
+
+def test_github_people_gives_the_assignable_the_coauthors_and_who_is_signed_in(gh_client):
+    c, paper, fake = gh_client
+    c.result("github.link_coauthor", initials="JD", login="jdoe")
+    p = c.result("github.people")
+    assert p["me"] == "jsmith"
+    assert {a["login"]: a["name"] for a in p["assignable"]} == {"jsmith": "John Smith", "jdoe": "Jane Doe", "mgarcia": None}
+    by = {x["initials"]: x for x in p["coauthors"]}
+    assert by["JD"] == {"initials": "JD", "name": "Jane Doe", "email": None, "github": "jdoe"}
+    assert by["XY"]["github"] is None and by["JS"]["email"] == "js@example.org"
+    c.result("github.link_coauthor", initials="XY", login="mgarcia")
+    assert {a["login"]: a["name"] for a in c.result("github.people")["assignable"]}["mgarcia"] == "Xavier Young"
+    fake.control(fail="offline")
+    off = c.result("github.people")
+    assert off["assignable"] == [] and len(off["coauthors"]) == len(p["coauthors"])
+
+
+def test_link_coauthor_writes_the_login_into_the_settings_file_and_nothing_else(gh_client):
+    c, paper, fake = gh_client
+    toml = paper / "scriptorium.toml"
+    before = toml.read_text(encoding="utf-8")
+    got = c.result("github.link_coauthor", initials="xy", login="@xyoung")
+    assert got == {"initials": "XY", "name": "Xavier Young", "email": None, "github": "xyoung"}
+    assert toml.read_text(encoding="utf-8") == before.replace('name = "Xavier Young"\n', 'name = "Xavier Young"\ngithub = "xyoung"\n')
+    c.result("github.link_coauthor", initials="JD", login="jdoe")            # found only in _authors.yml
+    assert toml.read_text(encoding="utf-8").endswith('\n[coauthors.JD]\ngithub = "jdoe"\n')
+    assert c.result("github.link_coauthor", initials="JD", login=None)["github"] is None
+    assert c.result("github.link_coauthor", initials="XY", login="")["github"] is None
+    assert toml.read_text(encoding="utf-8").rstrip() == before.rstrip()         # (a blank line may be left behind)
+
+
+def test_link_coauthor_refuses_what_it_cannot_write(gh_client):
+    c, paper, fake = gh_client
+    assert "no coauthor has the initials ZZ" in c.call("github.link_coauthor", initials="ZZ", login="x")["error"]["message"]
+    assert "not a GitHub login" in c.call("github.link_coauthor", initials="XY", login="not a login")["error"]["message"]
+    assert "initials is needed" in c.call("github.link_coauthor", login="x")["error"]["message"]
+    assert "a string" in c.call("github.link_coauthor", initials="XY", login=5)["error"]["message"]
+    assert "[coauthors.XY]\nname" in (paper / "scriptorium.toml").read_text(encoding="utf-8")
+
+
+def test_drafts_are_saved_listed_changed_and_deleted(gh_client):
+    c, paper, fake = gh_client
+    assert c.result("issues.drafts") == []
+    d = c.result("issues.draft_save", draft=gh_draft())
+    assert len(d["key"]) == 12 and d["sha"] and d["created"]
+    c.result("issues.draft_save", draft={**d, "comment": "Reworded."})
+    assert [x["comment"] for x in c.result("issues.drafts")] == ["Reworded."]
+    assert c.result("issues.draft_delete", key=d["key"]) == {}
+    assert c.result("issues.drafts") == []
+    assert "Write the comment" in c.call("issues.draft_save", draft=gh_draft(comment=" "))["error"]["message"]
+    assert "draft is needed" in c.call("issues.draft_save")["error"]["message"]
+
+
+def test_preview_then_submit_makes_the_issues_and_the_round(gh_client):
+    c, paper, fake = gh_client
+    keys = [c.result("issues.draft_save", draft=gh_draft(assignees=["jdoe", "ghost"]))["key"]]
+    p = c.result("issues.preview", keys=keys)
+    assert (p["slug"], p["count"], p["unassignable"], p["problems"]) == (SLUG, 1, ["ghost"], [])
+    assert [(x["login"], x["name"], x["count"]) for x in p["people"]] == [("jdoe", "Jane Doe", 1)]
+    assert fake.requests("POST") == []
+    done = c.result("issues.submit", keys=keys)
+    assert done["created"][0]["number"] == 1 and done["created"][0]["dropped"] == ["ghost"]
+    rounds = c.result("ledger.rounds")
+    assert [(r["prefix"], r["total"], r["open"], r["source"], r["folder"]) for r in rounds] == [("ISSUE", 1, 1, "github", "issues")]
+    card = c.result("ledger.comments", round="ISSUE")[0]
+    assert card["id"] == "ISSUE.1" and card["issue"]["number"] == 1 and card["issue"]["trusted"] is True
+    assert card["issue"]["assignees"] == ["jdoe"] and card["issue"]["state"] == "open" and card["round"] == "ISSUE"
+    assert card["where"] == {"file": "sections/_intro.qmd", "line": 3, "state": None}
+    assert card["anchor"]["file"] == "sections/_intro.qmd" and card["reviewer"] == "GitHub issues"
+
+
+def test_assign_returns_the_comment_and_who_github_left_off(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    got = c.result("issues.assign", id="ISSUE.1", logins=["jdoe", "ghost"])
+    assert got["id"] == "ISSUE.1" and got["issue"]["assignees"] == ["jdoe"]
+    assert got["dropped"] == ["ghost"] and got["dropped_why"] and "cannot be assigned" in got["dropped_why"]
+    got = c.result("issues.assign", id="ISSUE.1", logins=["jdoe"])
+    assert got["dropped"] == [] and got["dropped_why"] is None
+
+
+def test_submit_without_push_access_says_who_was_left_off(gh_client):
+    c, paper, fake = gh_client
+    fake.state = {**fake.state, "repos": {SLUG: {**fake.state["repos"][SLUG], "can_push": False}}}
+    keys = [c.result("issues.draft_save", draft=gh_draft(assignees=["jdoe"]))["key"]]
+    assert c.result("issues.preview", keys=keys)["can_push"] is False
+    made = c.result("issues.submit", keys=keys)["created"][0]
+    assert made["assignees"] == [] and made["dropped"] == ["jdoe"] and "cannot assign" in made["dropped_why"]
+
+
+def test_submit_refuses_with_a_sentence_and_nothing_is_created(gh_client):
+    c, paper, fake = gh_client
+    key = c.result("issues.draft_save", draft=gh_draft())["key"]
+    fake.state = {**fake.state, "repos": {SLUG: {**fake.state["repos"][SLUG], "has_issues": False}}}
+    assert "Issues are turned off" in c.call("issues.submit", keys=[key])["error"]["message"]
+    assert "Issues are turned off" in c.result("issues.preview", keys=[key])["problems"][0]
+    assert fake.requests("POST", f"repos/{SLUG}/issues") == [] and len(c.result("issues.drafts")) == 1
+    assert "keys is needed" in c.call("issues.submit")["error"]["message"]
+
+
+def test_other_comments_have_no_issue(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    ledger_dir = paper / "reviews" / "JS1"
+    from scriptorium import ledger as L
+    ledger_dir.mkdir()
+    L.save(ledger_dir, {"schema": 2, "round": {"prefix": "JS1", "initials": "JS", "reviewer": "John Smith", "round": 1,
+                                               "source": "pdf", "send_id": None, "received": "2026-11-30", "pdf": "a.pdf",
+                                               "pages": 1, "pdf_sha256": "0" * 64},
+                        "comments": [{"id": "JS1.01", "seq": 1, "page": 1, "type": "Text", "source_ref": 1, "author": "John Smith",
+                                      "created": None, "comment": "x", "quote": "q", "quote_kind": "highlight", "context": "q",
+                                      "replies": [], "rect": None, "crop": None, "crop_size": None, "anchor": None, "current": None,
+                                      "kind": None, "status": "open", "response": "", "links": {}, "group": None,
+                                      "proposal": None, "resolved_in": None, "flags": []}]})
+    cards = {x["id"]: x for x in c.result("ledger.comments")}
+    assert cards["JS1.01"]["issue"] is None and cards["ISSUE.1"]["issue"]["number"] == 1
+    assert [r["prefix"] for r in c.result("ledger.rounds")] == ["JS1", "ISSUE"]      # by folder: JS1, issues
+
+
+def test_ledger_set_holds_a_status_that_disagrees_with_the_issue_unless_told_to_post(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    mark = len(fake.requests())
+    held = c.result("ledger.set", id="ISSUE.1", status="declined", response="We keep it.")
+    assert (held["status"], held["issue"]["pending"], held["issue"]["state"]) == ("declined", "held", "open")
+    assert len(fake.requests()) == mark                                      # nothing was sent
+    again = c.result("ledger.set", id="ISSUE.1", response="We keep it, because.", post=False)
+    assert again["issue"]["pending"] == "held"                               # a response alone changes nothing pending
+    posted = c.result("issues.push", id="ISSUE.1")
+    assert (posted["issue"]["state"], posted["issue"]["pending"], posted["status"]) == ("closed", None, "declined")
+    assert posted["issue"]["state_reason"] == "not_planned"
+    assert "We keep it, because." in json.dumps(fake.state["repos"][SLUG]["comments"])
+
+
+def test_ledger_set_with_post_never_calls_github_and_push_posts_once(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    mark = len(fake.calls())
+    done = c.result("ledger.set", id="ISSUE.2", status="applied", response="Done.", post=True)
+    assert len(fake.calls()) == mark                                         # not one call to gh
+    assert (done["status"], done["issue"]["state"], done["issue"]["pending"], done["issue"]["pending_why"]) == \
+        ("applied", "open", "retry", None)
+    got = c.result("issues.push", id="ISSUE.2")
+    assert (got["issue"]["state"], got["issue"]["state_reason"], got["issue"]["pending"]) == ("closed", "completed", None)
+    after = len(fake.requests("POST", f"repos/{SLUG}/issues/2/comments")), len(fake.requests("PATCH", f"repos/{SLUG}/issues/2"))
+    again = c.result("issues.push", id="ISSUE.2")                            # a second push posts nothing twice
+    assert again["issue"]["pending"] is None
+    assert (len(fake.requests("POST", f"repos/{SLUG}/issues/2/comments")), len(fake.requests("PATCH", f"repos/{SLUG}/issues/2"))) == after
+    assert after == (1, 1)
+    back = c.result("ledger.set", id="ISSUE.2", status="partial", post=True)
+    assert back["issue"]["pending"] == "retry" and back["issue"]["state"] == "closed"
+    assert c.result("issues.push", id="ISSUE.2")["issue"]["state"] == "open"
+
+
+def test_ledger_set_returns_at_once_while_github_is_slow(gh_client):
+    import time
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    fake.control(delay=3)
+    t = time.time()
+    card = c.result("ledger.set", id="ISSUE.1", status="declined", post=True)
+    assert time.time() - t < 2 and card["issue"]["pending"] == "retry"
+
+
+def test_a_push_that_fails_leaves_retry_with_its_why_and_a_held_one_can_be_pushed(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    c.result("ledger.set", id="ISSUE.1", status="declined", response="No.")          # held
+    fake.control(fail="offline")
+    card = c.result("issues.push", id="ISSUE.1")
+    assert card["issue"]["pending"] == "retry" and "could not be reached" in card["issue"]["pending_why"]
+    fake.control(fail=None)
+    assert c.result("issues.push", id="ISSUE.1")["issue"]["pending"] is None
+    assert [x["body"] for x in fake.state["repos"][SLUG]["comments"] if x.get("issue_number") == 1].count("No.") == 1   # (a refused try is in requests(); it made no comment)
+
+
+def test_ledger_set_that_agrees_with_the_issue_sends_nothing_and_drops_a_held_change(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    c.result("ledger.set", id="ISSUE.1", status="declined")                  # held
+    mark = len(fake.requests())
+    back = c.result("ledger.set", id="ISSUE.1", status="open")               # agrees with the open issue again
+    assert back["issue"]["pending"] is None and back["status"] == "open" and len(fake.requests()) == mark
+    other = c.result("ledger.set", id="ISSUE.2", kind="typo", response="Noted.")
+    assert other["issue"]["pending"] is None and other["kind"] == "typo"
+
+
+def test_ledger_set_post_must_be_true_or_false(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    assert "post is true or false" in c.call("ledger.set", id="ISSUE.1", status="declined", post="yes")["error"]["message"]
+
+
+def test_a_retry_note_is_sent_by_the_next_refresh(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    card = c.result("ledger.set", id="ISSUE.1", status="declined", response="No.", post=True)
+    assert card["issue"]["pending"] == "retry"
+    s = c.result("issues.sync")
+    assert s["pushed"] == [1] and s["why"] is None
+    assert c.result("ledger.comments", round="ISSUE")[0]["issue"]["pending"] is None
+
+
+def test_sync_reply_and_assign_answer_with_the_comment(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    fake.add_comment(SLUG, 1, body="I agree.", author="jdoe")
+    s = c.result("issues.sync")
+    assert s["why"] is None and s["total"] == 2 and s["synced"]
+    card = c.result("ledger.comments", round="ISSUE")[0]
+    assert [(r["author"], r["text"]) for r in card["replies"]] == [("jdoe", "I agree.")]
+    card = c.result("issues.reply", id="ISSUE.1", text="Thanks.")
+    assert [r["text"] for r in card["replies"]] == ["I agree.", "Thanks."]
+    card = c.result("issues.assign", id="ISSUE.1", logins=["mgarcia"])
+    assert card["issue"]["assignees"] == ["mgarcia"] and card["id"] == "ISSUE.1"
+
+
+def test_sync_offline_answers_with_why_and_the_other_calls_with_sentences(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    fake.control(fail="offline")
+    s = c.result("issues.sync")
+    assert "could not be reached" in s["why"] and s["new"] == []
+    assert "could not be reached" in c.call("issues.reply", id="ISSUE.1", text="x")["error"]["message"]
+    assert "could not be reached" in c.call("issues.assign", id="ISSUE.1", logins=["jdoe"])["error"]["message"]
+    fake.control(fail="signed-out")
+    assert "not signed in" in c.result("issues.sync")["why"]
+    assert "Sign in to GitHub" in c.call("issues.reply", id="ISSUE.1", text="x")["error"]["message"]
+    assert "id is needed" in c.call("issues.push")["error"]["message"]
+    assert "not a comment from a GitHub issue" in c.call("issues.reply", id="JS1.01", text="x")["error"]["message"]
+
+
+def test_a_response_typed_after_the_issue_is_closed_is_held_for_posting(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    c.result("ledger.set", id="ISSUE.1", status="applied", post=True)
+    assert c.result("issues.push", id="ISSUE.1")["issue"]["state"] == "closed"
+    mark = len(fake.calls())
+    card = c.result("ledger.set", id="ISSUE.1", response="Fixed in the intro.")           # status agrees with the issue
+    assert card["issue"]["pending"] == "held" and len(fake.calls()) == mark
+    assert c.result("ledger.set", id="ISSUE.1", response="Fixed in the intro.", post=True)["issue"]["pending"] == "held"
+    c.result("issues.sync")                                                                  # a refresh leaves "held" alone
+    assert c.result("ledger.comments", round="ISSUE")[0]["issue"]["pending"] == "held"
+    assert len(fake.requests("POST", f"repos/{SLUG}/issues/1/comments")) == 0
+    done = c.result("issues.push", id="ISSUE.1")
+    assert done["issue"]["pending"] is None and len(fake.requests("POST", f"repos/{SLUG}/issues/1/comments")) == 1
+    assert c.result("ledger.set", id="ISSUE.1", kind="typo")["issue"]["pending"] is None  # same response as posted: no note
+    edited = c.result("ledger.set", id="ISSUE.1", response="Fixed in the intro and abstract.")
+    assert edited["issue"]["pending"] == "held"
+    c.result("issues.push", id="ISSUE.1")
+    assert len(fake.requests("POST", f"repos/{SLUG}/issues/1/comments")) == 1             # the earlier comment was edited
+    assert len([r for r in fake.requests("PATCH") if "/issues/comments/" in r["path"]]) == 1
+    emptied = c.result("ledger.set", id="ISSUE.1", response="")
+    assert emptied["issue"]["pending"] is None                   # a response-only edit leaves the note as it was (pin 19)
+
+
+def test_a_slow_github_call_does_not_hold_up_the_paper(gh_client):
+    c, paper, fake = gh_client
+    submit_via_server(c)
+    fake.control(delay=1.5)
+    c.next_id += 1
+    sid = c.next_id
+    c.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": sid, "method": "issues.sync", "params": {}}) + "\n")
+    c.proc.stdin.flush()
+    c.next_id += 1
+    c.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": c.next_id, "method": "ping"}) + "\n")
+    c.proc.stdin.flush()
+    first = c.read()
+    assert first["id"] == c.next_id                     # ping answered while the refresh waits on GitHub
+    assert c.read()["id"] == sid
+
+
+def test_getting_the_latest_through_the_server(gh_client):
+    c, paper, fake = gh_client
+    st = c.result("sync.status", fetch=True)
+    assert st["state"] == "idle" and st["incoming"] == [] and st["overlap"] == []
+    assert c.result("sync.pull") == {"state": "current"}
+    assert c.result("sync.conflicts") == []
+    assert "No merge is under way" in c.call("sync.abort")["error"]["message"]
+    assert c.call("sync.finish")["error"]["message"]
+    ident = c.result("sync.identity", name="Jane Doe", email="jdoe@example.org")
+    assert ident == {"name": "Jane Doe", "email": "jdoe@example.org"}
+    assert "Give your email" in c.call("sync.identity", name="Jane Doe", email="nope")["error"]["message"]
+    assert "name is needed" in c.call("sync.identity", email="a@b.org")["error"]["message"]
+
+
+def test_sync_failures_carry_their_kind_as_the_errors_data(gh_client):
+    c, paper, fake = gh_client
+    err = c.call("sync.abort")["error"]
+    assert err["data"] == "other" and "No merge is under way" in err["message"]
+    assert c.call("sync.identity", name="", email="a@b.org")["error"]["data"] == "other"
+    assert c.call("sync.resolve", path="a.qmd", side="middle")["error"]["data"] == "other"
+    subprocess.run(["git", "remote", "remove", "origin"], cwd=paper, check=True)
+    err = c.call("sync.pull")["error"]
+    assert err["data"] == "no-remote" and "no remote" in err["message"].lower()
+    st = c.result("sync.status")
+    assert st["kind"] == "no-remote" and st["incoming"] == []
+    assert c.call("ledger.set", status="done")["error"].get("data") is None      # other calls have no kind
+
+
+def test_the_remote_being_ahead_is_kind_behind_on_a_push(gh_client, tmp_path):
+    c, paper, fake = gh_client
+    real = subprocess.run(["git", "remote", "get-url", "origin"], cwd=paper, capture_output=True, text=True).stdout.strip()
+    other = tmp_path / "coauthor2"
+    subprocess.run(["git", "clone", "-q", real, str(other)], check=True)
+    for k, v in (("user.name", "Jane Doe"), ("user.email", "jdoe@example.org"), ("commit.gpgsign", "false")):
+        subprocess.run(["git", "config", k, v], cwd=other, check=True)
+    (other / "sections" / "_intro.qmd").write_text("# Introduction {#sec-intro}\n\nTheirs.\n", encoding="utf-8")
+    subprocess.run(["git", "commit", "-qam", "Theirs"], cwd=other, check=True)
+    subprocess.run(["git", "push", "-q", "origin", "main"], cwd=other, check=True)
+    (paper / "sections" / "_intro.qmd").write_text("# Introduction {#sec-intro}\n\nMine.\n", encoding="utf-8")
+    subprocess.run(["git", "-c", "user.name=John Smith", "-c", "user.email=js@example.org", "commit", "-qam", "Mine"],
+                   cwd=paper, check=True)
+    err = c.call("versions.push")["error"]
+    assert err["data"] == "behind" and "refused the push" in err["message"]
+
+
+def test_resolve_wants_text_or_a_side_and_nothing_else(gh_client):
+    c, paper, fake = gh_client
+    for params in ({"path": "a.qmd"}, {"path": "a.qmd", "text": "x", "side": "ours"}, {"path": "a.qmd", "side": "middle"},
+                   {"path": "a.qmd", "text": 5}):
+        assert "give the resolved text" in c.call("sync.resolve", **params)["error"]["message"]
+    assert "path is needed" in c.call("sync.resolve", text="x")["error"]["message"]
+
+
+def test_getting_the_latest_brings_in_a_coauthors_version(gh_client, tmp_path):
+    c, paper, fake = gh_client
+    other = tmp_path / "coauthor"
+    real = subprocess.run(["git", "remote", "get-url", "origin"], cwd=paper, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "clone", "-q", real, str(other)], check=True)
+    for k, v in (("user.name", "Jane Doe"), ("user.email", "jdoe@example.org"), ("commit.gpgsign", "false")):
+        subprocess.run(["git", "config", k, v], cwd=other, check=True)
+    (other / "sections" / "_intro.qmd").write_text("# Introduction {#sec-intro}\n\nA coauthor wrote this.\n", encoding="utf-8")
+    subprocess.run(["git", "commit", "-qam", "Coauthor's version"], cwd=other, check=True)
+    subprocess.run(["git", "push", "-q", "origin", "main"], cwd=other, check=True)
+    st = c.result("sync.status", fetch=True)
+    assert [x["subject"] for x in st["incoming"]] == ["Coauthor's version"] and st["incoming_files"] == ["sections/_intro.qmd"]
+    assert c.result("sync.pull") == {"state": "merged", "versions": 1, "files": ["sections/_intro.qmd"]}
+    assert "A coauthor wrote this." in (paper / "sections" / "_intro.qmd").read_text(encoding="utf-8")
+    assert c.result("sync.status")["incoming"] == []

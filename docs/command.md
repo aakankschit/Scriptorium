@@ -11,6 +11,9 @@ Open your paper in the desktop app to use these windows. The last column gives t
 | **Review › Import Review…** | Import annotations from a PDF, comments and tracked changes from Word, or comments and suggestions from Google Docs. | `scriptorium intake` |
 | **Review › Show Reply → Export reply…** | Write Word and Markdown response tables and add replies to the reviewer’s original PDF for PDF rounds. | `scriptorium respond ROUND --no-diff`, or `scriptorium reply-pdf ROUND` for the answered PDF alone |
 | **Review › Build the Diff** | Compare the revised paper with the version the reviewer read. | `scriptorium respond ROUND` includes the diff with the reply package. |
+| **File › Open from GitHub…** | Sign in to GitHub and copy a paper's repository to your computer. | `scriptorium github login`, `github repos`, `github clone` |
+| **Review › Submit Comments as Issues…** | Send drafted comments to GitHub as issues. | none: the app only |
+| **History › Get the Latest…** | Bring in the versions coauthors pushed. | `scriptorium history get-latest` |
 | **File › Update Paper Template…** | Preview changes, save a backup version and see which files need a conflict resolved. | `scriptorium update` |
 
 ## Install the optional command
@@ -80,6 +83,29 @@ scriptorium reply-pdf JS1                           # just the answered PDF for 
 scriptorium publish JS1 --share                     # the table as a Google Doc, shared with JS
 scriptorium ledger letter JS1                       # the same replies as a letter (letter.md)
 ```
+
+### GitHub and coauthors
+
+```sh
+scriptorium github status [--json]            # who is signed in to GitHub
+scriptorium github login [--json]             # a one-time code to type on github.com; --json prints one JSON object per line
+scriptorium github logout [--json]            # sign this account out (gh's own sign-in, so in Terminal too)
+scriptorium github repos [--limit N] [--json] # the repositories you can open
+scriptorium github clone OWNER/NAME FOLDER    # copy one to a folder that does not exist yet (or is empty)
+scriptorium history get-latest [--json]       # bring in coauthors' versions; exit 1 when you must save a version or settle a conflict
+scriptorium ledger set ISSUE.42 --status declined --response "Out of scope." --post
+scriptorium ledger show ISSUE.42 [--json] [--include-untrusted]
+scriptorium ledger list [--open] [--include-untrusted]
+scriptorium history comment ISSUE.42 [--include-untrusted]
+```
+
+- `github logout` signs out only the account `github status` shows. If `gh` holds another account, you are then signed in as that one.
+- Sign-in goes through GitHub's own `gh`, which keeps the token. Scriptorium never sees a password. Uses `$SCRIPTORIUM_GH` when it names a program, else `gh` on the PATH.
+- A comment from a GitHub issue has the ID `ISSUE.42` (shown as `#42` in the app).
+- `ledger set --post` sends a status change on an issue to GitHub now: it posts the response and closes the issue, or reopens a closed one. Without `--post`, the change is kept here and held back.
+- `history get-latest` exits 1 when you must save a version or settle a conflict. It only names the files in conflict. Settle them in the app.
+- `ledger show`, `ledger list` and `history comment` print one fixed line in place of the text of an issue from someone who is not a coauthor, and leave out the replies of every issue. `--include-untrusted` prints them, "for a person reading in Terminal". Never give it to an assistant: the app sets `SCRIPTORIUM_ASSISTANT` in everything an assistant runs, and the flag is refused there.
+- Comments and conflicts are settled in the app. See [Working with coauthors on GitHub](collaboration.md).
 
 Setting the paper as a journal sets it (`formats`, `render --format`, `export`, `journal`) has a page of its own: [Journal formats](journal-formats.md). History and versions (`scriptorium history status|versions|diff|save|push|undo|restore|comment`) are covered in [History and versions](history.md).
 

@@ -2,6 +2,7 @@
  * changed for a comment and whether it stands, the passages comments share, and the dialogs
  * that ask before anything is taken back or tied to a comment. */
 
+import { assistantMayRead, commentLabel } from '../lib/issues'
 import { useEffect, useState } from 'react'
 import type { HistoryFile, ReviewComment, TurnDone } from '@shared/types'
 import { openFile } from '../actions'
@@ -91,7 +92,7 @@ export function TurnCard({ turn, undone }: { turn: TurnDone; undone: string[] | 
         <span>Changed {count(turn.files.length, 'file')}</span>
         {turn.comment && turn.recorded > 0 && (
           <button className="link" title="Recorded as the change made for this comment" onClick={() => void revealComment(turn.comment!)}>
-            for {turn.comment}
+            for {commentLabel(turn.comment)}
           </button>
         )}
         <span className="spacer" />
@@ -135,14 +136,14 @@ export function TouchedWarning({ askId, done = false }: { askId: string; done?: 
           <div>
             {done ? 'This turn rewrote text that was changed for' : 'This rewrites text that was changed for'}{' '}
             <button className="card-id" onClick={() => void revealComment(t.id)}>
-              {t.id}
+              {commentLabel(t.id)}
             </button>
             : <Change old={t.old} now={t.new} />
           </div>
           {t.response && <div className="touched-response">Your response there: “{t.response}”</div>}
           <div className="touched-actions">
-            <button className="link" title={`Open ${t.id} again, to look at its response once this edit is in`} onClick={() => void updateComment(t.id, { status: 'open' })}>
-              reopen {t.id}
+            <button className="link" title={`Open ${commentLabel(t.id)} again, to look at its response once this edit is in`} onClick={() => void updateComment(t.id, { status: 'open' })}>
+              reopen {commentLabel(t.id)}
             </button>
           </div>
         </div>
@@ -232,7 +233,7 @@ export function CommentChanges({ comment }: { comment: ReviewComment }) {
   const shown = state.records.filter((r) => r.state !== 'revised')
   if (!shown.length) return null
   return (
-    <div className="card-changes" aria-label={`What was changed for ${comment.id}`}>
+    <div className="card-changes" aria-label={`What was changed for ${commentLabel(comment.id)}`}>
       {shown.map((r) => {
         const s = standing(r.state, r.replaced_by)
         return (
@@ -316,9 +317,11 @@ export function ReplyFlag({ comment }: { comment: ReviewComment }) {
       <button className="link" title="This passage as it read before each change made to it" onClick={() => void showLayers(comment.id)}>
         show layers
       </button>
-      <button className="chip-button" title="Ask the assistant for a response that fits the text as it is now" onClick={() => draftWithAssistant(comment.id)}>
-        Draft a new response
-      </button>
+      {assistantMayRead(comment) && (
+        <button className="chip-button" title="Ask the assistant for a response that fits the text as it is now" onClick={() => draftWithAssistant(comment.id)}>
+          Draft a new response
+        </button>
+      )}
       {!/revised again later/.test(comment.response ?? '') && (
         <button className="chip-button" disabled={busy} title="Add a sentence saying the passage was revised again, and for which comment. You can edit it." onClick={() => void add()}>
           Add a note to the response
@@ -338,9 +341,9 @@ export function AppliedDialog() {
   const left = state.candidates.length - picked
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && cancelApplied()}>
-      <div className="dialog wide" role="dialog" aria-label={`What was changed for ${state.comment}`} tabIndex={-1} ref={box}>
+      <div className="dialog wide" role="dialog" aria-label={`What was changed for ${commentLabel(state.comment)}`} tabIndex={-1} ref={box}>
         <header className="dialog-head">
-          <span>What did you change for {state.comment}?</span>
+          <span>What did you change for {commentLabel(state.comment)}?</span>
           <span className="spacer" />
           <button className="icon-button" aria-label="Close" onClick={cancelApplied}>
             <CloseIcon />
@@ -348,7 +351,7 @@ export function AppliedDialog() {
         </header>
         <div className="dialog-body hist-body">
           <p className="np-hint">
-            These changes are not tied to a comment yet. Tick the ones made for {state.comment}: they are kept with it, so that a later change to the same words shows as
+            These changes are not tied to a comment yet. Tick the ones made for {commentLabel(state.comment)}: they are kept with it, so that a later change to the same words shows as
             replacing them.
           </p>
           {state.candidates.map((c) => (
@@ -359,7 +362,7 @@ export function AppliedDialog() {
                 <span className="candidate-where">
                   {c.file}:{c.line}
                   {c.near ? ' · in this comment’s paragraph' : ''}
-                  {c.touches.length ? ` · over the change made for ${c.touches.join(', ')}` : ''}
+                  {c.touches.length ? ` · over the change made for ${c.touches.map(commentLabel).join(', ')}` : ''}
                 </span>
               </span>
             </label>

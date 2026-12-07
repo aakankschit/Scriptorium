@@ -21,6 +21,8 @@ assert Path(sys.executable).resolve().is_relative_to(root / "python")
 assert Path(scriptorium.__file__).resolve().is_relative_to(root / "python")
 assert (root / "THIRD-PARTY-NOTICES").stat().st_size > 0
 assert (root / "TinyTeX.tar.gz").stat().st_size > 0
+assert (root / "gh/bin" / ("gh.exe" if os.name == "nt" else "gh")).is_file()
+assert (root / "gh/LICENSE").is_file()
 for path in root.rglob("*"):
     if path.is_symlink():
         assert path.resolve(strict=True).is_relative_to(root), path

@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gitPath: '',
   uvPath: '',
   lfsPath: '',
+  ghPath: '',
   recent: [],
   layout: {
     sidebarWidth: 220,
@@ -36,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   claudeAuth: null,
   chats: {},
+  githubPost: {},
 }
 
 const MAX_RECENT = 10
@@ -51,6 +53,12 @@ export function layoutNow(saved: (Partial<Omit<Layout, 'dockTab'>> & { dockTab?:
     ...(dockTab === 'paper' || dockTab === 'reply' ? { dockTab } : {}),
     ...(dockTab === 'chat' || dockTab === 'claude' ? { chatOpen: true } : {}),
   }
+}
+
+/** The papers a person said to post status changes for, as saved: only a true or false for a folder is kept. */
+export function githubPostNow(saved: unknown): Record<string, boolean> {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {}
+  return Object.fromEntries(Object.entries(saved).filter(([, value]) => typeof value === 'boolean'))
 }
 
 export class SettingsStore {
@@ -71,6 +79,7 @@ export class SettingsStore {
       assistant: saved?.assistant && ASSISTANT_IDS.includes(saved.assistant) ? saved.assistant : DEFAULT_SETTINGS.assistant,
       choices: { ...structuredClone(DEFAULT_SETTINGS.choices), ...saved?.choices },
       chats: { ...saved?.chats },
+      githubPost: githubPostNow(saved?.githubPost),
       recent: Array.isArray(saved?.recent) ? saved.recent : [],
     }
     if (saved && (saved.settingsVersion !== this.data.settingsVersion || saved.backendOverride !== this.data.backendOverride || legacy !== oldCommand)) {
@@ -85,7 +94,7 @@ export class SettingsStore {
   /** Change some settings. `papers` is changed paper by paper: each window sends what it remembers of its own
    * paper, and another window's paper is left as that window last said. */
   update(change: Partial<Settings>): Settings {
-    this.data = { ...this.data, ...change, layout: { ...this.data.layout, ...change.layout }, papers: { ...this.data.papers, ...change.papers } }
+    this.data = { ...this.data, ...change, layout: { ...this.data.layout, ...change.layout }, papers: { ...this.data.papers, ...change.papers }, githubPost: { ...this.data.githubPost, ...change.githubPost } }
     this.write()
     return this.data
   }

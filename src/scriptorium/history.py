@@ -16,6 +16,7 @@
     scriptorium history name REV NAME                                   name a version (tag version/NAME)
     scriptorium history diff A [B] [--lines] [-- PATH ...]              the changes as text
     scriptorium history comment ID [--json]                             a comment's changes, and how they stand
+    scriptorium history get-latest [--json]                             get the versions coauthors saved (1: it needs you)
 
 A checkpoint is a snapshot of the whole paper as it is on disk, uncommitted work and
 new files included, kept as a commit under refs/scriptorium/checkpoints/ in the
@@ -658,10 +659,14 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     sub.add_parser("push", help="push the versions to the remote")
     p = sub.add_parser("name", help="name a version (tag version/NAME)")
     p.add_argument("rev"); p.add_argument("name")
+    p = sub.add_parser("get-latest", help="get the versions coauthors saved, and say how it went")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("diff", help="the changes from A to B (or to the paper now), as text")
     p.add_argument("a"); p.add_argument("b", nargs="?")
     p.add_argument("--lines", action="store_true", help="line by line, not word by word")
     p = sub.add_parser("comment", help="the changes recorded for a comment, and whether each still stands")
+    from .ledger import UNTRUSTED_FLAG
+    p.add_argument("--include-untrusted", **UNTRUSTED_FLAG)
     p.add_argument("id"); p.add_argument("--json", action="store_true")
 
     # Paths come after `--`, so that they can never be taken for revisions.
@@ -782,9 +787,33 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
                 print(f"Nothing to do: the files are as at {a.rev}.")
             if r["checkpoint"]:
                 print(f"To take this back: {ap.prog} restore {r['checkpoint']}")
+    elif a.cmd == "get-latest":
+        return _get_latest_cli(a, repo)
     else:
         return _versions_cli(a, repo, paths)
     return 0
+
+
+def _get_latest_cli(a, repo: Path) -> int:
+    """`scriptorium history get-latest`: what `sync.pull` did, in a sentence. 1 when it could not finish."""
+    from . import sync
+    r = sync.pull(repo, _reviews_dir(repo) or repo / "reviews")
+    if a.json:
+        _print_json(r)
+    elif r["state"] == "current":
+        print("You already have the latest versions.")
+    elif r["state"] == "merged":
+        n = r["versions"]
+        print(f"Got {n} version{'s' if n != 1 else ''} from your coauthors, changing {len(r['files'])} file(s).")
+        _say("Changed:", r["files"])
+    elif r["state"] == "needs_version":
+        print("Save a version of your changes to these files first, then get the latest:")
+        _say("", r["files"])
+    else:
+        print(f"You and a coauthor both changed {len(r['files'])} file(s). Open the paper in Scriptorium to settle "
+              "each one (History ▸ Get the Latest):")
+        _say("", [f["path"] for f in r["files"]])
+    return 0 if r["state"] in ("current", "merged") else 1
 
 
 def _reviews_dir(repo: Path) -> Path | None:
@@ -861,19 +890,24 @@ def _versions_cli(a, repo: Path, paths: list[str]) -> int:
         sys.stdout.write(V.diff(repo, a.a, a.b, paths=paths or None, word=not a.lines,
                                 skip=() if paths else _reviews_prefix(repo)))
     elif a.cmd == "comment":
-        return _comment_cli(repo, a.id, a.json)
+        return _comment_cli(repo, a.id, a.json, a.include_untrusted)
     return 0
 
 
-def _comment_cli(repo: Path, cid: str, as_json: bool) -> int:
+def _comment_cli(repo: Path, cid: str, as_json: bool, include_untrusted: bool = False) -> int:
     from . import changes
     from . import ledger as L
+    include = L.check_untrusted_flag(include_untrusted)
     rd = _reviews_dir(repo)
     if rd is None or not rd.is_dir():
         raise HistoryError("This paper has no review ledger yet.")
     _, _, c = L.locate_id(rd, cid)
     entry = changes.states(rd).get(c["id"]) or {"state": None, "by": [], "records": []}
     records = entry["records"]
+    issue = c.get("issue")
+    if isinstance(issue, dict) and issue.get("trusted") is not True and not include:
+        # the words taken out and put in may come from an issue written by someone who is not a coauthor
+        records = [{**r, "old": "", "new": "", "withheld": L.untrusted_line(c)} for r in records]
     if as_json:
         _print_json({"id": c["id"], "state": entry["state"], "by": entry["by"], "changes": records})
         return 0
@@ -884,6 +918,8 @@ def _comment_cli(repo: Path, cid: str, as_json: bool) -> int:
     for r in records:
         where = f"{r['file']}:{r['line']}" if r.get("line") else r["file"]
         print(f"  {where}  {r['state']}  ({r.get('by') or ''}, {r.get('at') or ''})")
+        if r.get("withheld"):
+            print(f"    {r['withheld']}")
         if r.get("old"):
             print(f"    taken out: {' '.join(r['old'].split())[:200]}")
         if r.get("new"):

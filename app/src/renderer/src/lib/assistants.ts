@@ -1,8 +1,9 @@
 /** Choosing who to talk to, on which model, and how hard it should think: what
  * the picker shows, worked out from what the main process knows. */
 
+import { assistantMayRead, commentInMessage, commentLabel } from './issues'
 import { modeChoices, modeInForce, modelInForce, type ModeChoice } from '@shared/modes'
-import type { AssistantId, AssistantInfo, ChatMode, ChatModel, ChatStatus, EffortLevel } from '@shared/types'
+import type { AssistantId, AssistantInfo, ChatMode, ChatModel, ChatStatus, EffortLevel, ReviewComment } from '@shared/types'
 import { isMac, isWindows, thisMachine } from './platform'
 
 interface SetupGuide {
@@ -224,24 +225,31 @@ export function modesOf(a: AssistantInfo | null): { choices: ModeChoice[]; mode:
   return { choices: modeChoices(a.id, model), mode: modeInForce(a.id, a.mode, model) }
 }
 
+/** The message for a button on a card, or null when the comment is from someone who is not a coauthor: such a
+ * comment is never put into a prompt. Only the comment's ID goes into the message, never its text or replies. */
+export function messageFor(kind: 'fix' | 'draft', assistant: AssistantInfo['id'], comment: Pick<ReviewComment, 'id' | 'issue'>): string | null {
+  if (!assistantMayRead(comment)) return null
+  return kind === 'fix' ? fixMessage(assistant, comment.id) : draftMessage(comment.id)
+}
+
 /** What to send for "Draft with ...": the response to one comment, proposed first and recorded only on a yes.
  * It is short enough to read as the author's own message; how the ledger is read and written is in what
  * every assistant is told when a chat starts. */
 export function draftMessage(commentId: string): string {
   return (
-    `Draft my response to review comment ${commentId}: what was done about it and where, in one to three sentences, in my voice. ` +
+    `Draft my response to review comment ${commentInMessage(commentId)}: what was done about it and where, in one to three sentences, in my voice. ` +
     `Show me the wording first, and record it (scriptorium ledger set ${commentId} --response "...") only when I agree.`
   )
 }
 
 /** What to send for "Fix with ...": Claude has the review-walk skill; the others are told the steps. */
 export function fixMessage(assistant: AssistantInfo['id'], commentId: string): string {
-  if (assistant === 'claude') return `Use the scriptorium:review-walk skill for ${commentId}.`
+  if (assistant === 'claude') return `Use the scriptorium:review-walk skill for ${commentInMessage(commentId)}.`
   return [
-    `Work on review comment ${commentId}.`,
+    `Work on review comment ${commentInMessage(commentId)}.`,
     `Read it with: scriptorium ledger show ${commentId}`,
     'Find the sentence it is about and propose the smallest edit that answers it, keeping one sentence per line.',
-    `When I have accepted the edit, record it with: scriptorium ledger set ${commentId} --status applied --response "<one line to the reviewer>"`,
+    `When I have accepted the edit, record it with: scriptorium ledger set ${commentId} --status applied --response "<one line to ${commentLabel(commentId) === commentId ? 'the reviewer' : 'the person who opened the issue'}>"`,
     'If the comment needs no change to the text, say why and suggest the response instead, and change nothing until I agree.',
   ].join('\n')
 }

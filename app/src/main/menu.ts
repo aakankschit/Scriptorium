@@ -41,6 +41,7 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
         { label: 'Update Paper Template…', click: send('update-template') },
         { label: 'Set Up This Folder…', click: send('init-paper') },
         { label: 'Open Paper…', accelerator: 'CmdOrCtrl+O', click: send('open-paper') },
+        { label: 'Open from GitHub…', click: send('open-from-github') },
         { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: options.newWindow },
         { label: 'Go to File…', accelerator: 'CmdOrCtrl+P', click: send('quick-open') },
         { type: 'separator' },
@@ -101,6 +102,10 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
     {
       label: 'Review',
       submenu: [
+        { label: 'Comment on Selection', accelerator: 'CmdOrCtrl+Alt+M', click: send('comment-selection') },
+        { label: 'Submit Comments as Issues…', click: send('submit-comments') },
+        { label: 'Refresh from GitHub', click: send('sync-issues') },
+        { type: 'separator' },
         { label: 'Send a Version…', click: send('send-version') },
         { label: 'Who Has What', click: send('who-has-what') },
         { label: 'Import Review…', click: send('import-review') },
@@ -119,6 +124,7 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
         { label: 'Compare With…', click: send('compare-with') },
         { type: 'separator' },
         { label: 'Save a Version…', accelerator: 'CmdOrCtrl+Shift+S', click: send('save-version') },
+        { label: 'Get the Latest…', click: send('get-latest') },
         { label: 'Push Versions…', click: send('push-versions') },
         { type: 'separator' },
         { label: 'Show Changes…', click: send('show-changes') },

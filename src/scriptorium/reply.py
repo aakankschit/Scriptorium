@@ -135,8 +135,10 @@ def states(reviews_dir: Path, root: str | None = None) -> dict:
     p = R.Paper(reviews_dir, root)
     registry = sends.load_registry(p.reviews_dir)
     people = sends.coauthors(p.cfg, p.repo, p.root)
+    loaded = [(rd, L.load(rd)) for rd in L.rounds(p.reviews_dir)]
     return {
-        "rounds": [state_of(p, registry, rd, L.load(rd)) for rd in L.rounds(p.reviews_dir)],
+        # GitHub issues are answered on GitHub: this round has no reply table or Doc
+        "rounds": [state_of(p, registry, rd, data) for rd, data in loaded if data["round"].get("source") != "github"],
         "people": [{"initials": ini, "name": v.get("name"), "email": v["email"]}
                    for ini, v in people.items() if v.get("email")],
     }

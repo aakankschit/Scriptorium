@@ -8,7 +8,7 @@ A desktop app for the lead author of a scientific paper written in Quarto. It ke
 
 ## Download and install
 
-Everything Scriptorium needs comes in the installer: Quarto, LaTeX, Python, uv and Git. Nothing else to install.
+Everything Scriptorium needs comes in the installer: Quarto, LaTeX, Python, uv, Git and GitHub's `gh`. Nothing else to install.
 
 | | macOS (Apple silicon, macOS 13 or later) | Windows 10/11 (x64) |
 |---|---|---|
@@ -46,6 +46,7 @@ If SmartScreen says it protected your PC, choose **More info › Run anyway**.
 - Use **Review › Import Review…** for annotated PDFs, Word files or Google Docs. Write responses in **Review › Show Reply**, then choose **Export reply…** for the Word table and answered review PDF. Use **Review › Build the Diff** to compare versions.
 - Choose **File › Update Paper Template…** to preview changes, save a backup version and merge the updated template into an existing paper.
 - Work with Claude, ChatGPT, Gemini or a local Ollama model in the editor.
+- Comment on a selection and send the comments to coauthors as GitHub issues assigned to them, then get their versions and settle conflicts. [Working with coauthors](docs/collaboration.md)
 
 ## Components
 

@@ -45,6 +45,15 @@ export function shellPath(shell = process.env.SHELL || '/bin/zsh', timeout = 500
   })
 }
 
+/** Set in the environment of every assistant process the app starts (Claude, ChatGPT, Gemini, the local model), so the
+ * command line can tell that an assistant is running it: it then refuses `--include-untrusted`, the flag that prints
+ * what people who are not coauthors wrote in GitHub issues (contract pin 17). */
+export const ASSISTANT_ENV = 'SCRIPTORIUM_ASSISTANT'
+
+export function assistantEnv<T extends Record<string, string | undefined>>(env: T): T & Record<typeof ASSISTANT_ENV, string> {
+  return { ...env, [ASSISTANT_ENV]: '1' }
+}
+
 export function findPathKey(env: NodeJS.ProcessEnv, platform = process.platform): string {
   if (platform !== 'win32' || env.PATH !== undefined) return 'PATH'
   return Object.keys(env).find((key) => key.toUpperCase() === 'PATH' && env[key] !== undefined) ?? 'PATH'

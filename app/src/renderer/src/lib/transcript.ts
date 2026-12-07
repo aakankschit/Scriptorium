@@ -2,6 +2,7 @@
  * used, and what it asked the author. Events from the main process are folded
  * into it one at a time. */
 
+import { commentLabel } from './issues'
 import type { ChatAsk, ChatEvent, ChatPast, ChatPhase, EditPreview, TurnDone } from '@shared/types'
 
 export type ChatItem =
@@ -202,7 +203,7 @@ export function contextLabel(c: ChatContext): string | null {
   const parts: string[] = []
   if (c.file) parts.push(c.file.slice(c.file.lastIndexOf('/') + 1) + (c.line ? ':' + c.line : ''))
   if (c.selection) parts.push('selection')
-  if (c.comment) parts.push(c.comment)
+  if (c.comment) parts.push(commentLabel(c.comment))
   return parts.length ? parts.join(' · ') : null
 }
 

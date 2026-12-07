@@ -17,6 +17,7 @@ import { RpcFailure } from '@shared/jsonrpc'
 import type { ChatAnswer, ChatAsk, ChatModel, ChatPast, ChatPhase, EditPreview, EffortLevel } from '@shared/types'
 import { version } from '../../package.json'
 import { appPrompt, clip, paperFile, preview, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
+import { assistantEnv } from './env'
 import { Peer, resolveCommand } from './peer'
 import { execTool } from './proc'
 
@@ -227,7 +228,7 @@ export class AcpSession implements ChatSession {
       return false
     }
     if (this.ended) return false
-    const peer = new Peer(found.program, found.args, this.o.cwd, this.o.env, {
+    const peer = new Peer(found.program, found.args, this.o.cwd, assistantEnv(this.o.env), {
       notification: (method, params) => this.take(method, (params ?? {}) as Record<string, unknown>),
       request: (method, params) => this.asked(method, (params ?? {}) as Record<string, unknown>),
       gone: (why) => {

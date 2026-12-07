@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { _electron, type ElectronApplication, type Page } from '@playwright/test'
@@ -247,8 +247,45 @@ export interface ZoteroStandIn {
   process: ChildProcess
 }
 
+/** What the stand-in for GitHub (tests/fakegh.py, installed by `python tests/fakegh.py --install`) keeps in its
+ * folder: `state.json` (who is signed in, the repositories, their issues), `control.json` (how it fails) and
+ * `calls.jsonl` (every call it was asked, one JSON line each). Read and change them with `githubState`,
+ * `githubControl` and `githubCalls`. The app's `ghPath` setting names `launcher`. */
+export interface GitHubStandIn {
+  folder: string
+  launcher: string
+}
+
+/** What a test seeds the stand-in for GitHub with (`launch(..., { github })`). Everyone is made up. */
+export interface GitHubSeed {
+  /** Who is signed in; null for nobody (the default of a launch with no `github` option). Default 'jsmith'. */
+  login?: string | null
+  /** Their name. Default 'John Smith'. */
+  name?: string
+  /** The repositories, by `owner/name`. The facts are `FakeGitHub.add_repo`'s: private, has_issues, can_push,
+   * default_branch, assignees (logins, or {login, name}), labels, description, updated, association. */
+  repos?: Record<string, {
+    private?: boolean
+    has_issues?: boolean
+    can_push?: boolean
+    default_branch?: string
+    assignees?: (string | { login: string; name?: string | null })[]
+    labels?: (string | { name: string; color?: string; description?: string })[]
+    description?: string | null
+    updated?: string
+    association?: string
+    /** `FakeGitHub.add_issue`'s fields (title, body, author, assignees, labels, association, created, updated, state,
+     * state_reason, pull_request), and its `comments`: `FakeGitHub.add_comment`'s (body, author, association, created). */
+    issues?: Record<string, unknown>[]
+  }>
+  /** What the stand-in is told to do from the start (`control.json`): fail, fail_after, delay, login_delay, page_size. */
+  control?: Record<string, unknown>
+}
+
 export interface Running {
   app: ElectronApplication
+  /** The stand-in for GitHub: in every launch, signed out unless the launch said otherwise. */
+  github: GitHubStandIn
   /** The stand-in for Zotero, when the app was launched with one. */
   zotero: ZoteroStandIn | null
   page: Page
@@ -298,6 +335,11 @@ export interface LaunchOptions {
   /** Run a stand-in for Zotero (tests/fakezotero.py) holding this, and point the backend at it. Without it, the
    * backend is pointed where nothing answers: Zotero is "not open". No test reaches the real Zotero. */
   zotero?: ZoteroState
+  /** Seed the stand-in for GitHub (tests/fakegh.py) with this: signed in as John Smith unless `login` says otherwise.
+   * Every launch has the stand-in, signed out when this is left out: no test reaches GitHub, or the `gh` of whoever is
+   * at this computer (the `ghPath` setting names the stand-in, which wins over a `gh` on the PATH). The state is kept
+   * when the same data folder is launched again, unless this is given again. */
+  github?: GitHubSeed
 }
 
 /** What the stand-in for Google holds: its files with their text, who they are shared with, how many uploads it took. */
@@ -426,6 +468,74 @@ export function setZotero(running: Running, state: ZoteroState): void {
   writeFileSync(running.zotero.state, JSON.stringify(state))
 }
 
+/** The python that runs the stand-ins written in Python: the packaged one when the tests run on a built app, else this checkout's. */
+function standInPython(): { program: string; args: string[] } {
+  const packaged = process.env.SCRIPTORIUM_PACKAGED_PYTHON
+  return packaged ? { program: packaged, args: ['-I', '-B'] } : { program: 'uv', args: ['run', '--project', REPO_DIR, 'python'] }
+}
+
+/** Make the stand-in for GitHub in `dir` (its launcher, state, control and call log) and seed it. */
+function startGitHub(dir: string, seed: GitHubSeed | undefined): GitHubStandIn {
+  mkdirSync(dir, { recursive: true })
+  // the installer writes a signed-in state of its own when there is none: look before it does
+  const first = !existsSync(path.join(dir, 'state.json'))
+  const python = standInPython()
+  const env = { ...process.env, UV_PYTHON_DOWNLOADS: 'never' }
+  const script = path.join(REPO_DIR, 'tests', 'fakegh.py')
+  const launcher = execFileSync(python.program, [...python.args, script, '--install', dir], { env, encoding: 'utf8' }).trim().split('\n').at(-1)!
+  if (seed || first) {
+    const code = [
+      'import json, sys',
+      'from pathlib import Path',
+      `sys.path.insert(0, ${JSON.stringify(path.join(REPO_DIR, 'tests'))})`,
+      'from fakegh import FakeGitHub',
+      'folder, spec = Path(sys.argv[1]), json.loads(sys.argv[2])',
+      'gh = FakeGitHub(folder)',
+      'with gh.edit() as st:',
+      "    st['login'] = spec['login'] or 'jsmith'",
+      "    st['name'] = spec['name']",
+      "    st['signed_in'] = bool(spec['login'])",
+      "    st['repos'] = {}",
+      "for slug, facts in spec['repos'].items():",
+      "    issues = facts.pop('issues', [])",
+      '    gh.add_repo(slug, **facts)',
+      '    for issue in issues:',
+      "        comments = issue.pop('comments', [])",
+      '        number = gh.add_issue(slug, **issue)',
+      '        for comment in comments:',
+      '            gh.add_comment(slug, number, **comment)',
+      "if spec['control']:",
+      "    gh.control(**spec['control'])",
+    ].join('\n')
+    const spec = { login: seed ? (seed.login === undefined ? 'jsmith' : seed.login) : null, name: seed?.name ?? 'John Smith', repos: seed?.repos ?? {}, control: seed?.control ?? {} }
+    execFileSync(python.program, [...python.args, '-c', code, dir, JSON.stringify(spec)], { env, encoding: 'utf8' })
+  }
+  return { folder: dir, launcher }
+}
+
+/** What the stand-in for GitHub holds now: who is signed in, the repositories with their issues and comments. */
+export function githubState(running: Running): { login: string; name: string; signed_in: boolean; repos: Record<string, any> } {
+  return JSON.parse(readFileSync(path.join(running.github.folder, 'state.json'), 'utf8'))
+}
+
+/** Every call the stand-in for GitHub has had, in order: `{argv, request, fail}`, request being
+ * `{method, path, query, body, paginate, slurp, hostname}` for an `api` call. Empty when none was made. */
+export function githubCalls(running: Running): { argv: string[]; request: { method: string; path: string; query: Record<string, string>; body: any } | null; fail: string | null }[] {
+  const file = path.join(running.github.folder, 'calls.jsonl')
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : []
+}
+
+/** Change what the stand-in for GitHub does from its next call on: `{ fail: 'offline' | 'signed-out' | 'forbidden' | null,
+ * fail_after, delay, login_delay, page_size }`. The keys not named stay as they are. */
+export function githubControl(running: Running, change: Record<string, unknown>): void {
+  const file = path.join(running.github.folder, 'control.json')
+  const now = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  // `fail_after` counts from now, as FakeGitHub.control() does: `_from` is how many network calls the stand-in has counted
+  const counter = path.join(running.github.folder, 'count.txt')
+  const from = change.fail_after != null ? { _from: existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0 } : {}
+  writeFileSync(file, JSON.stringify({ ...now, ...change, ...from }))
+}
+
 export async function launch(paper: string | null, userData?: string, options: LaunchOptions = {}): Promise<Running> {
   const data = userData ?? mkdtempSync(path.join(os.tmpdir(), 'scriptorium-data-'))
   const { SCRIPTORIUM_PAPER: _paper, ELECTRON_RENDERER_URL: _url, ...env } = process.env as Record<string, string>
@@ -436,6 +546,14 @@ export async function launch(paper: string | null, userData?: string, options: L
     const settings = path.join(data, 'settings.json')
     const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
     if (!(saved.backendOverride ?? saved.backendCommand) || (!('backendOverride' in saved) && saved.backendCommand === 'scriptorium')) writeFileSync(settings, JSON.stringify({ ...saved, backendOverride: BACKEND_COMMAND }))
+  }
+  // GitHub is a stand-in in every launch, and the app is told to use it through its own setting, which wins over
+  // a `gh` on the PATH (the backend is handed the resolved path as SCRIPTORIUM_GH)
+  const github = startGitHub(path.join(data, 'github'), options.github)
+  {
+    const settings = path.join(data, 'settings.json')
+    const saved = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
+    writeFileSync(settings, JSON.stringify({ ...saved, ghPath: github.launcher }))
   }
   const zotero = options.zotero ? await startZotero(path.join(data, 'zotero'), options.zotero) : null
   const google = path.join(data, 'google')
@@ -514,10 +632,22 @@ export async function launch(paper: string | null, userData?: string, options: L
         GIT_CONFIG_GLOBAL: options.toolchain?.emptyGitIdentity ? path.join(data, 'no-git-config') : testGitConfig(data),
         // no test runs the real conda or lists the environments of whoever is at this computer
         SCRIPTORIUM_CONDA: options.conda ?? emptyConda(data),
-        // no test sees the real sign-in to Google: without the stand-in, nobody is signed in
+        // no test sees the real sign-in to Google: without the stand-in, nobody is signed in. This folder is also where the
+        // app keeps what it has read from GitHub (the issues of each paper, `papers/<key>/issues-cache.json`), so every
+        // launch but the live-Google one gets a scratch folder, and no test writes into the real one. The live-Google
+        // spec must keep its real sign-in there; it opens a paper with no GitHub remote and the stand-in GitHub signed
+        // out, so no issue cache is written (a refresh that fails leaves the cache as it was).
         ...(options.google === 'real' ? {} : { SCRIPTORIUM_CONFIG_DIR: path.join(google, 'config'), SCRIPTORIUM_FAKE_GOOGLE: google }),
         // no test reaches the Zotero of whoever is at this computer: the stand-in, or nothing
         SCRIPTORIUM_ZOTERO: zotero?.url ?? NO_ZOTERO,
+        // no test reaches GitHub: the stand-in, and for any `gh` that is run by mistake an empty configuration and no token
+        SCRIPTORIUM_GH: github.launcher,
+        SCRIPTORIUM_FAKE_GH: github.folder,
+        GH_CONFIG_DIR: path.join(data, 'gh-config'),
+        GH_TOKEN: '',
+        GITHUB_TOKEN: '',
+        GH_ENTERPRISE_TOKEN: '',
+        GITHUB_ENTERPRISE_TOKEN: '',
       },
     })
   } catch (e) {
@@ -530,7 +660,7 @@ export async function launch(paper: string | null, userData?: string, options: L
   // SCRIPTORIUM_THEME=dark runs the tests with the window in its dark theme, to look at their pictures in it
   const theme = process.env.SCRIPTORIUM_THEME
   if (theme === 'dark' || theme === 'light') await page.emulateMedia({ colorScheme: theme })
-  return { app, zotero, page, userData: data, google, claude, agents, formats }
+  return { app, github, zotero, page, userData: data, google, claude, agents, formats }
 }
 
 /** Save a picture of the window as the compositor draws it, when SCRIPTORIUM_SHOTS names a folder. */
@@ -569,4 +699,10 @@ export function inPreview<T>(page: Page, script: string): Promise<T> {
     if (!showing) throw new Error('no preview is showing')
     return showing.executeJavaScript(code)
   }, script) as Promise<T>
+}
+
+/** Make the app's own git commands (a clone of https://github.com/SLUG.git) read the bare repository `bare` on disk instead:
+ * an `insteadOf` line in the test's own git configuration, never the real one. */
+export function redirectGitHub(running: Running, slug: string, bare: string): void {
+  appendFileSync(path.join(running.userData, 'gitconfig'), `[url "${bare}"]\n\tinsteadOf = https://github.com/${slug}.git\n`)
 }
