@@ -42,6 +42,8 @@ const tell = (method, params) => out({ method, params })
 
 async function turn(turnId, text, given) {
   const said = text.replace(/\n\n<scriptorium-context>[\s\S]*$/, '')
+  // Keep a parallel review in progress until the test stops its process.
+  if (said === 'Review the discussion in depth') return
   const items = [{ type: 'userMessage', id: 'u' + turnId, content: [{ type: 'text', text }] }]
   const say = async (words) => {
     const id = 'm' + ++seq

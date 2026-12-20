@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import type { ChatState, ChatWorkspace, PaperChoice } from '@shared/chatWorkspace'
+import { ChatArchive, recentConversation } from './chatArchive'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,6 +13,8 @@ import {
   type AgentList,
   type AppToolName,
   type ChatAbout,
+  type DraftChatConfig,
+  type DraftFile,
   type AssistantId,
   type BackendAnswer,
   type ChatAnswer,
@@ -45,6 +49,8 @@ import { PaperSession, runStep } from './paper'
 import { resolveCommand } from './peer'
 import { KeyStore } from './secrets'
 import { DEFAULT_AGENT, lastChatFor, SettingsStore, withLastChat } from './settings'
+import { ParallelChats, type DraftContext } from './parallelChats'
+import { AgentRuns } from './agentRuns'
 import { Turns } from './turns'
 
 export { bundledClaudePath } from './bundledClaude'
@@ -135,6 +141,7 @@ async function toolsNow() { await ready; return runtime }
 const sessions = new Map<number, PaperSession>()
 /** Each window's chat with its assistant, once it has one. */
 const chats = new Map<number, ChatSession>()
+const startingChats = new Map<number, Promise<ChatSession | null>>()
 /** Calls of an assistant's `app` tools that the window has not answered yet. */
 const toolCalls = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
 let toolCallSeq = 0
@@ -269,6 +276,8 @@ function createWindow(paper: string | null): BrowserWindow {
     }
   })
   win.on('closed', () => {
+    closeDrafts(id)
+    reviews.clear(id)
     endChat(id)
     syncRetries.get(id)?.abort()
     retryFolders.delete(id)
@@ -371,15 +380,58 @@ function pluginEnabled(): boolean {
 }
 
 function endChat(id: number): void {
+  restoredPaper.delete(id)
+  startingChats.delete(id)
   chats.get(id)?.close()
   chats.delete(id)
 }
 
 /** The checkpoints taken around each of the assistant's turns. */
 const turns = new Turns()
+const reviews = new AgentRuns()
+const parallel = new Map<number, ParallelChats>()
+const archives = new Map<number, ChatArchive>()
+const saveFailures = new Set<number>()
+const paperChoices = new Map<number, PaperChoice>()
+const restoredPaper = new Map<number, ChatState>()
 
-function endAllChats(): void {
-  for (const id of [...chats.keys()]) endChat(id)
+/** Defaults are global, but a saved conversation belongs to its own provider and agent. */
+function preferences(win: number): Settings {
+  const s = settings.get()
+  const active = paperChoices.get(win)
+  if (!active) return s
+  const { provider, agent, model, effort, mode } = active
+  return { ...s, assistant: provider, agent, choices: { ...s.choices, [provider]: { model, effort, mode } } }
+}
+
+function selectPaperChat(win: number, s: Settings): void {
+  const choice = s.choices[s.assistant]
+  paperChoices.set(win, { provider: s.assistant, agent: s.agent || DEFAULT_AGENT, model: choice.model,
+    effort: choice.effort, mode: choice.mode ?? null })
+}
+const applyingDraft = new Set<number>()
+const preparingTurn = new Set<number>()
+
+function closeDrafts(id: number): void {
+  const current = parallel.get(id)
+  parallel.delete(id)
+  archives.delete(id)
+  saveFailures.delete(id)
+  paperChoices.delete(id)
+  void current?.clear().catch((error) => console.warn('Could not release a chat draft', error))
+}
+
+/** Changing Claude credentials invalidates the processes using them. Keep the
+ * saved session IDs so a follow-up can resume after signing back in. */
+function disconnectClaude(): void {
+  for (const [id, choice] of paperChoices) {
+    parallel.get(id)?.disconnectClaude()
+    if (choice.provider !== 'claude') continue
+    const saved = archives.get(id)?.workspace
+    endChat(id)
+    if (saved?.paper.provider === 'claude' && saved.paper.agent === choice.agent && saved.chat.sessionId &&
+        saved.chat.items.some((i) => i.kind === 'user')) restoredPaper.set(id, saved.chat)
+  }
 }
 
 /** Ask the window something for one of an assistant's `app` tools, and wait (not for ever) for its answer. */
@@ -406,12 +458,12 @@ function claudeAuth(): ClaudeAuth {
 
 const agentCache = new Map<number, AgentList>()
 
-function activeAgentKey(): string {
-  return settings.get().agent || DEFAULT_AGENT
+function activeAgentKey(contents: WebContents): string {
+  return preferences(contents.id).agent || DEFAULT_AGENT
 }
 
 function activeAgentAccess(contents: WebContents): AgentAccess {
-  const key = activeAgentKey()
+  const key = activeAgentKey(contents)
   const row = agentCache.get(contents.id)?.agents.find((a) => a.key === key)
   return row?.access ?? 'edit'
 }
@@ -430,9 +482,9 @@ async function refreshAgents(contents: WebContents): Promise<AgentList | null> {
 }
 
 function chatStatus(contents: WebContents): ChatStatus {
-  const s = settings.get()
+  const s = preferences(contents.id)
   const repo = sessions.get(contents.id)?.repo
-  const agent = activeAgentKey()
+  const agent = activeAgentKey(contents)
   return {
     current: s.assistant,
     agent,
@@ -456,8 +508,8 @@ function chatStatus(contents: WebContents): ChatStatus {
 
 /** How much an assistant does unasked, as things stand now: the author's choice, or that assistant's usual,
  * and never a mode the model in use cannot do. */
-function modeNow(id: AssistantId): ChatMode {
-  const choice = settings.get().choices[id]
+function modeNow(win: number, id: AssistantId): ChatMode {
+  const choice = preferences(win).choices[id]
   return modeInForce(id, choice.mode, modelInForce(found[id].models ?? [], choice.model))
 }
 
@@ -492,42 +544,82 @@ function look(id: AssistantId, cwd: string): Promise<void> {
   return job
 }
 
+/** A picker change can arrive while the agent is still compiling. Wait for that
+ * exact session and ignore it if the user has since switched chats. */
+async function chatBeingConfigured(win: number): Promise<ChatSession | undefined> {
+  const chat = await (startingChats.get(win) ?? chats.get(win))
+  return chat && chats.get(win) === chat ? chat : undefined
+}
+
 /** The window's chat, started if there is none: with the assistant, model and effort chosen, in the paper's folder. */
-async function chatFor(contents: WebContents, resume?: string): Promise<ChatSession> {
-  const existing = chats.get(contents.id)
+async function chatFor(contents: WebContents, resume?: string): Promise<ChatSession | null> {
+  const id = contents.id
+  const existing = chats.get(id)
   if (existing && existing.phase !== 'off') return existing
+  // Prewarming and the first send can overlap while the writing agent compiles.
+  // They must share one session so Stop and approvals reach the active process.
+  const pending = startingChats.get(id)
+  if (pending) return pending
+  const previous = resume ? undefined : restoredPaper.get(id)
+  const start: Promise<ChatSession | null> = createChat(contents, activeAgentKey(contents), resume ?? previous?.sessionId ?? undefined, undefined, undefined, previous).then((chat) => {
+    if (startingChats.get(id) !== start) return null // superseded before any process started
+    chats.set(id, chat)
+    restoredPaper.delete(id)
+    chat.start()
+    return chat
+  })
+  startingChats.set(id, start)
+  try {
+    return await start
+  } finally {
+    if (startingChats.get(id) === start) startingChats.delete(id)
+  }
+}
+
+/** Reviews get separate processes, can only read, and never replace the resumable editing session. */
+async function createChat(contents: WebContents, agentKey: string, resume?: string, review?: ChatSetup['emit'], draft?: DraftContext, previous?: ChatState): Promise<ChatSession> {
   const paper = sessionOf(contents)
-  const s = settings.get()
-  const id = s.assistant
-  const agentKey = activeAgentKey()
+  const s = preferences(contents.id)
+  const id = draft?.config.provider ?? s.assistant
   let activeAgent: ActiveAgent = { key: DEFAULT_AGENT, name: 'General Assistant', access: 'edit', instructions: '' }
   try {
     const compiled = await paper.backend.call<CompiledAgent>('agent.compile', { key: agentKey, compact: id === 'local' })
     activeAgent = { key: compiled.key, name: compiled.name, access: compiled.access, instructions: compiled.instructions }
   } catch (e) {
-    if (agentKey !== DEFAULT_AGENT) throw e
+    if (review || agentKey !== DEFAULT_AGENT) throw e
+  }
+  if (review) {
+    activeAgent.access = 'read-only'
+    activeAgent.instructions += '\nThis is an independent read-only review. Return findings and suggested wording here. Do not change files or ask for approval.'
+  }
+  if (draft) {
+    activeAgent.instructions += '\nYou are working in a private copy of the saved paper sources. Only work inside this directory. The author reviews and applies file changes separately. There is no live editor, git history, or review ledger here.'
   }
   const setup: ChatSetup = {
-    cwd: paper.repo,
+    cwd: draft?.cwd ?? paper.repo,
     env: (await toolsNow()).env,
-    model: s.choices[id].model,
-    effort: s.choices[id].effort,
-    mode: () => modeNow(id),
+    model: draft ? draft.config.model : s.choices[id].model,
+    effort: draft ? draft.config.effort : s.choices[id].effort,
+    mode: () => draft ? modeInForce(id, draft.config.mode, modelInForce(found[id].models ?? [], draft.config.model)) : modeNow(contents.id, id),
     agent: activeAgent,
-    resume,
-    emit: (event) => {
+    resume: draft?.previous?.sessionId ?? resume,
+    history: recentConversation(draft?.previous ?? previous),
+    emit: draft?.emit ?? review ?? ((event) => {
       send(contents, 'chat:event', event)
       // the turn is over, however it ended (answered, stopped, failed, the program gone): record the paper again
       if (event.type === 'result' || (event.type === 'phase' && event.phase === 'off')) {
         void turns.end(contents.id, paper.backend, (done) => send(contents, 'chat:event', done))
       }
-    },
-    callWindow: (name, args) => callWindow(contents, name, args),
+    }),
+    callWindow: (name, args) => review || draft
+      ? Promise.reject(new Error('This session cannot control the editor.'))
+      : callWindow(contents, name, args),
     onSession: (sessionId) => {
+      if (review || draft) return
       settings.update(withLastChat(settings.get(), paper.repo, id, agentKey, { sessionId, at: new Date().toISOString() }))
       pushStatus()
     },
-    onFound: (news) => learn(id, news),
+    onFound: (news) => { if (!review && !draft) learn(id, news) },
   }
   let chat: ChatSession
   if (id === 'claude') {
@@ -535,6 +627,8 @@ async function chatFor(contents: WebContents, resume?: string): Promise<ChatSess
     if (claudeAuth() === 'key' && !apiKey) throw new Error('Add your Anthropic API key in Settings first.')
     chat = new ClaudeSession({
       ...setup,
+      review: !!review,
+      privateDraft: !!draft,
       sdk: await loadSdk(),
       apiKey,
       executable: app.isPackaged ? bundledClaudePath(process.resourcesPath) : undefined,
@@ -548,14 +642,14 @@ async function chatFor(contents: WebContents, resume?: string): Promise<ChatSess
     if (!model) throw new Error(found.local.help ?? 'There is no local model to talk to.')
     chat = new CodexSession({ ...setup, model, effort: null, command: codexCommand, provider: 'ollama' })
   } else chat = new AcpSession({ ...setup, command: acpCommand, engine: ASSISTANTS.gemini.engine })
-  chats.set(contents.id, chat)
-  chat.start()
   return chat
 }
 
 async function openPaper(contents: WebContents, folder: string): Promise<PaperSession> {
   const token = ++openSeq
   opening.set(contents.id, token)
+  closeDrafts(contents.id)
+  reviews.clear(contents.id)
   endChat(contents.id) // a chat is about one paper
   sessions.get(contents.id)?.dispose()
   sessions.delete(contents.id)
@@ -633,7 +727,36 @@ function registerIpc(): void {
   ipcMain.handle('paper:open', async (event, folder: string) => {
     if (typeof folder !== 'string' || !isFolder(folder)) throw new Error(`${folder} is not a folder.`)
     const session = await openPaper(event.sender, folder)
-    return { info: session.info, backend: session.backend.status, renders: session.renderStates() }
+    const win = event.sender.id
+    let workspace: ChatWorkspace | null = null
+    let chatProblem: string | null = null
+    selectPaperChat(win, settings.get())
+    try {
+      const archive = new ChatArchive(app.getPath('userData'), session.repo)
+      workspace = archive.load()
+      archives.set(win, archive)
+      parallel.set(win, new ParallelChats(archive))
+      if (workspace) {
+        paperChoices.set(win, { ...workspace.paper })
+        if (workspace.chat.items.some((i) => i.kind === 'user')) restoredPaper.set(win, workspace.chat)
+      }
+    } catch (error) {
+      chatProblem = 'Could not restore chats. Saved files are untouched. ' + String(error)
+    }
+    return { info: session.info, backend: session.backend.status, renders: session.renderStates(),
+      workspace, chatProblem, assist: chatStatus(event.sender) }
+  })
+  ipcMain.on('chat:save-workspace', ({ sender }, data: ChatWorkspace) => {
+    const archive = archives.get(sender.id)
+    const choice = paperChoices.get(sender.id)
+    if (!archive || !choice || data.repo !== archive.repo || data.paper.provider !== choice.provider || data.paper.agent !== choice.agent) return
+    try {
+      archive.save(data)
+      if (saveFailures.delete(sender.id)) send(sender, 'chat:save-error', archive.repo, null)
+    } catch (error) {
+      saveFailures.add(sender.id)
+      send(sender, 'chat:save-error', archive.repo, 'Could not save chats. ' + String(error))
+    }
   })
   ipcMain.handle('review:pick-files', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -771,10 +894,10 @@ function registerIpc(): void {
     const win = BrowserWindow.fromWebContents(event.sender)
     const options =
       kind === 'file'
-        ? { title: 'Journal Definition', message: 'Choose a journal definition file (.toml)', properties: ['openFile' as const], filters: [{ name: 'Journal definition', extensions: ['toml'] }] }
+        ? { title: 'Import Journal Formats', message: 'Choose one or more journal definitions (.toml)', properties: ['openFile' as const, 'multiSelections' as const], filters: [{ name: 'Journal definition', extensions: ['toml'] }] }
         : { title: 'Quarto Journal Format', message: 'Choose the folder that holds the Quarto format extension', properties: ['openDirectory' as const] }
     const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    return result.canceled ? null : result.filePaths[0]
+    return result.canceled ? [] : result.filePaths
   })
   ipcMain.handle('export:manifest', (_event, folder: string) => readFileSync(path.join(String(folder), 'MANIFEST.txt'), 'utf8'))
   ipcMain.handle('shell:show', (_event, file: string) => {
@@ -827,6 +950,55 @@ function registerIpc(): void {
     const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     return result.canceled ? null : result.filePaths[0]
   })
+  ipcMain.handle('draft:send', ({ sender }, config: DraftChatConfig, text: string) => {
+    const paper = sessionOf(sender)
+    if (!ASSISTANT_IDS.includes(config.provider)) throw new Error('Unknown assistant.')
+    const board = parallel.get(sender.id)
+    if (!board) throw new Error('Chat storage is unavailable. Reopen the paper to try again.')
+    return board.send(paper.info, config, text,
+      (draft) => createChat(sender, config.agent, undefined, undefined, draft),
+      (event) => send(sender, 'draft:event', config.id, event))
+  })
+  ipcMain.handle('draft:stop', ({ sender }, id: string) => parallel.get(sender.id)?.stop(id))
+  ipcMain.on('draft:answer', ({ sender }, id: string, askId: string, answer: ChatAnswer) =>
+    parallel.get(sender.id)?.answer(id, askId, answer))
+  ipcMain.handle('draft:changes', ({ sender }, id: string) => parallel.get(sender.id)?.changes(id) ?? [])
+  ipcMain.handle('draft:close', ({ sender }, id: string) => parallel.get(sender.id)?.close(id))
+  ipcMain.handle('draft:apply', async ({ sender }, id: string, change: DraftFile) => {
+    const win = sender.id
+    const board = parallel.get(win)
+    const paper = sessionOf(sender)
+    if (!board) throw new Error('The draft is closed.')
+    const check = () => {
+      if (board !== parallel.get(win) || paper !== sessions.get(win)) throw new Error('The paper changed.')
+      if (dirty.get(win)) throw new Error('Save open edits before applying a draft.')
+      if (preparingTurn.has(win) || chats.get(win)?.phase === 'running') throw new Error('Wait for the paper chat to finish first.')
+    }
+    check()
+    if (applyingDraft.has(win)) throw new Error('Another change is being applied.')
+    applyingDraft.add(win)
+    try {
+      await board.apply(id, change, async (provider, write) => {
+        await turns.begin(win, paper.backend, provider, { comment: null, prompt: 'Apply draft · ' + change.path })
+        try {
+          check()
+          write()
+        } finally {
+          await turns.end(win, paper.backend, (done) => send(sender, 'draft:event', id, done))
+        }
+      })
+    } finally {
+      applyingDraft.delete(win)
+    }
+  })
+  ipcMain.handle('review:start', ({ sender }, id: string, agent: string, prompt: string, repo: string, provider: AssistantId) => {
+    if (sessionOf(sender).repo !== repo || preferences(sender.id).assistant !== provider) throw new Error('The paper or assistant changed. Start the review again.')
+    return reviews.start(sender.id, id, prompt,
+      // Providers install the answer callback immediately after emitting an ask.
+      (emit) => createChat(sender, agent, undefined, (event) => event.type === 'ask' ? queueMicrotask(() => emit(event)) : emit(event)),
+      (event) => send(sender, 'review:event', id, event))
+  })
+  ipcMain.handle('review:stop', ({ sender }, id: string) => reviews.stop(sender.id, id))
   ipcMain.handle('chat:status', (event) => chatStatus(event.sender))
   // look at the assistants named (all of them, if none is): what is learned comes back as chat:status
   ipcMain.handle('chat:look', async (event, ids?: AssistantId[]) => {
@@ -835,18 +1007,21 @@ function registerIpc(): void {
   })
   ipcMain.handle('chat:choose', (event, id: AssistantId) => {
     if (!ASSISTANT_IDS.includes(id)) throw new Error('There is no such assistant.')
-    if (id !== settings.get().assistant) {
+    const s = preferences(event.sender.id)
+    if (id !== s.assistant) {
       settings.update({ assistant: id })
-      endAllChats() // a chat is with one assistant
+      selectPaperChat(event.sender.id, { ...s, assistant: id })
+      endChat(event.sender.id)
       pushStatus()
     }
     return chatStatus(event.sender)
   })
   ipcMain.handle('chat:agent', (event, key: string) => {
     const next = typeof key === 'string' && key.trim() ? key.trim() : DEFAULT_AGENT
-    if (next !== activeAgentKey()) {
+    if (next !== activeAgentKey(event.sender)) {
       settings.update({ agent: next })
-      endAllChats() // switching writing agents starts a fresh session with the new prompt & guardrails
+      selectPaperChat(event.sender.id, { ...preferences(event.sender.id), agent: next })
+      endChat(event.sender.id)
       pushStatus()
     }
     return chatStatus(event.sender)
@@ -884,14 +1059,14 @@ function registerIpc(): void {
     keys.set(String(key))
     settings.update({ claudeAuth: 'key' })
     found.claude = {}
-    endAllChats() // the next message starts a chat on the new key
+    disconnectClaude()
     pushStatus()
     return chatStatus(event.sender)
   })
   ipcMain.handle('chat:clear-key', (event) => {
     keys.clear()
     found.claude = {}
-    endAllChats()
+    disconnectClaude()
     pushStatus()
     return chatStatus(event.sender)
   })
@@ -900,7 +1075,7 @@ function registerIpc(): void {
     if (auth !== claudeAuth()) {
       settings.update({ claudeAuth: auth })
       found.claude = {}
-      if (settings.get().assistant === 'claude') endAllChats()
+      disconnectClaude()
       pushStatus()
     }
     return chatStatus(event.sender)
@@ -908,16 +1083,23 @@ function registerIpc(): void {
   // start the assistant's process ahead of the first message: it says who is signed in and which models there are,
   // and the first answer is quicker. Nothing is sent to anyone by this.
   ipcMain.handle('chat:start', async (event) => {
-    const id = settings.get().assistant
+    const id = preferences(event.sender.id).assistant
     if (id === 'claude' && claudeAuth() === 'key' && !keys.read()) return
     if (id !== 'claude') void look(id, sessionOf(event.sender).repo)
     await chatFor(event.sender)
   })
   ipcMain.handle('chat:send', async (event, text: string, about?: ChatAbout) => {
-    const chat = await chatFor(event.sender)
-    // the paper as it is before the turn, so that the turn can be looked at and taken back; never in the message's way
-    await turns.begin(event.sender.id, sessionOf(event.sender).backend, settings.get().assistant, about)
-    void chat.send(String(text))
+    const win = event.sender.id
+    if (applyingDraft.has(win)) throw new Error('Wait for the draft change to finish applying.')
+    preparingTurn.add(win)
+    try {
+      const chat = await chatFor(event.sender)
+      if (!chat) return
+      await turns.begin(win, sessionOf(event.sender).backend, preferences(win).assistant, about)
+      if (chats.get(win) === chat) void chat.send(String(text))
+    } finally {
+      preparingTurn.delete(win)
+    }
   })
   ipcMain.handle('chat:resume', async (event): Promise<ChatPast[]> => {
     const status = chatStatus(event.sender)
@@ -925,33 +1107,35 @@ function registerIpc(): void {
     if (!last) return []
     endChat(event.sender.id)
     const chat = await chatFor(event.sender, last.sessionId)
-    return chat.past().catch(() => [])
+    return chat ? chat.past().catch(() => []) : []
   })
   ipcMain.handle('chat:stop', (event) => chats.get(event.sender.id)?.interrupt())
   ipcMain.handle('chat:new', (event) => endChat(event.sender.id))
   ipcMain.handle('chat:model', async (event, model: string | null) => {
-    const s = settings.get()
+    const s = preferences(event.sender.id)
     const next = typeof model === 'string' && model ? model : null
-    settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], model: next } } })
+    const updated = settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], model: next } } })
+    selectPaperChat(event.sender.id, { ...updated, assistant: s.assistant, agent: s.agent })
     pushStatus()
     // a local chat is with one model from its first word: another model is another chat
     if (s.assistant === 'local') endChat(event.sender.id)
-    else await chats.get(event.sender.id)?.setModel(next)
+    else await (await chatBeingConfigured(event.sender.id))?.setModel(next)
   })
   ipcMain.handle('chat:effort', async (event, effort: string | null) => {
-    const s = settings.get()
+    const s = preferences(event.sender.id)
     const next = typeof effort === 'string' && effort ? effort : null
-    settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], effort: next } } })
+    const updated = settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], effort: next } } })
+    selectPaperChat(event.sender.id, { ...updated, assistant: s.assistant, agent: s.agent })
     pushStatus()
-    await chats.get(event.sender.id)?.setEffort(next)
+    await (await chatBeingConfigured(event.sender.id))?.setEffort(next)
   })
-  ipcMain.handle('chat:mode', async (_event, mode: ChatMode | null) => {
-    const s = settings.get()
+  ipcMain.handle('chat:mode', async (event, mode: ChatMode | null) => {
+    const s = preferences(event.sender.id)
     const next = mode === 'ask' || mode === 'edits' || mode === 'auto' ? mode : null
-    settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], mode: next } } })
+    const updated = settings.update({ choices: { ...s.choices, [s.assistant]: { ...s.choices[s.assistant], mode: next } } })
+    selectPaperChat(event.sender.id, { ...updated, assistant: s.assistant, agent: s.agent })
     pushStatus()
-    // every window's chat with this assistant goes by the one setting
-    for (const chat of chats.values()) await chat.modeChanged()
+    await chats.get(event.sender.id)?.modeChanged()
   })
   ipcMain.on('chat:answer', (event, id: string, answer: ChatAnswer) => chats.get(event.sender.id)?.answer(id, answer))
   ipcMain.on('chat:tool-reply', (_event, id: string, ok: boolean, value: unknown) => {

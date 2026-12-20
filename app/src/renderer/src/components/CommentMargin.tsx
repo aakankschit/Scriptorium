@@ -6,10 +6,11 @@ import { editor } from '../editor/controller'
 import type { ChangeMark } from '../editor/extensions'
 import { findNear } from '../lib/versionText'
 import { currentAssistant } from '../lib/assistants'
+import { groupMarkers } from '../lib/commentRail'
 import { layoutCards } from '../lib/marginLayout'
-import { commentsIn, cropUrl, removedFrom, revealComment, selectComment, setCommentFilter, updateComment } from '../reviews'
-import { useStore } from '../store'
-import { ChevronIcon } from './icons'
+import { commentsIn, cropUrl, minimizeComments, removedFrom, revealComment, setCommentFilter, updateComment } from '../reviews'
+import { get, set, useStore } from '../store'
+import { ChevronIcon, CommentIcon, FilterIcon, FoldCommentsIcon } from './icons'
 
 const GAP = 8
 const GUESS = 58 // a collapsed card's height, until it is measured
@@ -37,14 +38,20 @@ function Crop({ path, onZoom }: { path: string; onZoom: (url: string) => void })
 /** The response to a comment, to write: saved on leaving the box. `perLine` is roughly how many letters a line of the box holds. */
 export function Response({ comment, perLine = 34 }: { comment: ReviewComment; perLine?: number }) {
   const saved = comment.response ?? ''
-  const [draft, setDraft] = useState(saved)
-  const [editing, setEditing] = useState(false)
-  useEffect(() => {
-    if (!editing) setDraft(saved)
-  }, [saved, editing])
+  // A responsive layout change can unmount the box without firing blur.
+  // Both this card and the Reply editor use the same per-paper draft.
+  const draft = useStore((s) => s.responseDrafts[comment.id] ?? saved)
+  const change = (value?: string): void => {
+    const responseDrafts = { ...get().responseDrafts }
+    if (value === undefined) delete responseDrafts[comment.id]
+    else responseDrafts[comment.id] = value
+    set({ responseDrafts })
+  }
   const commit = (): void => {
-    setEditing(false)
-    if (draft.trim() !== saved.trim()) void updateComment(comment.id, { response: draft.trim() })
+    const value = get().responseDrafts[comment.id]
+    if (value === undefined) return
+    if (value.trim() === saved.trim()) change()
+    else void updateComment(comment.id, { response: value.trim() })
   }
   return (
     <textarea
@@ -53,14 +60,12 @@ export function Response({ comment, perLine = 34 }: { comment: ReviewComment; pe
       aria-label={'Response to ' + comment.id}
       value={draft}
       rows={Math.min(8, Math.max(2, Math.ceil(draft.length / perLine)))}
-      onFocus={() => setEditing(true)}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => change(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.blur()
         if (e.key === 'Escape') {
-          setDraft(saved)
-          setEditing(false)
+          change()
           e.currentTarget.blur()
         }
       }}
@@ -173,7 +178,7 @@ function Card({ comment, place, selected, style, measure, onZoom }: CardProps) {
         <StandingBadge id={comment.id} />
         <span className="spacer" />
         {selected && (
-          <button className="card-close" aria-label="Collapse" title="Collapse" onClick={() => selectComment(null)}>
+          <button className="card-close" aria-label="Close comment" title="Close comment" onClick={() => set({ selectedComment: null })}>
             ×
           </button>
         )}
@@ -216,12 +221,20 @@ function FilterBar({ here }: { here: number }) {
   const filter = useStore((s) => s.commentFilter)
   return (
     <div className="margin-bar">
-      <div className="segmented" role="radiogroup" aria-label="Which comments">
-        {(['open', 'all'] as const).map((status) => (
-          <button key={status} role="radio" aria-checked={filter.status === status} className={filter.status === status ? 'on' : ''} onClick={() => setCommentFilter({ status })}>
-            {status === 'open' ? 'Open' : 'All'}
-          </button>
-        ))}
+      <div className="margin-heading">
+        <strong>Comments</strong>
+        <span className="margin-count" title="Matching comments on this file">{here}</span>
+        <span className="spacer" />
+        <div className="segmented" role="radiogroup" aria-label="Which comments">
+          {(['open', 'all'] as const).map((status) => (
+            <button key={status} role="radio" aria-checked={filter.status === status} className={filter.status === status ? 'on' : ''} onClick={() => setCommentFilter({ status })}>
+              {status === 'open' ? 'Open' : 'All'}
+            </button>
+          ))}
+        </div>
+        <button className="icon-button" aria-label="Minimize comments" title="Minimize comments" onClick={minimizeComments}>
+          <FoldCommentsIcon />
+        </button>
       </div>
       {rounds.length > 1 && (
         <select aria-label="Round" value={filter.round ?? ''} onChange={(e) => setCommentFilter({ round: e.target.value || null })}>
@@ -233,14 +246,47 @@ function FilterBar({ here }: { here: number }) {
           ))}
         </select>
       )}
-      <span className="spacer" />
-      <span className="margin-count">{here}</span>
     </div>
   )
 }
 
 /** The comments on the file in the editor, each beside the line it is about. */
-export function CommentMargin() {
+export function CommentMargin({ mode }: { mode: 'rail' | 'inline' | 'drawer' }) {
+  const rail = mode === 'rail'
+  const drawer = mode === 'drawer'
+  const panel = useRef<HTMLElement>(null)
+  const layout = useStore((s) => s.layout)
+  // Place the temporary panel over the adjacent panes, keeping its right
+  // edge on screen even if both preview and chat have been put away.
+  useLayoutEffect(() => {
+    if (!drawer || !panel.current) return
+    const el = panel.current
+    const slot = el.parentElement!
+    const nextPane = slot.parentElement?.querySelector('.preview-slot')
+    const fit = () => {
+      const left = slot.getBoundingClientRect().left
+      const remaining = window.innerWidth - left
+      const previewWidth = nextPane ? nextPane.getBoundingClientRect().right - left : 0
+      // Cover one complete pane when possible. Avoid leaving a narrow strip
+      // of partially covered controls along the edge of a small window.
+      const preferred = Math.max(270, Math.min(layout.marginWidth, 340))
+      const available = previewWidth >= 250 ? previewWidth : remaining
+      const width = available >= 250 && available <= 460 ? available : preferred
+      el.style.width = width + 'px'
+      el.style.left = Math.min(0, remaining - width) + 'px'
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(slot.previousElementSibling!)
+    if (nextPane) observer.observe(nextPane)
+    window.addEventListener('resize', fit)
+    return () => {
+      window.removeEventListener('resize', fit)
+      observer.disconnect()
+      el.style.removeProperty('left')
+      el.style.removeProperty('width')
+    }
+  }, [drawer, layout])
   const active = useStore((s) => s.active)
   const comments = useStore((s) => s.comments)
   const places = useStore((s) => s.places)
@@ -262,7 +308,7 @@ export function CommentMargin() {
 
   // the lines' places in the document, whenever the editor lays them out again
   const lines = useMemo(() => here.map((p) => p.place.line), [here])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const measure = (): void => {
       const tops = editor.lineTops(lines) ?? []
       setLineTops((old) => (old.length === tops.length && old.every((t, i) => t === tops[i]) ? old : tops))
@@ -271,21 +317,26 @@ export function CommentMargin() {
     return editor.onLayout(measure)
   }, [lines])
 
-  // the cards move with the editor's text as it scrolls
-  useEffect(() => {
+  // The cards and markers use the same document coordinates.
+  useLayoutEffect(() => {
     const follow = (): void => {
       const top = editor.documentTop()
       if (top === null || !host.current || !inner.current) return
-      inner.current.style.transform = `translateY(${top - host.current.getBoundingClientRect().top}px)`
+      const y = top - host.current.getBoundingClientRect().top
+      inner.current.style.transform = `translateY(${y}px)`
+      inner.current.style.setProperty('--document-y', y + 'px')
     }
     follow()
+    const observed = new ResizeObserver(follow)
+    if (host.current) observed.observe(host.current)
     const stops = [editor.onScroll(follow), editor.onLayout(follow)]
     window.addEventListener('resize', follow)
     return () => {
+      observed.disconnect()
       stops.forEach((stop) => stop())
       window.removeEventListener('resize', follow)
     }
-  }, [])
+  }, [mode])
 
   // each card's height, as it is drawn (a selected card is taller; a crop arrives late)
   const observer = useRef<ResizeObserver | null>(null)
@@ -350,28 +401,67 @@ export function CommentMargin() {
     [here, lineTops, heights, selected],
   )
 
+  const bubbles = useMemo(() => rail
+    ? groupMarkers(here.map((p, i) => ({ id: p.comment.id, top: lineTops[i] ?? 0 })), selected)
+    : [], [rail, here, lineTops, selected])
+  const summaries = useMemo(() => new Map(here.map(({ comment }) => [comment.id, comment.comment?.trim() || 'Highlight'])), [here])
+  // Closing the card, filtering it out or removing it from the ledger ends
+  // the request to read it. A later filter change must not reopen it.
+  useLayoutEffect(() => {
+    if (rail) setZoom(null)
+    else if (!here.some((p) => p.comment.id === selected) && !removed.some((c) => c.id === selected)) minimizeComments()
+  }, [rail, here, removed, selected])
+
+  const count = here.length + removed.length
+  const openOnly = filter.status === 'open'
+  const filterLabel = openOnly ? 'Show all comments' : 'Show only open comments'
   return (
-    <aside className="margin" aria-label="Review comments">
-      <FilterBar here={here.length + removed.length} />
-      <div className="margin-host" ref={host} onWheel={(e) => editor.scrollBy(e.deltaY)}>
+    <aside ref={panel} className={rail ? 'comment-rail' : 'margin' + (drawer ? ' margin-drawer' : '')} aria-label="Review comments"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) return
+        if (zoom) setZoom(null)
+        else if (!rail) minimizeComments()
+      }}>
+      {rail ? (
+        <button className="comment-rail-filter" aria-label={filterLabel} title={`${filterLabel} · ${count} on this file`}
+          data-filtered={openOnly} onClick={() => setCommentFilter({ status: openOnly ? 'all' : 'open' })}>
+          <FilterIcon />
+        </button>
+      ) : <FilterBar here={count} />}
+      <div className="margin-host" ref={host} onWheel={(e) => {
+        const card = (e.target as HTMLElement).closest('.card.selected')
+        if (card && (e.deltaY < 0 ? card.scrollTop > 0 : card.scrollTop + card.clientHeight < card.scrollHeight - 1)) return
+        editor.scrollBy(e.deltaY)
+      }}>
         <div className="margin-inner" ref={inner}>
-          {here.map((p) => (
+          {rail ? bubbles.map(({ ids, top }) => (
+            <button key={ids[0]} className="comment-bubble" style={{ top }}
+              aria-label={ids.length === 1 ? 'Open comment ' + ids[0] : 'Open comments ' + ids.join(', ')}
+              aria-current={ids[0] === selected ? 'true' : undefined}
+              title={ids.map((id) => id + ' · ' + summaries.get(id)).join('\n')}
+              onClick={() => void revealComment(ids[0])}>
+              {ids.length > 1 ? ids.length : <CommentIcon />}
+            </button>
+          )) : here.map((p) => (
             <Card
               key={p.comment.id}
               comment={p.comment}
               place={p.place}
               selected={p.comment.id === selected}
-              style={{ top: tops[p.comment.id] ?? 0 }}
+              style={{ top: tops[p.comment.id] ?? 0, '--card-y': (tops[p.comment.id] ?? 0) + 'px' } as CSSProperties}
               measure={measure}
               onZoom={setZoom}
             />
           ))}
         </div>
-        {active && !here.length && !removed.length && (
-          <div className="margin-empty">{filter.status === 'open' ? 'No open comments on this file.' : 'No comments on this file.'}</div>
-        )}
       </div>
-      {removed.length > 0 && (
+      {rail && removed.length > 0 && (
+        <button className="removed-bubble" title={`Removed text (${removed.length})`} aria-label="Open removed comments"
+          onClick={() => void revealComment(removed.find((c) => c.id === selected)?.id ?? removed[0].id)}>
+          <span>{removed.length}</span>
+        </button>
+      )}
+      {!rail && removed.length > 0 && (
         <section className="margin-removed">
           <button className="side-heading" aria-expanded={removedOpen} onClick={() => setRemovedOpen(!removedToggled)}>
             <ChevronIcon open={removedOpen} />
@@ -387,7 +477,7 @@ export function CommentMargin() {
           )}
         </section>
       )}
-      {zoom && (
+      {!rail && zoom && (
         <div className="overlay lightbox" onClick={() => setZoom(null)}>
           <img src={zoom} alt="The reviewer's mark on the page, enlarged" />
         </div>

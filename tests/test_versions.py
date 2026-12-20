@@ -710,6 +710,7 @@ def test_timeline_versions_follow_the_first_parent_line(story):
     assert [e["rev"] for e in vs] == g(repo, "rev-list", "--first-parent", "HEAD").split()
     assert story["side"] not in [e["rev"] for e in vs], "a commit of a merged branch is not on the first-parent line"
     merge, second, first = vs
+    assert [e["parent"] for e in vs] == [second["rev"], first["rev"], None]
     assert merge["files"] == ["b.txt"], "files against the first parent"
     assert second["files"] == ["a.txt"]
     assert sorted(first["files"]) == sorted(tree_files(repo, story["first"])), "a root commit lists every path"

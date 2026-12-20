@@ -1,6 +1,6 @@
 import { TemplateDialog } from './components/TemplateDialog'
 import { Setup } from "./components/Setup"
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { boot, openPaper, pickPaper, setLayout } from './actions'
 import logo from './assets/icon.png'
 import { toggleChat } from './chat'
@@ -21,11 +21,13 @@ import { QuickOpen } from './components/QuickOpen'
 import { Sidebar } from './components/Sidebar'
 import { LogDrawer, StatusBar } from './components/StatusBar'
 import { openNewPaper } from './newPaper'
-import { useStore } from './store'
+import { set, useStore } from './store'
+import { commentDisplay, toggleComments } from './reviews'
+import { reservedWidth, type commentMode } from './lib/commentRail'
 
 const SIDEBAR = { min: 160, max: 420 }
 const DOCK = { min: 300, max: 1100 }
-const MARGIN = { min: 220, max: 480 }
+const MARGIN = { min: 240, max: 480 }
 const CHAT = { min: 280, max: 760 }
 type Side = 'sidebar' | 'margin' | 'dock' | 'chat'
 const LIMITS = { sidebar: SIDEBAR, margin: MARGIN, dock: DOCK, chat: CHAT }
@@ -48,7 +50,9 @@ function Splitter({ side }: { side: Side }) {
     const limits = LIMITS[side]
     // the sidebar grows to the right; the panes right of the editor grow to the left
     const next = side === 'sidebar' ? from.width + moved : from.width - moved
-    return Math.round(Math.max(limits.min, Math.min(limits.max, next)))
+    // A drag must not collapse its own splitter while the pointer is captured.
+    const max = side === 'margin' ? Math.min(limits.max, window.innerWidth - reservedWidth(useStore.getState().layout)) : limits.max
+    return Math.round(Math.max(limits.min, Math.min(max, next)))
   }
   const onMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (!start.current) return
@@ -73,7 +77,10 @@ function Splitter({ side }: { side: Side }) {
   )
 }
 
-function TitleBar() {
+function TitleBar({ mode }: { mode: ReturnType<typeof commentMode> }) {
+  const openCount = useStore((s) => s.rounds.reduce((n, r) => n + r.open, 0))
+  const grid = useStore((s) => s.chatView === 'all' && !s.runsOpen && s.layout.chatOpen)
+  const markersVisible = !grid && mode !== 'hidden'
   const info = useStore((s) => s.info)
   const platform = useStore((s) => s.platform)
   const layout = useStore((s) => s.layout)
@@ -99,12 +106,13 @@ function TitleBar() {
       </div>
       {info && hasRounds && (
         <button
-          className={'icon-button' + (layout.marginOpen ? ' on' : '')}
-          title={`Show or hide the review comments (${shortcut('comments', platform)})`}
-          aria-pressed={layout.marginOpen}
-          onClick={() => setLayout({ marginOpen: !layout.marginOpen })}
+          className={'comments-toggle' + (markersVisible ? ' on' : '')}
+          title={`${markersVisible ? 'Hide' : 'Show'} review comments (${shortcut('comments', platform)}) · ${openCount} open in this paper`}
+          aria-label={`${markersVisible ? 'Hide' : 'Show'} review comments, ${openCount} open in this paper`}
+          aria-pressed={markersVisible}
+          onClick={toggleComments}
         >
-          <CommentIcon />
+          <CommentIcon /> Comments <span>{openCount}</span>
         </button>
       )}
       {info && (
@@ -182,18 +190,29 @@ export function App() {
   const citing = useStore((s) => s.cite !== null)
   const hasRounds = useStore((s) => s.rounds.length > 0)
 
+  const [width, setWidth] = useState(window.innerWidth)
+  const mode = useStore((s) => commentDisplay(s, width))
+  const tight = width < reservedWidth(layout) + layout.marginWidth
+  useLayoutEffect(() => {
+    const resize = () => setWidth(window.innerWidth)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  // Crossing the width threshold puts the thread away until the next click.
+  useLayoutEffect(() => { set({ commentReveal: false }) }, [tight])
+
   useEffect(() => {
     void boot()
   }, [])
 
   return (
     <div className="app">
-      <TitleBar />
+      <TitleBar mode={mode} />
       {phase !== 'ready' ? (
         <Welcome />
       ) : (
         <>
-          <main className="workspace">
+          <main className="workspace" data-comments={hasRounds ? mode : 'hidden'}>
             {layout.sidebarOpen && (
               <>
                 <div className="pane" style={{ width: layout.sidebarWidth }}>
@@ -206,25 +225,23 @@ export function App() {
               <EditorPane />
               {layout.logOpen && <LogDrawer />}
             </div>
-            {hasRounds && layout.marginOpen && (
-              <>
-                <Splitter side="margin" />
-                <div className="pane" style={{ width: layout.marginWidth }}>
-                  <CommentMargin />
-                </div>
-              </>
+            {hasRounds && mode === 'inline' && <Splitter side="margin" />}
+            {hasRounds && mode !== 'hidden' && (
+              <div className="comment-slot" style={{ width: mode === 'inline' ? layout.marginWidth : 32 }}>
+                <CommentMargin mode={mode} />
+              </div>
             )}
             {layout.dockOpen && (
               <>
                 <Splitter side="dock" />
-                <div className="pane" style={{ width: layout.dockWidth }}>
+                <div className="pane preview-slot" style={{ width: layout.dockWidth }}>
                   <Dock />
                 </div>
               </>
             )}
             {/* the assistant's pane stays loaded while put away: what it is in the middle of goes on */}
             {layout.chatOpen && <Splitter side="chat" />}
-            <div className="pane" style={{ width: layout.chatWidth, display: layout.chatOpen ? undefined : 'none' }}>
+            <div className="pane chat-slot" style={{ width: layout.chatWidth, display: layout.chatOpen ? undefined : 'none' }}>
               <AssistantPane />
             </div>
           </main>

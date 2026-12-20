@@ -157,8 +157,9 @@ function ledgerComment(seq: number, file: string, line: number, text: string, fi
 }
 
 /** A round of comments on the test paper: two open ones in the introduction (the second far down), one open in
- * the results, and one applied whose sentence has since been cut from the introduction. */
-function ledgerFiles(): Record<string, string | Buffer> {
+ * the results, and one applied whose sentence has since been cut from the introduction.
+ * With figure cells, also mark the sentence above the first cell. */
+function ledgerFiles(figures = false): Record<string, string | Buffer> {
   const intro = 'sections/_introduction.qmd'
   const round = 'reviews/2026-10-02_smith'
   const data = {
@@ -172,6 +173,7 @@ function ledgerFiles(): Record<string, string | Buffer> {
       ledgerComment(3, 'sections/_results.qmd', 4, 'The advantage held on every library in the panel.'),
       ledgerComment(4, intro, 5, 'A limitations sentence that was cut from the paper some time ago.',
         { status: 'applied', response: 'Cut, as suggested.' }),
+      ...(figures ? [ledgerComment(5, 'sections/_figures.qmd', 3, 'Recovery rises as the window widens.')] : []),
     ],
   }
   return {
@@ -186,7 +188,7 @@ function ledgerFiles(): Record<string, string | Buffer> {
  * with (a stand-in for) matplotlib and nothing of Jupyter. */
 export function makePaper(options: { reviews?: boolean; sent?: boolean; figures?: boolean } = {}): string {
   const repo = path.join(mkdtempSync(path.join(os.tmpdir(), 'scriptorium-e2e-')), 'test-paper')
-  const files = { ...FILES, ...(options.figures ? FIGURE_FILES : {}), ...(options.reviews ? ledgerFiles() : {}) }
+  const files = { ...FILES, ...(options.figures ? FIGURE_FILES : {}), ...(options.reviews ? ledgerFiles(options.figures) : {}) }
   for (const [rel, text] of Object.entries(files)) {
     const file = path.join(repo, rel)
     mkdirSync(path.dirname(file), { recursive: true })

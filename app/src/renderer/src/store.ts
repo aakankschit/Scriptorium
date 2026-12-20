@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import { EMPTY_CHAT, type ChatState } from './lib/transcript'
+import type { DraftChat } from './draftChats'
+import type { ReviewRun } from './reviewRuns'
 import type { WorkflowRun } from './lib/workflow'
 import type { ExportState } from './formats'
 import type { JournalsState } from './journals'
@@ -89,6 +91,9 @@ export interface AppState {
   /** Where each comment's sentence is now, following the editor's unsaved text. */
   places: Record<string, CommentPlace>
   selectedComment: string | null
+  /** True only while a comment the user opened is on display. */
+  commentReveal: boolean
+  responseDrafts: Record<string, string>
   commentFilter: CommentFilter
   /** The sign-in to Google; null until the backend has said. */
   google: GoogleStatus | null
@@ -118,6 +123,12 @@ export interface AppState {
   agents: AgentList | null
   /** The Manage Agents & Writing Rules dialog is open. */
   agentsDialogOpen: boolean
+  draftChats: DraftChat[]
+  chatView: string
+  chatSaveProblem: string | null
+  applyingDraft: string | null
+  reviewRuns: ReviewRun[]
+  runsOpen: boolean
   /** Deterministic check findings keyed by `TurnDone.turn` id. */
   turnChecks: Record<string, CheckReport>
   /** Active multi-step writing workflow run, if any. */
@@ -128,6 +139,7 @@ export interface AppState {
   chatQueue: { text: string; about: ChatAbout }[]
   /** What is in the message box. */
   chatDraft: string
+  chatWithContext: boolean
   /** The review comment the next message is about, when a card's button asked for that. */
   chatComment: string | null
   chatSettingsOpen: boolean
@@ -206,6 +218,9 @@ export interface AppState {
   pushing: { busy: boolean; checking: boolean; error: string | null } | null
   /** The paper's history, newest first, for the whole paper or the file in front. */
   timeline: TimelineEntry[]
+  timelineLoading: boolean
+  timelineError: string | null
+  timelineLimit: number
   timelineScope: 'paper' | 'file'
   /** The History section of the sidebar is open: its list is kept up to date. */
   historyOpen: boolean
@@ -259,7 +274,7 @@ export interface CommentFilter {
 export const DEFAULT_LAYOUT: Layout = {
   sidebarWidth: 220,
   dockWidth: 440,
-  marginWidth: 260,
+  marginWidth: 280,
   chatWidth: 340,
   sidebarOpen: true,
   dockOpen: true,
@@ -298,6 +313,8 @@ export const useStore = create<AppState>(() => ({
   comments: [],
   places: {},
   selectedComment: null,
+  commentReveal: false,
+  responseDrafts: {},
   commentFilter: { round: null, status: 'open' },
   google: null,
   googleBusy: false,
@@ -314,11 +331,18 @@ export const useStore = create<AppState>(() => ({
   assist: null,
   agents: null,
   agentsDialogOpen: false,
+  draftChats: [],
+  chatView: 'paper',
+  chatSaveProblem: null,
+  applyingDraft: null,
+  reviewRuns: [],
+  runsOpen: false,
   turnChecks: {},
   workflow: null,
   chat: EMPTY_CHAT,
   chatQueue: [],
   chatDraft: '',
+  chatWithContext: true,
   chatComment: null,
   chatSettingsOpen: false,
   env: null,
@@ -360,6 +384,9 @@ export const useStore = create<AppState>(() => ({
   saving: null,
   pushing: null,
   timeline: [],
+  timelineLoading: false,
+  timelineError: null,
+  timelineLimit: 80,
   timelineScope: 'paper',
   historyOpen: false,
   diffing: null,

@@ -207,7 +207,7 @@ function FormatMenu() {
               }}
             >
               <span className="format-item-title">Journals…</span>
-              <span className="format-item-note">Add a journal, or choose this paper’s</span>
+              <span className="format-item-note">Import or choose a journal format</span>
             </button>
           </div>
         </div>

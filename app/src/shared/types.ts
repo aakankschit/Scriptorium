@@ -646,7 +646,7 @@ export const ASSISTANT_IDS: readonly AssistantId[] = ['claude', 'chatgpt', 'gemi
  *
  *  - `ask`: every edit, and every command that is not plainly a read, waits.
  *  - `edits`: edits to the paper's own files are made at once; commands that change something still wait.
- *  - `auto`: the assistant's own program decides what is routine, and asks about the rest. */
+ *  - `auto`: the provider or Scriptorium's inspection policy decides what can proceed automatically. */
 export type ChatMode = 'ask' | 'edits' | 'auto'
 
 export const CHAT_MODES: readonly ChatMode[] = ['ask', 'edits', 'auto']
@@ -845,6 +845,8 @@ export type ChatAsk =
       input: Record<string, unknown>
       /** "Allow for the rest of this chat" can be offered. */
       canAlways: boolean
+      /** False when the provider only offers a standing grant. */
+      canOnce?: boolean
       /** The files it would change, each as it is and as it would be. The first is the one shown in the editor. */
       edits: EditPreview[]
     }
@@ -852,6 +854,24 @@ export type ChatAsk =
 
 /** The author's say: go ahead (once, or for the rest of the chat), don't (with why), or the answers to questions. */
 export type ChatAnswer = { allow: 'once' | 'always' } | { deny: string } | { answers: Record<string, string> }
+
+export const CHAT_LIMIT = 4
+export interface DraftChatConfig {
+  id: string
+  repo: string
+  provider: AssistantId
+  agent: string
+  model: string | null
+  effort: string | null
+  mode: ChatMode
+}
+
+export interface DraftFile extends EditPreview {
+  deleted: boolean
+  conflict: boolean
+}
+
+export const REVIEW_LIMIT = 4
 
 export type ChatPhase = 'off' | 'starting' | 'idle' | 'running'
 
@@ -1037,7 +1057,8 @@ export interface TimelineEntry {
   time: string
   title: string
   files: string[]
-  // a version
+  // a version. The first parent is null for the root and absent on older backends.
+  parent?: string | null
   short?: string
   author?: string
   tags?: string[]
@@ -1286,6 +1307,7 @@ export interface Layout {
   chatWidth: number
   sidebarOpen: boolean
   dockOpen: boolean
+  /** Show review markers. Opening an individual comment is temporary. */
   marginOpen: boolean
   chatOpen: boolean
   logOpen: boolean
@@ -1294,6 +1316,7 @@ export interface Layout {
 }
 
 export interface PaperMemory {
+  commentFilter?: { round: string | null; status: 'open' | 'all' }
   open: string[]
   active: string | null
   previewDoc: string | null
@@ -1368,6 +1391,7 @@ export type MenuAction =
   | 'render-pdf'
   | 'run-cell'
   | 'new-paper'
+  | 'journal-formats'
   | 'export-submission'
   | 'show-python'
   | 'show-checks'

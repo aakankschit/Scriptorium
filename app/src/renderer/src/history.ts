@@ -146,6 +146,10 @@ function firstSource(turn: TurnDone): string | null {
 
 /** Look at what a turn changed: the files compared with how they were before it. */
 export async function reviewTurn(turn: TurnDone): Promise<void> {
+  if (get().chatView === 'all') {
+    const source = get().draftChats.find((r) => r.chat.items.some((i) => i.kind === 'turn' && i.turn.turn === turn.turn))
+    set({ chatView: source?.config.id ?? 'paper' })
+  }
   const path = firstSource(turn)
   if (path) await openFile(path)
   await compareWith(turn.before, 'before this turn')
@@ -188,7 +192,11 @@ export async function confirmUndo(): Promise<void> {
     reverted.filter((path) => !gone.includes(path)),
     gone,
   )
-  set((s) => ({ chat: turnUndone(s.chat, turn.turn, reverted), turns: s.turns.filter((t) => t.turn !== turn.turn || conflicts.length > 0) }))
+  set((s) => ({
+    chat: turnUndone(s.chat, turn.turn, reverted),
+    draftChats: s.draftChats.map((row) => ({ ...row, chat: turnUndone(row.chat, turn.turn, reverted) })),
+    turns: s.turns.filter((t) => t.turn !== turn.turn || conflicts.length > 0),
+  }))
   if (get().compare?.rev === turn.before) endCompare()
   await loadReviews()
   await refreshHistory()

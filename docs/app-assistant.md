@@ -4,12 +4,42 @@ The pane at the window's right edge is a chat about the open paper with the assi
 
 Use **Assistant › Show or Hide Assistant** or the spark button to open the pane.
 
-The assistant works on the same files you do:
+The paper chat works on the same files you do.
 
 - prose and figure cells in `.qmd` files (as edits that wait for you or apply at once, as you choose)
 - responses in the review ledger (**Draft with …** on a row of the reply asks it to propose one, recorded only when you agree)
 
 Each assistant is its maker's own command-line agent, started in the paper's folder and signed in by you in that program, so it runs on the plan you already pay for. The app starts the program and listens; it never sees or keeps the sign-in.
+
+## Running up to four chats
+
+Choose **New chat** in the pane or **Assistant › New Chat** in the menu. The paper chat stays open alongside up to three private chats. Pick an assistant, model and writing agent in each new chat before sending the first message. Each chat has its own conversation, unsent message, approval mode and **Stop** button. An answer or approval in one chat goes only to that chat.
+
+**Focus** puts one conversation beside the editor. **All chats** returns to the grid. **Back to paper** brings the original chat and editor into view while the other chats keep running. A status button at the bottom of the window reports pending requests and unread answers.
+
+The paper chat can edit the paper directly. On the first message, each private chat gets a separate working folder with copies of the saved text sources. Save recent edits first. The copy excludes Git history, hidden files, linked files, binary files, the review ledger and files larger than 2 MiB. It stays at its own version during follow-ups. A working folder isolates ordinary edits, but it cannot confine a shell command. Review requests for access outside that folder carefully.
+
+In a private chat, accepting an edit changes only its copy. Choose **Review … draft changes** to compare files, then **Apply to paper** or **Delete from paper** for each file you want to change. Save open edits and wait for the paper chat to finish first. If the file has changed since the copy was made, Scriptorium blocks the overwrite. Copy the proposal and merge the changes in the editor. Applied changes have an **Undo** card.
+
+### Resuming your chats
+
+You can close the window or quit Scriptorium with all four chats open. Reopen the same paper in the same app profile to resume them. Each chat keeps its transcript, unsent text, assistant, writing agent and approval mode. The window restores the grid or the chat you were focused on. Private chats also keep their working copies and unapplied changes. Scriptorium checks for conflicting edits to the paper when you return.
+
+Send a follow-up when you’re ready to continue. A restart leaves interrupted turns stopped, expires pending approvals and puts queued messages back in the message box for review. Separate review runs in **Agents** end when you close the window.
+
+If Gemini can’t load its original session, Scriptorium includes up to 40 recent messages from that chat (32,000 characters total) with your next message. Each running chat uses the selected provider’s quota or API credit.
+
+**Close chat** asks you to confirm before removing that private chat’s local history and copy and freeing its slot. Changes you already applied to the paper stay in place. Closing the app keeps the chats.
+
+Scriptorium saves chat history and draft files under `chat-workspaces` in your local app profile, outside the paper and its Git history. These files can contain manuscript text and tool results. Scriptorium does not encrypt them separately. Providers may also keep their own session records.
+
+## Running parallel reviews
+
+Choose **Agent runs** beside the main chat. Select a writing agent, describe what to check and choose **Run review**. The app saves edited files first. Uncheck **Include editor context** to leave the cursor, selection and current comment out of the prompt. The agent can still read the paper's files.
+
+Use **New review…** to start up to four reviews per window. Each runs separately on the selected assistant and uses that provider's quota or API credit. A review is a single read-only request. Keep edits and multi-stage workflows in the main chat. Its draft and pending approvals stay in place while you check reviews.
+
+Expand a run to read the answer or inspect tool calls. **Stop** ends only that run. **Reuse prompt** lets you revise a request before running it again. Copy any results you want to keep before closing the window or opening a different paper.
 
 ## Choosing an assistant
 
@@ -49,29 +79,29 @@ Anthropic and OpenAI both allow you to run their agent under your own plan on yo
 
 A message carries what you have in front of you: the file, the cursor's line, any selected text, and the review comment in hand. The chip above the message box shows it; its `✕` sends one message without it.
 
-Unsaved edits are saved first, so the assistant reads what you see.
+The paper chat saves edits before sending a message. Private chats use their own copies. Uncheck **Include editor context** to leave the current editor selection out of a private message.
 
 ## Approval modes
 
-The button under the message box names the mode and changes it. The choice is per assistant, takes hold at once in a chat under way (something already waiting still waits for its answer), and is kept between launches. It overrides whatever mode your own settings in those programs name.
+Choose a mode under the message box. The paper chat saves your preference for each assistant between launches. Private chats start with that preference and can change modes independently between messages. A pending request still needs an answer.
 
 | Mode | What happens |
 |---|---|
 | **Ask first** | An edit is shown where it would land: the editor shows removed and added text with **Accept**, **Reject**, and **Back to the file** above it, and the chat shows the diff. Commands wait on a card with **Allow once**, **Always in this chat**, and **Deny…** (a denial can say why, and the assistant is told). |
 | **Accept edits** | Edits to the paper's own files apply at once and appear as diffs in the chat. Commands that change something still wait on a card, as do edits to files outside the paper's folder (or through links out of it), dotfiles/dotfolders (`.git`, `.venv`, `.gitignore`), and the review ledger (changed only via `scriptorium`). |
-| **Auto** | The assistant's own program decides what is routine (behaviour differs by assistant, below). |
+| **Auto** | The actions that run automatically depend on the assistant. Gemini still asks before editing. |
 
 ### How Auto works per assistant
 
 - **Claude.** Claude Code's auto mode checks each action itself, goes ahead with routine edits and commands, and asks when unsure.
 - **ChatGPT and local models.** Codex goes ahead inside its sandbox (writing only in the paper's folder, off the network) and asks before stepping outside. It has no check for risk: it can delete a file of the paper without asking.
-- **Gemini.** Unavailable. Antigravity gives the app no check of its own to leave commands to, so the choice is shown as unavailable.
+- **Gemini.** Scriptorium approves individual reads and searches within the working folder and recognized inspection commands such as `ls -la`, `cat manuscript.qmd`, `rg results sections`, `git status --short` and `head -n 20 manuscript.qmd | wc -l`. Edits, output redirection, commands that run project code and requests it cannot verify still need approval. Auto uses a single-use grant each time. It never chooses **Always in this chat** on your behalf.
 
 ### Defaults, fallbacks, and undo
 
-- Claude starts in **Auto** and the others in **Accept edits**. With a Claude model that Claude Code offers no check for, **Auto** is shown as unavailable and **Accept edits** is in force until a model that has one is chosen.
+- Gemini and Claude start in **Auto**. ChatGPT and local models start in **Accept edits**. An existing saved preference takes precedence. With a Claude model that Claude Code offers no check for, **Auto** is shown as unavailable and **Accept edits** is in force until a model that has one is chosen.
 - If Claude Code does not take up a mode it was asked for, the chat says so and it goes on asking.
-- Questions come as choices to click, with room for an answer of your own, in every mode. Reading files, `git status`/`diff`/`log`, and `scriptorium ledger show`/`list`/`summary` need no approval in any mode.
+- Questions come as choices to click, with room for an answer of your own, in every mode. Gemini can approve a structured request to read or search the paper even in **Ask first**. A command or file request with missing or ambiguous details may still prompt.
 - An edit made without asking is taken back like any other: the app records the paper before and after every turn in any mode, and **Undo** under the turn puts its files back (see [History and versions](history.md)).
 
 ## Working from a comment card
@@ -96,4 +126,4 @@ Any model Ollama has can be chosen, but an agent's instructions and tools are a 
 - Answers stream in; **Stop** ends the turn under way and keeps the chat.
 - A message sent while the assistant is at work waits its turn.
 - With an API key, the bar shows what the chat has cost so far as Claude Code estimates it; on a plan there is no price to show.
-- **New chat** starts over; the last chat about a paper with each assistant can be gone back to.
+- **New chat** opens a separate conversation. Saved conversations reopen automatically. If the paper chat is empty and the provider has an earlier session for that paper, assistant and agent, choose **Go on with the last chat**. Opening a private chat leaves the paper chat intact.

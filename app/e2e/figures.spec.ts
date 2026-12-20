@@ -293,6 +293,9 @@ test('beside the comments, in a narrow editor, the output and the pictures stay 
     const page = running.page
     await expect(page.locator('.status-render')).toContainText('Preview rendered', { timeout: 60_000 })
     await page.locator('.file-row', { hasText: '_figures.qmd' }).click()
+    await expect(page.locator('.margin')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Open comment JS1.05', exact: true }).click()
+    await expect(page.locator('.margin .card.selected')).toHaveAttribute('data-comment', 'JS1.05')
     await runButton(page, 'fig-broken').click()
     await runButton(page, 'fig-line').click()
     await expect(output(page, 'fig-line')).toHaveAttribute('data-status', 'ok', { timeout: 30_000 })

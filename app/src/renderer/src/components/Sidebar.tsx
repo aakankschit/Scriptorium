@@ -1,4 +1,5 @@
 import { Overlaps } from './HistoryParts'
+import { setHistoryOpen } from '../versions'
 import { HistorySection } from './VersionParts'
 import { useMemo, useState, type ReactNode } from 'react'
 import { currentDocument, openFile } from '../actions'
@@ -175,24 +176,31 @@ function Reviews() {
 }
 
 export function Sidebar() {
+  const history = useStore((s) => s.historyOpen)
   const hasRounds = useStore((s) => s.rounds.length > 0)
   return (
     <nav className="sidebar" aria-label="Paper">
-      <Section title="Files">
-        <Files />
-      </Section>
-      {hasRounds && (
-        <Section title="Reviews">
-          <Reviews />
-          <div className="review-import-row">
-            <button className="button" onClick={() => set({ importReviewOpen: true })}>Import…</button>
-          </div>
+      <div className="sidebar-views" role="group" aria-label="Sidebar view">
+        <button className={history ? '' : 'on'} aria-pressed={!history} onClick={() => setHistoryOpen(false)}>Paper</button>
+        <button className={history ? 'on' : ''} aria-pressed={history} onClick={() => setHistoryOpen(true)}>Git history</button>
+      </div>
+      {history && <HistorySection />}
+      <div className="sidebar-sections" hidden={history}>
+        <Section title="Files">
+          <Files />
         </Section>
-      )}
-      <HistorySection />
-      <Section title="Outline" grow>
-        <Outline />
-      </Section>
+        {hasRounds && (
+          <Section title="Reviews">
+            <Reviews />
+            <div className="review-import-row">
+              <button className="button" onClick={() => set({ importReviewOpen: true })}>Import…</button>
+            </div>
+          </Section>
+        )}
+        <Section title="Outline" grow>
+          <Outline />
+        </Section>
+      </div>
     </nav>
   )
 }
