@@ -1,7 +1,8 @@
 /** Phase 2 tests: Scriptorium custom writing agents wired into Claude, Codex (ChatGPT & Ollama),
  * and ACP (Gemini), including compiled prompt delivery, access guardrails, and per-agent chat history. */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -32,8 +33,11 @@ function tempPaper(): { paper: string; log: string } {
   return { paper, log }
 }
 
-afterEach(() => {
-  while (temps.length) rmSync(temps.pop()!, { recursive: true, force: true })
+afterEach(async () => {
+  while (temps.length) {
+    // On Windows a child fake-agent process briefly holds its cwd open while exiting after stdin closes.
+    await rm(temps.pop()!, { recursive: true, force: true, maxRetries: 60, retryDelay: 50 })
+  }
 })
 
 describe('shared agent prompt, access ceiling, and read-only commands', () => {
