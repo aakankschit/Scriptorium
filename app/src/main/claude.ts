@@ -29,7 +29,7 @@ import { z } from 'zod'
 import { MODE_TITLES } from '@shared/modes'
 import type { AppToolName, ChatAnswer, ChatAsk, ChatBlock, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
 import { version } from '../../package.json'
-import { appPrompt, clip, preview, readNow, withoutContext, type ChatSession, type ChatSetup } from './assistant'
+import { clip, composePrompt, effectiveMode, preview, READ_ONLY_DENIAL, readNow, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup } from './assistant'
 
 /** The parts of the SDK used here. A test gives its own `query`. */
 export type Sdk = Pick<typeof import('@anthropic-ai/claude-agent-sdk'), 'query' | 'createSdkMcpServer' | 'tool' | 'getSessionMessages'>
@@ -52,6 +52,12 @@ const READ_ONLY = [
   'Bash(scriptorium ledger show:*)',
   'Bash(scriptorium ledger list:*)',
   'Bash(scriptorium ledger summary:*)',
+  'Bash(scriptorium agent list:*)',
+  'Bash(scriptorium agent rules:*)',
+  'Bash(scriptorium agent show:*)',
+  'Bash(scriptorium agent prompt:*)',
+  'Bash(scriptorium agent validate:*)',
+  'Bash(scriptorium check:*)',
   'Bash(scriptorium history status:*)',
   'Bash(scriptorium history turns:*)',
   'Bash(scriptorium history list:*)',
@@ -206,23 +212,29 @@ export class ClaudeSession implements ChatSession {
 
   constructor(private readonly o: ClaudeSetup) {}
 
+  private modeNow(): ChatMode {
+    return effectiveMode(this.o.mode(), this.o.agent?.access)
+  }
+
   /** Start Claude's process and begin listening. Nothing is sent to Anthropic until the first message. */
   start(): void {
     if (this.q) return
     this.setPhase('starting')
     const o = this.o
+    const readOnly = o.agent?.access === 'read-only'
     const options: Options = {
       cwd: o.cwd,
       env: claudeEnv(o.env, o.apiKey),
       ...(o.model ? { model: o.model } : {}),
       ...(o.effort ? { effort: o.effort as NonNullable<Options['effort']> } : {}),
-      // the mode chosen in the window, whatever mode the author's own settings name
-      permissionMode: claudeMode((this.modeSent = o.mode())),
+      // the mode chosen in the window, capped by the active agent's access ceiling
+      permissionMode: claudeMode((this.modeSent = this.modeNow())),
       canUseTool: this.ask,
       allowedTools: ['mcp__app__*', ...READ_ONLY],
+      ...(readOnly ? { disallowedTools: ['Edit', 'Write', 'NotebookEdit'] } : {}),
       includePartialMessages: true,
       settingSources: ['user', 'project', 'local'],
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: appPrompt(true) },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: composePrompt(true, o.agent) },
       mcpServers: { app: this.appTools() },
       stderr: (data) => (this.stderrTail = (this.stderrTail + data).slice(-3000)),
       ...(o.resume ? { resume: o.resume } : {}),
@@ -320,9 +332,9 @@ export class ClaudeSession implements ChatSession {
     await this.q?.applyFlagSettings({ effortLevel: effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null })
   }
 
-  /** Put Claude's process in the mode the author has chosen, if it is not in it already. */
+  /** Put Claude's process in the mode the author has chosen (capped by agent access), if not in it already. */
   async modeChanged(): Promise<void> {
-    const mode = this.o.mode()
+    const mode = this.modeNow()
     if (!this.q || this.ended || mode === this.modeSent) return
     this.modeSent = mode
     try {
@@ -475,6 +487,11 @@ export class ClaudeSession implements ChatSession {
 
   /** Put a tool call, or Claude's questions, to the author and wait for their say. */
   private ask: CanUseTool = async (tool, input, options): Promise<PermissionResult> => {
+    if (this.o.agent?.access === 'read-only') {
+      const mutatesFile = tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit'
+      const mutatesShell = tool === 'Bash' && !readOnlyCommand(typeof input.command === 'string' ? input.command : '')
+      if (mutatesFile || mutatesShell) return { behavior: 'deny', message: READ_ONLY_DENIAL }
+    }
     const id = String(++this.askSeq)
     const ask: ChatAsk =
       tool === 'AskUserQuestion'

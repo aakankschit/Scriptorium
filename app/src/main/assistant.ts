@@ -10,7 +10,15 @@
 
 import { promises as fs, realpathSync } from 'node:fs'
 import path from 'node:path'
-import type { AppToolName, AssistantInfo, ChatAnswer, ChatEvent, ChatMode, ChatPast, ChatPhase, EditPreview } from '@shared/types'
+import type { AgentAccess, AppToolName, AssistantInfo, ChatAnswer, ChatEvent, ChatMode, ChatPast, ChatPhase, EditPreview } from '@shared/types'
+
+/** What the active Scriptorium writing agent contributes to a chat session. */
+export interface ActiveAgent {
+  key: string
+  name: string
+  access: AgentAccess
+  instructions: string
+}
 
 /** What is learned about an assistant by looking at it or starting it. */
 export type Found = Partial<Pick<AssistantInfo, 'state' | 'account' | 'help' | 'models'>>
@@ -26,6 +34,8 @@ export interface ChatSetup {
   /** How much it does unasked, as the author has it set now. It is read at every message and every time
    * something is asked, since the author can change it while a chat is open. */
   mode: () => ChatMode
+  /** The active Scriptorium writing agent (compiled instructions and access ceiling); omitted for default behavior. */
+  agent?: ActiveAgent
   /** A chat to go on with. */
   resume?: string
   emit: (event: ChatEvent) => void
@@ -81,6 +91,32 @@ export function appPrompt(tools: boolean): string {
   ].join('\n')
 }
 
+/** Combine the author's chosen approval mode with an agent's access ceiling.
+ * `read-only` and `propose-only` clamp the mode to `ask` so no edit applies silently. */
+export function effectiveMode(mode: ChatMode, access: AgentAccess = 'edit'): ChatMode {
+  return access === 'edit' ? mode : 'ask'
+}
+
+/** Standing instructions handed to any backend: the base Scriptorium environment prompt,
+ * an explicit read-only guardrail when applicable, and the active writing agent's compiled instructions. */
+export function composePrompt(tools: boolean, agent?: Pick<ActiveAgent, 'access' | 'instructions'>): string {
+  const parts = [appPrompt(tools)]
+  if (agent?.access === 'read-only') {
+    parts.push('This Scriptorium agent is read-only: do not edit files or run commands that modify the paper.')
+  }
+  const extra = agent?.instructions?.trim()
+  if (extra) parts.push(extra)
+  return parts.join('\n\n')
+}
+
+/** Wrap standing instructions ahead of the first user turn for protocols without a system-prompt channel (ACP). */
+export function wrapAgentPrelude(prelude: string, message: string): string {
+  return `<scriptorium-agent>\n${prelude}\n</scriptorium-agent>\n\n---\n\n${message}`
+}
+
+/** Human-readable denial reason returned to a model when a read-only agent attempts a mutation. */
+export const READ_ONLY_DENIAL = 'This Scriptorium agent is read-only and cannot modify files or run mutating commands.'
+
 /** Whether a shell command only reads the paper's state: the ones that need no say each time.
  * It may come wrapped in the login shell an agent runs it through. */
 export function readOnlyCommand(command: string): boolean {
@@ -91,7 +127,7 @@ export function readOnlyCommand(command: string): boolean {
   if (/^scriptorium env(?: --json)?(?: list)?(?: --json)?$/.test(line)) return true
   // running a cell runs the paper's code, so "fig run" is asked about each time; listing the cells is not
   // looking at the paper's history is free too; undo and restore write files, so they are asked about
-  if (!/^(?:git (?:status|diff|log)|scriptorium (?:ledger (?:show|list|summary)|fig list|history (?:status|turns|list|changed|show|versions|diff|comment)))(?: [\w@%+=:,.\/~^-]+)*$|^scriptorium history remote(?: --json)?$/.test(line)) return false
+  if (!/^(?:git (?:status|diff|log)|scriptorium (?:ledger (?:show|list|summary)|fig list|agent (?:list|rules|show|prompt|validate)|check|history (?:status|turns|list|changed|show|versions|diff|comment)))(?: [\w@%+=:,.\/\\~^-]+)*$|^scriptorium history remote(?: --json)?$/.test(line)) return false
   // git can be told to write what it would print
   return !line.split(' ').some((word) => word.startsWith('--output') || word === '-o')
 }
@@ -126,9 +162,12 @@ export function paperFile(cwd: string, file: string): boolean {
   return !['comments.json', 'sends.json'].includes(parts[parts.length - 1])
 }
 
-/** A message without the block the window put under it. */
+/** A message without the block the window put under it (or any standing ACP agent prelude above it). */
 export function withoutContext(text: string): string {
-  return text.replace(/\n\n<scriptorium-context>[\s\S]*$/, '').trim()
+  return text
+    .replace(/^<scriptorium-agent>[\s\S]*?<\/scriptorium-agent>\s*(?:---\s*)?/, '')
+    .replace(/\n\n<scriptorium-context>[\s\S]*$/, '')
+    .trim()
 }
 
 /** Text short enough to show as what a tool gave back. */

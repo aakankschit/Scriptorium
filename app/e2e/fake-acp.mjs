@@ -38,6 +38,7 @@ const options = () => [
 async function prompt(p) {
   cancelled = false
   const whole = p.prompt.map((part) => part.text ?? '').join('')
+  note('acp-prompt.json', { text: whole })
   const told = whole.includes('\n\n---\n\n')
   const said = whole.slice(told ? whole.indexOf('\n\n---\n\n') + 7 : 0).replace(/\n\n<scriptorium-context>[\s\S]*$/, '')
   const say = async (words) => {

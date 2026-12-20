@@ -2,7 +2,38 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { ASSISTANT_IDS, type Layout, type Settings } from '@shared/types'
+import { ASSISTANT_IDS, type AssistantId, type Layout, type Settings } from '@shared/types'
+
+export const DEFAULT_AGENT = 'general'
+
+/** Look up the last resumable chat for `(repo, assistant, agent)`, falling back to the legacy
+ * `chats[repo][assistant]` slot for the default `general` agent. */
+export function lastChatFor(
+  s: Pick<Settings, 'chats' | 'agentChats'>,
+  repo: string | undefined,
+  assistant: AssistantId,
+  agent = DEFAULT_AGENT,
+): { sessionId: string; at: string } | null {
+  if (!repo) return null
+  const scoped = s.agentChats?.[repo]?.[`${assistant}:${agent}`]
+  if (scoped) return scoped
+  if (agent === DEFAULT_AGENT) return s.chats[repo]?.[assistant] ?? null
+  return null
+}
+
+/** Record the last resumable chat for `(repo, assistant, agent)` without clobbering other agents' threads. */
+export function withLastChat(
+  s: Pick<Settings, 'chats' | 'agentChats'>,
+  repo: string,
+  assistant: AssistantId,
+  agent: string,
+  entry: { sessionId: string; at: string },
+): Pick<Settings, 'chats' | 'agentChats'> {
+  const key = `${assistant}:${agent}`
+  const nextAgentChats = { ...(s.agentChats ?? {}), [repo]: { ...(s.agentChats?.[repo] ?? {}), [key]: entry } }
+  const nextChats = agent === DEFAULT_AGENT ? { ...s.chats, [repo]: { ...s.chats[repo], [assistant]: entry } } : s.chats
+  return { chats: nextChats, agentChats: nextAgentChats }
+}
 
 export const DEFAULT_SETTINGS: Settings = {
   settingsVersion: 2,
@@ -28,6 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   papers: {},
   replyAuto: true,
   assistant: 'claude',
+  agent: DEFAULT_AGENT,
   choices: {
     claude: { model: null, effort: null, mode: null },
     chatgpt: { model: null, effort: null, mode: null },
@@ -36,6 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   claudeAuth: null,
   chats: {},
+  agentChats: {},
 }
 
 const MAX_RECENT = 10
@@ -69,8 +102,10 @@ export class SettingsStore {
       layout: layoutNow(saved?.layout),
       papers: { ...saved?.papers },
       assistant: saved?.assistant && ASSISTANT_IDS.includes(saved.assistant) ? saved.assistant : DEFAULT_SETTINGS.assistant,
+      agent: typeof saved?.agent === 'string' && saved.agent.trim() ? saved.agent.trim() : DEFAULT_AGENT,
       choices: { ...structuredClone(DEFAULT_SETTINGS.choices), ...saved?.choices },
       chats: { ...saved?.chats },
+      agentChats: { ...saved?.agentChats },
       recent: Array.isArray(saved?.recent) ? saved.recent : [],
     }
     if (saved && (saved.settingsVersion !== this.data.settingsVersion || saved.backendOverride !== this.data.backendOverride || legacy !== oldCommand)) {

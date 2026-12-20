@@ -7,6 +7,8 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nati
 import { RpcFailure } from '@shared/jsonrpc'
 import {
   ASSISTANT_IDS,
+  type AgentAccess,
+  type AgentList,
   type AppToolName,
   type ChatAbout,
   type AssistantId,
@@ -16,6 +18,7 @@ import {
   type ChatPast,
   type ChatStatus,
   type ClaudeAuth,
+  type CompiledAgent,
   type InitialState,
   type NewPaperAnswers,
   type NewPaperResult,
@@ -26,7 +29,7 @@ import {
 } from '@shared/types'
 import { AcpSession, lookAtAcp } from './acp'
 import { modeInForce, modelInForce } from '@shared/modes'
-import type { ChatSession, ChatSetup, Found } from './assistant'
+import type { ActiveAgent, ChatSession, ChatSetup, Found } from './assistant'
 import { bundledClaudePath } from './bundledClaude'
 import { ClaudeSession, type Sdk } from './claude'
 import { CODEX_MISSING, CodexSession, lookAtCodex } from './codex'
@@ -41,7 +44,7 @@ import { resolveToolchain } from './toolchain'
 import { PaperSession, runStep } from './paper'
 import { resolveCommand } from './peer'
 import { KeyStore } from './secrets'
-import { SettingsStore } from './settings'
+import { DEFAULT_AGENT, lastChatFor, SettingsStore, withLastChat } from './settings'
 import { Turns } from './turns'
 
 export { bundledClaudePath } from './bundledClaude'
@@ -272,6 +275,7 @@ function createWindow(paper: string | null): BrowserWindow {
     creations.get(id)?.stop()
     sessions.get(id)?.dispose()
     sessions.delete(id)
+    agentCache.delete(id)
     opening.delete(id)
     initialPaper.delete(id)
     dirty.delete(id)
@@ -400,11 +404,39 @@ function claudeAuth(): ClaudeAuth {
   return settings.get().claudeAuth ?? (keys.status().present ? 'key' : 'plan')
 }
 
+const agentCache = new Map<number, AgentList>()
+
+function activeAgentKey(): string {
+  return settings.get().agent || DEFAULT_AGENT
+}
+
+function activeAgentAccess(contents: WebContents): AgentAccess {
+  const key = activeAgentKey()
+  const row = agentCache.get(contents.id)?.agents.find((a) => a.key === key)
+  return row?.access ?? 'edit'
+}
+
+async function refreshAgents(contents: WebContents): Promise<AgentList | null> {
+  const paper = sessions.get(contents.id)
+  if (!paper) return null
+  try {
+    const list = await paper.backend.call<AgentList>('agent.list')
+    agentCache.set(contents.id, list)
+    pushStatus()
+    return list
+  } catch {
+    return null
+  }
+}
+
 function chatStatus(contents: WebContents): ChatStatus {
   const s = settings.get()
   const repo = sessions.get(contents.id)?.repo
+  const agent = activeAgentKey()
   return {
     current: s.assistant,
+    agent,
+    agentAccess: activeAgentAccess(contents),
     claudeAuth: claudeAuth(),
     key: keys.status(),
     assistants: ASSISTANT_IDS.map((id) => ({
@@ -417,7 +449,7 @@ function chatStatus(contents: WebContents): ChatStatus {
       model: s.choices[id].model,
       effort: s.choices[id].effort,
       mode: s.choices[id].mode ?? null,
-      last: (repo && s.chats[repo]?.[id]) || null,
+      last: lastChatFor(s, repo, id, agent),
     })),
   }
 }
@@ -467,12 +499,21 @@ async function chatFor(contents: WebContents, resume?: string): Promise<ChatSess
   const paper = sessionOf(contents)
   const s = settings.get()
   const id = s.assistant
+  const agentKey = activeAgentKey()
+  let activeAgent: ActiveAgent = { key: DEFAULT_AGENT, name: 'General Assistant', access: 'edit', instructions: '' }
+  try {
+    const compiled = await paper.backend.call<CompiledAgent>('agent.compile', { key: agentKey, compact: id === 'local' })
+    activeAgent = { key: compiled.key, name: compiled.name, access: compiled.access, instructions: compiled.instructions }
+  } catch (e) {
+    if (agentKey !== DEFAULT_AGENT) throw e
+  }
   const setup: ChatSetup = {
     cwd: paper.repo,
     env: (await toolsNow()).env,
     model: s.choices[id].model,
     effort: s.choices[id].effort,
     mode: () => modeNow(id),
+    agent: activeAgent,
     resume,
     emit: (event) => {
       send(contents, 'chat:event', event)
@@ -483,8 +524,7 @@ async function chatFor(contents: WebContents, resume?: string): Promise<ChatSess
     },
     callWindow: (name, args) => callWindow(contents, name, args),
     onSession: (sessionId) => {
-      const now = settings.get().chats
-      settings.update({ chats: { ...now, [paper.repo]: { ...now[paper.repo], [id]: { sessionId, at: new Date().toISOString() } } } })
+      settings.update(withLastChat(settings.get(), paper.repo, id, agentKey, { sessionId, at: new Date().toISOString() }))
       pushStatus()
     },
     onFound: (news) => learn(id, news),
@@ -519,6 +559,7 @@ async function openPaper(contents: WebContents, folder: string): Promise<PaperSe
   endChat(contents.id) // a chat is about one paper
   sessions.get(contents.id)?.dispose()
   sessions.delete(contents.id)
+  agentCache.delete(contents.id)
   const tools = await toolsNow()
   const session = await PaperSession.open(folder, tools.argv, tools.env, shadowFor, {
     info: (info) => send(contents, 'paper:info', info),
@@ -547,6 +588,7 @@ async function openPaper(contents: WebContents, folder: string): Promise<PaperSe
     throw new Error(`${session.info.name} is open in another window.`)
   }
   sessions.set(contents.id, session)
+  void refreshAgents(contents)
   settings.addRecent(session.repo)
   const win = BrowserWindow.fromWebContents(contents)
   win?.setTitle(session.info.name)
@@ -799,6 +841,44 @@ function registerIpc(): void {
       pushStatus()
     }
     return chatStatus(event.sender)
+  })
+  ipcMain.handle('chat:agent', (event, key: string) => {
+    const next = typeof key === 'string' && key.trim() ? key.trim() : DEFAULT_AGENT
+    if (next !== activeAgentKey()) {
+      settings.update({ agent: next })
+      endAllChats() // switching writing agents starts a fresh session with the new prompt & guardrails
+      pushStatus()
+    }
+    return chatStatus(event.sender)
+  })
+  ipcMain.handle('agent:list', async (event) => {
+    const list = await sessionOf(event.sender).backend.call<AgentList>('agent.list')
+    agentCache.set(event.sender.id, list)
+    pushStatus()
+    return list
+  })
+  ipcMain.handle('agent:compile', (event, key: string, compact = false) =>
+    sessionOf(event.sender).backend.call<CompiledAgent>('agent.compile', { key, compact: !!compact }),
+  )
+  ipcMain.handle('agent:save', async (event, params: { key: string; scope?: string; from_key?: string; content?: string; replace?: boolean }) => {
+    const res = await sessionOf(event.sender).call('agent.save', params)
+    void refreshAgents(event.sender)
+    return res
+  })
+  ipcMain.handle('agent:remove', async (event, key: string, scope = 'personal') => {
+    const res = await sessionOf(event.sender).call('agent.remove', { key, scope })
+    void refreshAgents(event.sender)
+    return res
+  })
+  ipcMain.handle('agent:rule-save', async (event, params: { key: string; scope?: string; content?: string; replace?: boolean }) => {
+    const res = await sessionOf(event.sender).call('agent.rule.save', params)
+    void refreshAgents(event.sender)
+    return res
+  })
+  ipcMain.handle('agent:rule-remove', async (event, key: string, scope = 'personal') => {
+    const res = await sessionOf(event.sender).call('agent.rule.remove', { key, scope })
+    void refreshAgents(event.sender)
+    return res
   })
   ipcMain.handle('chat:set-key', (event, key: string) => {
     keys.set(String(key))

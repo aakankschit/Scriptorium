@@ -48,6 +48,8 @@ assert not (root / "python/tcl").exists()
 for module_name in ("_tkinter", "tkinter", "idlelib", "turtle", "turtledemo"):
     assert importlib.util.find_spec(module_name) is None, module_name
 assert (site / "scriptorium/data/template/figures/.gitkeep").is_file()
+assert (site / "scriptorium/builtin/rules/scientific-writing.md").is_file()
+assert (site / "scriptorium/builtin/agents/drafter.md").is_file()
 scripts = Path(sysconfig.get_path("scripts"))
 assert not any(scripts.glob("scriptorium*"))
 if os.name != "nt":

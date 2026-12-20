@@ -1,15 +1,18 @@
 import { create } from 'zustand'
 import { EMPTY_CHAT, type ChatState } from './lib/transcript'
+import type { WorkflowRun } from './lib/workflow'
 import type { ExportState } from './formats'
 import type { JournalsState } from './journals'
 import type { NewPaperState } from './newPaper'
 import type { CiteState, ReferencesState } from './references'
 import type {
+  AgentList,
   BackendStatus,
   ChangeCandidate,
   ChangeState,
   ChatAbout,
   ChatStatus,
+  CheckReport,
   CommentPlace,
   CompareTarget,
   DoctorReport,
@@ -111,6 +114,14 @@ export interface AppState {
   shareOpen: boolean
   /** Who can be talked to, who is chosen, and how each is signed in; null until the main process has said. */
   assist: ChatStatus | null
+  /** Available Scriptorium writing agents and reusable rulesets for this paper. */
+  agents: AgentList | null
+  /** The Manage Agents & Writing Rules dialog is open. */
+  agentsDialogOpen: boolean
+  /** Deterministic check findings keyed by `TurnDone.turn` id. */
+  turnChecks: Record<string, CheckReport>
+  /** Active multi-step writing workflow run, if any. */
+  workflow: WorkflowRun | null
   /** The chat with the assistant about this paper. */
   chat: ChatState
   /** Messages typed while Claude was at work, sent one by one as its turns end. */
@@ -301,6 +312,10 @@ export const useStore = create<AppState>(() => ({
   replyDiffErrors: {},
   shareOpen: false,
   assist: null,
+  agents: null,
+  agentsDialogOpen: false,
+  turnChecks: {},
+  workflow: null,
   chat: EMPTY_CHAT,
   chatQueue: [],
   chatDraft: '',

@@ -651,6 +651,99 @@ export type ChatMode = 'ask' | 'edits' | 'auto'
 
 export const CHAT_MODES: readonly ChatMode[] = ['ask', 'edits', 'auto']
 
+/** How much a Scriptorium writing agent is allowed to change in the paper:
+ *  - `read-only`: reads and critiques only; edits and mutating commands are blocked across all backends.
+ *  - `propose-only`: every edit waits for the author's Accept/Reject diff, even in `edits` or `auto` mode.
+ *  - `edit`: follows the author's chosen approval mode. */
+export type AgentAccess = 'read-only' | 'propose-only' | 'edit'
+
+export type AgentOrigin = 'shipped' | 'personal' | 'paper'
+
+export interface AgentRuleInfo {
+  key: string
+  name: string
+  description: string
+  banned_phrases: string[]
+  body: string
+  origin: AgentOrigin
+  source: string
+  problem: string | null
+  overrides?: AgentOrigin[]
+}
+
+export interface WorkflowStage {
+  id: string
+  title: string
+  agent?: string
+  prompt: string
+  gate?: 'approve'
+  checks?: string[]
+}
+
+export interface CheckFinding {
+  check: string
+  file: string
+  line: number
+  message: string
+  snippet: string
+  key?: string
+  phrase?: string
+  pattern?: string
+}
+
+export interface CheckReport {
+  files: string[]
+  checks: string[]
+  ok: boolean
+  counts: Record<string, number>
+  findings: CheckFinding[]
+}
+
+export interface AgentInfo {
+  key: string
+  name: string
+  description: string
+  extends: string | null
+  rules: string[]
+  use_paper_style_guide: boolean
+  access: AgentAccess
+  context: string[]
+  checks: string[]
+  recommended_effort: string | null
+  workflow: WorkflowStage[] | null
+  body: string
+  origin: AgentOrigin
+  source: string
+  problem: string | null
+  overrides?: AgentOrigin[]
+}
+
+export interface AgentList {
+  agents: AgentInfo[]
+  rules: AgentRuleInfo[]
+  folders: Record<AgentOrigin, string>
+  rules_folders: Record<AgentOrigin, string>
+  paper_agent: string | null
+  style_guide: string | null
+}
+
+export interface CompiledAgent {
+  key: string
+  name: string
+  description: string
+  origin: AgentOrigin
+  source: string
+  access: AgentAccess
+  checks: string[]
+  banned_phrases: string[]
+  recommended_effort: string | null
+  instructions: string
+  rules: { key: string; name: string; origin: AgentOrigin; source: string }[]
+  style_guide: string | null
+  warnings: string[]
+  compact: boolean
+}
+
 /** Whether an Anthropic API key is kept on this computer. The key itself never leaves the main process. */
 export interface KeyStatus {
   present: boolean
@@ -988,6 +1081,10 @@ export interface ChatStatus {
   assistants: AssistantInfo[]
   claudeAuth: ClaudeAuth
   key: KeyStatus
+  /** The active Scriptorium writing agent key (e.g. "general", "drafter", "critic"). */
+  agent?: string
+  /** Access ceiling enforced for the active agent. */
+  agentAccess?: AgentAccess
 }
 
 /** An earlier message of a chat that is being continued. */
@@ -1220,13 +1317,17 @@ export interface Settings {
   replyAuto: boolean
   /** Who the author talks to in the window. */
   assistant: AssistantId
+  /** Which Scriptorium writing agent is active ("general", "drafter", "critic", "reviewer", or a custom key). */
+  agent?: string
   /** The model, the effort and the mode chosen for each assistant; null leaves it to the assistant's own default
    * (a file saved before there were modes has none). */
   choices: Record<AssistantId, { model: string | null; effort: string | null; mode?: ChatMode | null }>
   /** How Claude signs in. Null until chosen: the plan if Claude Code is signed in to one, otherwise a saved key. */
   claudeAuth: ClaudeAuth | null
-  /** The last chat about each paper with each assistant, to go back to. */
+  /** The last chat about each paper with each assistant, to go back to (legacy / general agent). */
   chats: Record<string, Partial<Record<AssistantId, { sessionId: string; at: string }>>>
+  /** The last chat about each paper keyed by "<assistant>:<agent>" so switching agents keeps each thread. */
+  agentChats?: Record<string, Record<string, { sessionId: string; at: string }>>
 }
 
 export interface InitialState {

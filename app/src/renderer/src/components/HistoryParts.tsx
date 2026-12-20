@@ -19,8 +19,9 @@ import {
   reviewTurn,
   showChanges,
 } from '../history'
-import { draftWithAssistant } from '../chat'
+import { askToFixChecks, draftWithAssistant } from '../chat'
 import { currentAssistant } from '../lib/assistants'
+import { checkBadges } from '../lib/workflow'
 import { applyChosen, revealComment, updateComment } from '../reviews'
 import { allFiles, get, useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
@@ -81,6 +82,48 @@ function FileLine({ file }: { file: HistoryFile }) {
 // In the chat
 // ---------------------------------------------------------------------------
 
+function TurnChecks({ turnId }: { turnId: string }) {
+  const report = useStore((s) => s.turnChecks[turnId])
+  const [expanded, setExpanded] = useState(false)
+  if (!report) return null
+  const badges = checkBadges(report)
+  return (
+    <div className="turn-checks" role="region" aria-label="Writing checks">
+      <div className="turn-checks-head">
+        <span className="turn-checks-label">Checks:</span>
+        {badges.map((b) => (
+          <span key={b.check} className={'check-pill ' + (b.ok ? 'ok' : 'warn')}>
+            {b.ok ? `✓ ${b.label}` : `${b.count} ${b.label}`}
+          </span>
+        ))}
+        <span className="spacer" />
+        {!report.ok && (
+          <>
+            <button className="link" onClick={() => setExpanded(!expanded)}>
+              {expanded ? 'Hide' : 'Details'}
+            </button>
+            <button className="chip-button" onClick={() => askToFixChecks(report)}>
+              Ask agent to fix
+            </button>
+          </>
+        )}
+      </div>
+      {expanded && !report.ok && (
+        <ul className="turn-checks-list">
+          {report.findings.map((f, i) => (
+            <li key={`${f.file}:${f.line}:${f.check}:${i}`}>
+              <button className="link" onClick={() => void openFile(f.file, f.line)}>
+                {f.file}:{f.line}
+              </button>{' '}
+              <span>{f.message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 /** Under a turn of the assistant's that changed files: which, and the ways to look at it or take it back. */
 export function TurnCard({ turn, undone }: { turn: TurnDone; undone: string[] | null }) {
   const comparing = useStore((s) => s.compare?.rev === turn.before)
@@ -113,6 +156,7 @@ export function TurnCard({ turn, undone }: { turn: TurnDone; undone: string[] | 
       {turn.files.map((file) => (
         <FileLine key={file.path} file={file} />
       ))}
+      <TurnChecks turnId={turn.turn} />
       <TouchedWarning askId={'turn' + turn.turn} done />
       {undone !== null && undone.length > 0 && <div className="turn-undone">Taken back: {undone.join(', ')}</div>}
       {!!turn.skipped?.length && (
