@@ -18,9 +18,8 @@ export interface ModeChoice {
 
 export const MODE_TITLES: Record<ChatMode, string> = { ask: 'Ask first', edits: 'Accept edits', auto: 'Auto' }
 
-/** The mode each assistant is in until the author chooses one. Claude Code checks each action itself, so it
- * starts in Auto; the others have no such check, so they start by making edits and asking about commands. */
-export const DEFAULT_MODE: Record<AssistantId, ChatMode> = { claude: 'auto', chatgpt: 'edits', gemini: 'edits', local: 'edits' }
+/** Gemini's default automates inspection and asks before changes. Saved choices win. */
+export const DEFAULT_MODE: Record<AssistantId, ChatMode> = { claude: 'auto', chatgpt: 'edits', gemini: 'auto', local: 'edits' }
 
 const ASK = 'Every edit, and every command that changes something, waits for your say.'
 const EDITS = 'Edits to the paper’s files are made at once and shown in the chat. Commands that change something still wait.'
@@ -31,7 +30,7 @@ const AUTO: Record<AssistantId, string> = {
     'Codex edits files and runs commands inside the paper’s folder without asking, deleting files included. It asks before reaching outside the folder or onto the network.',
   local:
     'Codex edits files and runs commands inside the paper’s folder without asking, deleting files included. It asks before reaching outside the folder or onto the network.',
-  gemini: '',
+  gemini: 'Scriptorium allows reads, searches and routine inspection commands in the paper. Edits and other commands still ask.',
 }
 
 /** The model in force: the one chosen (by either of its names), or the assistant's own default. */
@@ -41,7 +40,6 @@ export function modelInForce(models: ChatModel[], chosen: string | null): ChatMo
 
 /** Why Auto cannot be used with this assistant on this model; null when it can. */
 function autoOff(id: AssistantId, model: ChatModel | null): string | null {
-  if (id === 'gemini') return 'Antigravity has no check of its own to leave this to. Accept edits is the most it does unasked.'
   if (id === 'claude' && model?.auto === false) return 'Claude Code does not offer its own check with this model. Choose another model, or Accept edits.'
   return null
 }

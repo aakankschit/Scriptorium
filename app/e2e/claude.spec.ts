@@ -235,6 +235,18 @@ test.describe('Claude in the window', () => {
     await expect(ask()).toHaveCount(0) // its own tools need no say
   })
 
+  test('assistant navigation highlights a comment without opening the panel', async () => {
+    await open()
+    await send('show-review')
+    await expect(claude().last()).toContainText('Comment JS1.03 is selected')
+    await expect(page.locator('.tab.active')).toContainText('_results.qmd')
+    const marker = page.getByRole('button', { name: 'Open comment JS1.03', exact: true })
+    await expect(marker).toHaveAttribute('aria-current', 'true')
+    await expect(page.locator('.margin')).toHaveCount(0)
+    await marker.click()
+    await expect(page.locator('.margin .card.selected')).toHaveAttribute('data-comment', 'JS1.03')
+  })
+
   test('a comment card hands its comment to Claude', async () => {
     await open()
     // with the assistant's pane put away, a card's button brings it back
@@ -256,6 +268,18 @@ test.describe('Claude in the window', () => {
     await page.keyboard.press('Enter')
     await expect(claude().last()).toContainText('You said: What is he asking for?')
     await expect(claude().last().locator('pre')).toContainText('comment: JS1.01')
+  })
+
+  test('overlapping startup requests share a single editing session', async () => {
+    await open()
+    await send('Ready')
+    await expect(claude().last()).toContainText('You said: Ready')
+    const before = claudeStarted(running).starts
+    await page.evaluate(async () => {
+      await window.api.chatNew()
+      await Promise.all([window.api.chatStart(), window.api.chatStart(), window.api.chatStart()])
+    })
+    expect(claudeStarted(running).starts).toBe(before + 1)
   })
 
   test('a turn can be stopped; a message sent meanwhile waits, and is dropped with it', async () => {
@@ -283,17 +307,23 @@ test.describe('Claude in the window', () => {
     await expect(claude().last()).toContainText('You said: still here')
   })
 
-  test('a new chat starts clean, and the last one can be gone back to', async () => {
-    await open()
+  test('a new chat keeps the original open and the paper chat can still be resumed on relaunch', async () => {
+    await open({ claude: { plan: 'Claude Max' } }, false)
     await send('remember the six libraries')
     await expect(claude().last()).toContainText('You said: remember the six libraries')
     await page.getByRole('button', { name: 'New chat' }).click()
-    await expect(page.locator('.chat-empty')).toBeVisible()
-    await expect(page.locator('.said')).toHaveCount(0)
-    await page.getByRole('button', { name: /Go on with the last chat/ }).click()
-    await expect(page.locator('.said.user')).toContainText('remember the six libraries')
-    await expect(page.locator('.chat-note', { hasText: 'The chat goes on from here.' })).toBeVisible()
-    await send('and one more thing')
+    await expect(page.locator('.private-chat .chat-empty')).toBeVisible()
+    await expect(page.locator('.private-chat .said')).toHaveCount(0)
+    await expect(page.locator('[data-chat-id="paper"] .said.user')).toContainText('remember the six libraries')
+    await quit(running)
+    running = await launch(paper, running.userData, { claude: { plan: 'Claude Max' } })
+    page = running.page
+    await expect(page.locator('.chat-tile')).toHaveCount(2, { timeout: 30_000 })
+    await expect(page.locator('.private-chat .chat-empty')).toBeVisible()
+    await expect(page.locator('[data-chat-id="paper"] .said.user')).toContainText('remember the six libraries')
+    await page.getByRole('button', { name: 'Back to paper' }).click()
+    await page.locator('[data-chat-id="paper"] textarea').fill('and one more thing')
+    await page.locator('[data-chat-id="paper"] textarea').press('Enter')
     await expect(claude().last()).toContainText('You said: and one more thing')
     expect(claudeStarted(running).resume).toMatch(/^chat/)
   })

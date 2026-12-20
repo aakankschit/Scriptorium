@@ -70,7 +70,8 @@ Details: [Journal formats](../docs/journal-formats.md#in-the-desktop-app).
 
 - Open the right-edge assistant pane (**Assistant › Show or Hide Assistant** or the spark button) to chat with Claude, ChatGPT (Codex), Gemini (Antigravity), or a local Ollama model on your own sign-in.
 - Messages automatically carry the current file, cursor line, selection, and active review comment; **Ask …**, **Fix with …**, and **Draft with …** connect comment cards and Reply rows to the assistant.
-- Choose **Ask first**, **Accept edits**, or **Auto** per assistant; every turn is undoable from the chat.
+- Choose **New chat** to work in up to four conversations together. Reopen the same paper to resume all four, including unsent messages and unapplied edits. Extra chats use private copies. Review and apply their changes file by file.
+- Choose **Ask first**, **Accept edits**, or **Auto** per assistant. Gemini Auto handles routine reads and inspection commands and asks before edits.
 
 Details: [The assistant in the window](../docs/app-assistant.md).
 

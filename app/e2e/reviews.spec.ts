@@ -9,6 +9,7 @@ test.describe('review comments beside the text', () => {
   let running: Running
   let page: Page
   const card = (id: string): Locator => page.locator(`.margin .card[data-comment="${id}"]`)
+  const bubble = (id: string) => page.getByRole('button', { name: 'Open comment ' + id, exact: true })
   const row = (id: string): Locator => page.locator('.comment-row', { hasText: id })
   const top = async (locator: Locator): Promise<number> => (await locator.boundingBox())!.y
   /** How far a card is from being level with the line the editor marks as selected. */
@@ -30,8 +31,11 @@ test.describe('review comments beside the text', () => {
     await expect(page.locator('.comment-row .comment-row-id')).toHaveText(['JS1.01', 'JS1.02', 'JS1.03'])
     await expect(page.locator('.file-row', { hasText: '_introduction.qmd' }).locator('.badge')).toHaveText('2')
     await expect(page.locator('.file-row', { hasText: '_results.qmd' }).locator('.badge')).toHaveText('1')
-    // the manuscript itself has none
-    await expect(page.locator('.margin-empty')).toHaveText('No open comments on this file.')
+    // The manuscript itself has no comments.
+    await expect(page.locator('.margin')).toHaveCount(0)
+    await expect(page.locator('.comment-rail')).toBeVisible()
+    await expect(page.locator('.comment-bubble')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Expand comments' })).toHaveCount(0)
     expect(gitStatus(paper)).toBe('')
   })
 
@@ -62,27 +66,34 @@ test.describe('review comments beside the text', () => {
     await expect(card('JS1.03')).toHaveClass(/selected/)
   })
 
-  test('putting the cursor on a commented line selects its card', async () => {
+  test('moving the cursor highlights a marker, and only activating it opens the thread', async () => {
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
-    await expect(card('JS1.03')).toBeVisible()
-    await expect(card('JS1.03')).not.toHaveClass(/selected/)
+    const marker = bubble('JS1.03')
+    await expect(marker).toBeInViewport()
+    await expect(page.locator('.margin')).toHaveCount(0)
     await page.locator('.cm-comment-line').click()
+    await expect(marker).toHaveAttribute('aria-current', 'true')
+    await expect(page.locator('.margin')).toHaveCount(0)
+    await marker.click()
     await expect(card('JS1.03')).toHaveClass(/selected/)
-    await card('JS1.03').locator('.card-close').click()
-    await expect(card('JS1.03')).not.toHaveClass(/selected/)
+    await card('JS1.03').getByRole('button', { name: 'Close comment' }).click()
+    await expect(marker).toBeInViewport()
+    await expect(marker).not.toHaveAttribute('aria-current', 'true')
+    await expect(page.locator('.margin')).toHaveCount(0)
   })
 
   test('cards follow their sentences while the text is edited, before it is saved', async () => {
     await row('JS1.01').click()
     const first = card('JS1.01')
     await expect(first.locator('.card-foot')).toContainText('line 4')
+    await expect.poll(() => offLine(first)).toBeLessThan(6)
     const before = await top(first)
     // three new lines above the sentence
     await page.locator('.cm-content').click()
     await page.keyboard.press('Meta+ArrowUp')
     await page.keyboard.type('A new first line.\n\nAnd a second.\n')
     await expect(first.locator('.card-foot')).toContainText('line 7', { timeout: 10_000 })
-    expect(await top(first)).toBeGreaterThan(before + 40)
+    await expect.poll(() => top(first)).toBeGreaterThan(before + 40)
     await expect.poll(() => offLine(first)).toBeLessThan(6)
     // nothing was saved, and the ledger was not touched
     expect(gitStatus(paper)).toBe('')
@@ -118,9 +129,11 @@ test.describe('review comments beside the text', () => {
     expect(view).toContain('Reworded, and the figure now shows it.')
 
     // All shows it again, and it can be reopened
-    await page.locator('.margin-bar .segmented button', { hasText: 'All' }).click()
+    await page.getByRole('button', { name: 'Show all comments', exact: true }).click()
+    await expect(bubble('JS1.03')).toBeInViewport()
+    await expect(page.locator('.margin')).toHaveCount(0)
+    await bubble('JS1.03').click()
     await expect(card('JS1.03').locator('.card-status')).toHaveText('applied')
-    await card('JS1.03').click()
     await card('JS1.03').locator('.chip-button', { hasText: 'Reopen' }).click()
     await expect.poll(() => ledgerEntry(paper, 'JS1.03').status).toBe('open')
     await expect(page.locator('.round-row')).toContainText('3 open')
@@ -131,6 +144,7 @@ test.describe('review comments beside the text', () => {
 
   test('comments on text that is gone are listed apart, not beside the wrong line', async () => {
     await page.locator('.file-row', { hasText: '_introduction.qmd' }).click()
+    await bubble('JS1.01').click()
     await expect(page.locator('.margin-removed')).toHaveCount(0)
     await page.locator('.margin-bar .segmented button', { hasText: 'All' }).click()
     await expect(page.locator('.margin-removed')).toContainText('Removed text (1)')
@@ -145,6 +159,7 @@ test.describe('review comments beside the text', () => {
 
   test('a change to the ledger made outside the app shows up', async () => {
     await page.locator('.file-row', { hasText: '_results.qmd' }).click()
+    await bubble('JS1.03').click()
     await expect(card('JS1.03')).toBeVisible()
     execFileSync('scriptorium', ['ledger', 'set', 'JS1.03', '--status', 'declined', '--response', 'Out of scope.'], { cwd: paper })
     await expect(page.locator('.round-row')).toContainText('2 open')
@@ -171,14 +186,17 @@ test.describe('review comments beside the text', () => {
     await expect(page.locator('.margin')).toHaveCount(0)
     await expect(page.locator('.cm-comment-line')).toHaveCount(0)
     await menu(running.app, 'toggle-margin')
-    await expect(card('JS1.01')).toBeVisible()
+    await expect(bubble('JS1.01')).toBeInViewport()
+    await expect(page.locator('.margin')).toHaveCount(0)
+    await bubble('JS1.01').click()
+    await expect(card('JS1.01')).toHaveClass(/selected/)
   })
 })
 
 test('a paper with no reviews has no comments column', async () => {
   const running = await launch(makePaper())
   await expect(running.page.locator('.status-render')).toContainText('Preview rendered', { timeout: 60_000 })
-  await expect(running.page.locator('.margin')).toHaveCount(0)
+  await expect(running.page.locator('.margin, .comment-rail, .comments-toggle')).toHaveCount(0)
   await expect(running.page.locator('.side-heading', { hasText: 'Reviews' })).toHaveCount(0)
   // and nothing to reply to: the pane beside the editor has only the paper, with the assistant in a pane of its own
   await expect(running.page.locator('.dock-tabs button')).toHaveText(['Paper'])

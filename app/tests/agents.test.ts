@@ -165,6 +165,9 @@ describe('ClaudeSession agent enforcement', () => {
     expect(editRes).toEqual({ behavior: 'deny', message: READ_ONLY_DENIAL })
     const bashRes = await opts.canUseTool!('Bash', { command: 'rm sections/_results.qmd' }, { signal: ac.signal, toolUseID: 't2', requestId: 'r2' })
     expect(bashRes).toEqual({ behavior: 'deny', message: READ_ONLY_DENIAL })
+    const read = { command: 'cat sections/_results.qmd | wc -l' }
+    const allowed = await opts.canUseTool!('Bash', read, { signal: ac.signal, toolUseID: 't3', requestId: 'r3' })
+    expect(allowed).toEqual({ behavior: 'allow', updatedInput: read })
     expect(events.some((e) => e.type === 'ask')).toBe(false)
     session.close()
   })
@@ -225,6 +228,9 @@ describe('CodexSession (ChatGPT & Ollama) agent enforcement', () => {
       expect(started.sandbox).toBe('read-only')
       expect(started.approvalPolicy).toBe('untrusted')
       expect(started.developerInstructions).toContain('Active Scriptorium Agent: Manuscript Critic')
+      events.length = 0
+      await waitTurn(events, session.send('run cat sections/_results.qmd | wc -l'))
+      expect(events.some((e) => e.type === 'delta' && e.text.includes('It ran.'))).toBe(true)
       expect(events.some((e) => e.type === 'ask')).toBe(false)
       expect(readFileSync(path.join(paper, 'sections', '_results.qmd'), 'utf8')).toContain('80%')
     } finally {

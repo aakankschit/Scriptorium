@@ -165,7 +165,7 @@ A bundle that does not compile is not written: the window says so, with the line
 
 ### Managing journals
 
-**Journals…** — at the foot of the PDF's format menu and beside the journal in Export Submission — lists every journal the backend knows (`journal.list`), with the paper's own journal first.
+Open **File › Journal Formats…** or use the journal controls in the PDF tab or Export Submission. The library lists the paper's journal first. Search by journal name, publisher, key or layout. The **export** label marks the layout used for a submission.
 
 For each journal it shows its names and publisher, where it comes from (comes with Scriptorium, you added it, or a file of the paper's), and how it is typeset on this computer or why it cannot be (missing LaTeX files or definition errors).
 
@@ -177,8 +177,10 @@ For each journal it shows its names and publisher, where it comes from (comes wi
 | *An ACS journal* | Any journal the installed `achemso` class knows, found by typing part of its name (`org lett`, `chem mater`), not its code |
 | *An RSC journal* | By its name |
 | *A Springer Nature journal* | Enter its name and choose its reference style |
-| *A definition file* | A `.toml` you wrote |
-| *A Quarto journal format* | A folder that holds the extension, or `org/name` on GitHub |
+| *Import TOML* | Select one or more journal definition files |
+| *Quarto extension* | Choose a trusted local extension folder or enter `org/name` on GitHub |
+
+A single definition imports as soon as you choose it. When you choose several, review the filenames, uncheck any you want to skip and click **Import selected**. Each file is checked separately. A failed import leaves the successful ones available. Adding a format leaves the paper's journal unchanged until you choose **Use for this paper**.
 
 - **GitHub formats (`org/name`).** Before downloading, the window says what will be fetched, from where, and with `quarto add`, and sends nothing to the backend until you press **Download and add it**.
 - **Remove…** Removes one of your own journals after a second press. A journal that comes with Scriptorium cannot be removed.

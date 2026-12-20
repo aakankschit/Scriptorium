@@ -46,7 +46,7 @@ export function refreshVersions(): void {
 
 export function resetVersions(): void {
   timelineSeq++
-  set({ remote: null, saving: null, pushing: null, timeline: [], picking: null, restoring: null, layers: null, diffing: null })
+  set({ remote: null, saving: null, pushing: null, timeline: [], timelineLoading: false, timelineError: null, timelineLimit: 80, timelineScope: 'paper', picking: null, restoring: null, layers: null, diffing: null })
 }
 
 // ---------------------------------------------------------------------------
@@ -182,22 +182,30 @@ export async function confirmPush(): Promise<void> {
 // The paper's history as one list
 // ---------------------------------------------------------------------------
 
-export async function loadTimeline(): Promise<void> {
+export async function loadTimeline(limit = get().timelineLimit): Promise<void> {
   const mine = ++timelineSeq
   const { timelineScope, active } = get()
   const path = timelineScope === 'file' ? active : null
-  const got = await api.backendTry<TimelineEntry[]>('versions.timeline', { limit: 80, ...(path ? { path } : {}) })
-  if (mine !== timelineSeq || !got.ok) return
-  set({ timeline: got.result })
+  set({ timelineLoading: true, timelineError: null })
+  try {
+    // One extra entry tells the sidebar whether another page exists.
+    const got = await api.backendTry<TimelineEntry[]>('versions.timeline', { limit: limit + 1, ...(path ? { path } : {}) })
+    if (mine !== timelineSeq) return
+    if (!got.ok) throw new Error(got.message)
+    set({ timeline: got.result, timelineLimit: limit, timelineLoading: false })
+  } catch (error) {
+    if (mine === timelineSeq) set({ timelineError: message(error), timelineLoading: false })
+  }
 }
 
 export function setHistoryOpen(open: boolean): void {
-  set({ historyOpen: open })
+  if (open === get().historyOpen) return
+  set({ historyOpen: open, timeline: [], timelineLimit: 80 })
   if (open) void loadTimeline()
 }
 
 export function setTimelineScope(scope: 'paper' | 'file'): void {
-  set({ timelineScope: scope })
+  set({ timelineScope: scope, timeline: [], timelineLimit: 80 })
   void loadTimeline()
 }
 

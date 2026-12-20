@@ -38,6 +38,8 @@ export interface ChatSetup {
   agent?: ActiveAgent
   /** A chat to go on with. */
   resume?: string
+  /** Recent messages for a provider that cannot load its saved session. */
+  history?: ChatPast[]
   emit: (event: ChatEvent) => void
   /** Ask the window to do, or tell, something for one of the `app` tools. */
   callWindow: (name: AppToolName, args: Record<string, unknown>) => Promise<unknown>

@@ -23,6 +23,7 @@ import type { ChatAnswer, ChatAsk, ChatMode, ChatModel, ChatPast, ChatPhase, Cha
 import { version } from '../../package.json'
 import { applyUnifiedDiff, clip, composePrompt, effectiveMode, paperFile, preview, readNow, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
+import { inspectionCommand } from './inspection'
 
 export interface CodexSetup extends ChatSetup {
   /** The command that starts Codex: "codex", unless the author or a test names another. */
@@ -314,6 +315,13 @@ export class CodexSession implements ChatSession {
     this.turnStarted = Date.now()
     try {
       if (!this.sessionId) await this.openThread(this.peer)
+      if (this.ended) return
+      if (this.stopping) {
+        this.stopping = false
+        this.o.emit({ type: 'result', ok: false, stopped: true, costUsd: 0, seconds: 0 })
+        this.setPhase('idle')
+        return
+      }
       const answer = await this.peer.request<{ turn: { id: string } }>('turn/start', {
         threadId: this.sessionId,
         input: [{ type: 'text', text, text_elements: [] }],
@@ -322,7 +330,9 @@ export class CodexSession implements ChatSession {
         ...(this.model ? { model: this.model } : {}),
         ...(this.effort ? { effort: this.effort } : {}),
       })
+      if (this.ended || this.phase !== 'running') return
       this.turnId = answer.turn.id
+      if (this.stopping) await this.interrupt()
     } catch (e) {
       if (this.ended) return
       // the turn did not begin: the chat is still there for another try
@@ -442,8 +452,11 @@ export class CodexSession implements ChatSession {
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         const command = typeof p.command === 'string' ? p.command : ''
-        if (readOnlyCommand(command)) return { decision: 'accept' }
-        if (this.o.agent?.access === 'read-only') return { decision: 'decline' }
+        const local = (!p.cwd || p.cwd === this.o.cwd) && !p.reason && !p.additionalPermissions && !p.networkApprovalContext
+        if (this.o.agent?.access === 'read-only') {
+          return { decision: local && inspectionCommand(this.o.cwd, command) ? 'accept' : 'decline' }
+        }
+        if (local && readOnlyCommand(command)) return { decision: 'accept' }
         const reason = typeof p.reason === 'string' ? p.reason : null
         const answer = await this.put({ kind: 'tool', tool: 'Bash', toolId: itemId, title: null, input: { command, ...(reason ? { description: reason } : {}) }, canAlways: true, edits: [] })
         return { decision: this.decision(answer) }

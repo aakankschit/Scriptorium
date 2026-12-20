@@ -19,7 +19,7 @@ const api = vi.hoisted(() => {
 vi.mock('../src/renderer/src/editor/controller', () => ({
   editor: { closeAll: vi.fn(), has: vi.fn(() => false), load: vi.fn(), show: vi.fn(), goto: vi.fn(), focus: vi.fn(), onChange: vi.fn() },
 }))
-vi.mock('../src/renderer/src/chat', () => ({ listenToChat: vi.fn(), loadChat: vi.fn(), newChat: vi.fn(), showChat: vi.fn(), toggleChat: vi.fn() }))
+vi.mock('../src/renderer/src/chat', () => ({ listenToChat: vi.fn(), loadAgents: vi.fn(), newChat: vi.fn(), showChat: vi.fn(), toggleChat: vi.fn() }))
 vi.mock('../src/renderer/src/figures', () => ({ refreshThumbs: vi.fn(), resetFigures: vi.fn(), runCellAtCursor: vi.fn() }))
 vi.mock('../src/renderer/src/formats', () => ({ listenToExport: vi.fn(), loadFormats: vi.fn(), openExport: vi.fn() }))
 vi.mock('../src/renderer/src/newPaper', () => ({ listenToNewPaper: vi.fn(), openNewPaper: vi.fn() }))

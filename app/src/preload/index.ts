@@ -1,8 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import type { ChatWorkspace } from '@shared/chatWorkspace'
 import type {
   AgentList,
   AppToolName,
   ChatAbout,
+  DraftChatConfig,
+  DraftFile,
   AssistantId,
   BackendAnswer,
   BackendStatus,
@@ -34,6 +37,9 @@ function on<Args extends unknown[]>(channel: string, listener: (...args: Args) =
 }
 
 export interface OpenedPaper {
+  workspace: ChatWorkspace | null
+  chatProblem: string | null
+  assist: ChatStatus
   info: PaperInfo
   backend: BackendStatus
   renders: RenderState[]
@@ -58,7 +64,7 @@ const api = {
   /** Ask the backend what the paper is made of again, and give back what it says. */
   refreshPaper: (): Promise<PaperInfo> => ipcRenderer.invoke('paper:refresh'),
   /** Choose a journal's definition file, or the folder of a Quarto journal format. */
-  pickJournal: (kind: 'file' | 'folder'): Promise<string | null> => ipcRenderer.invoke('journal:pick', kind),
+  pickJournal: (kind: 'file' | 'folder'): Promise<string[]> => ipcRenderer.invoke('journal:pick', kind),
   pickExportFolder: (from: string): Promise<string | null> => ipcRenderer.invoke('export:pick-folder', from),
   /** The MANIFEST.txt of a submission bundle the backend has written. */
   exportManifest: (folder: string): Promise<string> => ipcRenderer.invoke('export:manifest', folder),
@@ -99,6 +105,19 @@ const api = {
   replyView: (round: string): Promise<BackendAnswer<{ path: string }>> => ipcRenderer.invoke('reply:view', round),
   replyDiff: (round: string, rebuild = false): Promise<BackendAnswer<ReplyRound>> => ipcRenderer.invoke('reply:diff', round, rebuild),
   pickGoogleClient: (): Promise<string | null> => ipcRenderer.invoke('google:pick-client'),
+  draftSend: (config: DraftChatConfig, text: string): Promise<void> => ipcRenderer.invoke('draft:send', config, text),
+  draftStop: (id: string): Promise<void> => ipcRenderer.invoke('draft:stop', id),
+  draftAnswer: (id: string, askId: string, answer: ChatAnswer): void => ipcRenderer.send('draft:answer', id, askId, answer),
+  draftChanges: (id: string): Promise<DraftFile[]> => ipcRenderer.invoke('draft:changes', id),
+  draftApply: (id: string, change: DraftFile): Promise<void> => ipcRenderer.invoke('draft:apply', id, change),
+  draftClose: (id: string): Promise<void> => ipcRenderer.invoke('draft:close', id),
+  onDraftEvent: (fn: (id: string, event: ChatEvent) => void) => on('draft:event', fn),
+  startReview: (id: string, agent: string, prompt: string, repo: string, provider: AssistantId): Promise<void> =>
+    ipcRenderer.invoke('review:start', id, agent, prompt, repo, provider),
+  stopReview: (id: string): Promise<void> => ipcRenderer.invoke('review:stop', id),
+  onReviewEvent: (fn: (id: string, event: ChatEvent) => void) => on('review:event', fn),
+  saveWorkspace: (data: ChatWorkspace): void => ipcRenderer.send('chat:save-workspace', data),
+  onWorkspaceError: (fn: (repo: string, message: string | null) => void) => on('chat:save-error', fn),
   chatStatus: (): Promise<ChatStatus> => ipcRenderer.invoke('chat:status'),
   /** Look at assistants (all of them, if none is named) without starting a chat. What is learned arrives through `onChatStatus`. */
   chatLook: (ids?: AssistantId[]): Promise<void> => ipcRenderer.invoke('chat:look', ids),

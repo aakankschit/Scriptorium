@@ -19,6 +19,15 @@ function Icon({ children, ...props }: SVGProps<SVGSVGElement> & { children: Reac
   )
 }
 
+export const BranchIcon = () => (
+  <Icon>
+    <circle cx="4" cy="3" r="1.7" />
+    <circle cx="4" cy="13" r="1.7" />
+    <circle cx="12" cy="4" r="1.7" />
+    <path d="M4 4.7v6.6M12 5.7C12 10 4 7 4 11" />
+  </Icon>
+)
+
 export const SidebarIcon = () => (
   <Icon>
     <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2" />
@@ -43,6 +52,18 @@ export const AssistantIcon = () => (
 export const CommentIcon = () => (
   <Icon>
     <path d="M2.7 4.2a1.5 1.5 0 0 1 1.5-1.5h7.6a1.5 1.5 0 0 1 1.5 1.5v5.1a1.5 1.5 0 0 1-1.5 1.5H7.4l-3 2.4v-2.4h-.2a1.5 1.5 0 0 1-1.5-1.5z" />
+  </Icon>
+)
+
+export const FoldCommentsIcon = () => (
+  <Icon>
+    <path d="M2.5 2.5v11M12 3.5L7.5 8l4.5 4.5" />
+  </Icon>
+)
+
+export const FilterIcon = () => (
+  <Icon>
+    <path d="M2 3h12l-4.7 5.5v3.8l-2.6 1V8.5z" />
   </Icon>
 )
 

@@ -1,7 +1,7 @@
 /** The assistant in the window: choosing who it is, sending it messages, answering
  * what it asks, and doing for it what its `app` tools ask of the window. */
 
-import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, ChatEvent, ChatMode, CheckReport, ClaudeAuth, CompiledAgent, EditPreview, TurnDone } from '@shared/types'
+import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, ChatEvent, ChatMode, ChatStatus, CheckReport, ClaudeAuth, CompiledAgent, EditPreview, TurnDone } from '@shared/types'
 import { notify, openFile, requestRender, saveAll, setLayout } from './actions'
 import { editor } from './editor/controller'
 import { agentAccessLabel, currentAgent } from './lib/agents'
@@ -10,7 +10,11 @@ import { diffLines } from './lib/diff'
 import { addUser, answered, applyEvent, contextLabel, EMPTY_CHAT, withContext, withPast, type ChatContext, type ChatState } from './lib/transcript'
 import { fixChecksPrompt, stagePrompt, startWorkflowRun, type WorkflowRun } from './lib/workflow'
 import { checkTouched, checkTurnTouched, refreshHistory } from './history'
-import { loadReviews, revealComment } from './reviews'
+import { draftEvent, openDraftChat } from './draftChats'
+import { recoverChat } from './lib/chatRecovery'
+import { watchWorkspace } from './chatWorkspace'
+import { updateRun } from './reviewRuns'
+import { commentDisplay, loadReviews, navigateToComment } from './reviews'
 import { allFiles, get, set } from './store'
 import { unwrapped } from './lib/errors'
 
@@ -28,17 +32,6 @@ function chat(change: (chat: ChatState) => ChatState): void {
 // ---------------------------------------------------------------------------
 // Starting up, and who to talk to
 // ---------------------------------------------------------------------------
-
-/** A paper was opened: no chat yet, and what the main process knows (who can be talked to, a chat to go back to). */
-export async function loadChat(): Promise<void> {
-  set({ chat: EMPTY_CHAT, chatQueue: [], chatDraft: '', chatComment: null, chatSettingsOpen: false, agentsDialogOpen: false, proposal: null, turnChecks: {}, workflow: null })
-  try {
-    set({ assist: await api.chatStatus() })
-  } catch {
-    set({ assist: null })
-  }
-  void loadAgents()
-}
 
 /** Load the writing agents and rulesets available for the open paper. */
 export async function loadAgents(): Promise<void> {
@@ -133,7 +126,16 @@ function canChat(): boolean {
 /** Listen to the main process for the chat's events and for the assistant's calls on the window. */
 export function listenToChat(): (() => void)[] {
   return [
+    watchWorkspace(),
+    api.onWorkspaceError((repo, problem) => {
+      if (get().info?.repo === repo) set({ chatSaveProblem: problem })
+    }),
     api.onChatEvent(onEvent),
+    api.onDraftEvent((id, event) => {
+      draftEvent(id, event)
+      if (event.type === 'turn') afterPaperChange(event.turn)
+    }),
+    api.onReviewEvent(updateRun),
     // who is signed in, which models there are: learned as assistants are looked at and started
     api.onChatStatus((assist) => set({ assist })),
     api.onChatTool((id, name, args) => void onTool(id, name, args)),
@@ -148,6 +150,8 @@ export function listenToChat(): (() => void)[] {
  * and which models there are. Nothing is sent to anyone by this. */
 export function warmChat(): void {
   if (get().chat.phase !== 'off' || !canChat()) return
+  // Opening the paper restores local history. Reconnect on the next message.
+  if (get().chat.items.some((item) => item.kind === 'user')) return
   // one that already failed to start is not tried again behind the author's back: "Check again" does that
   if (get().chat.items.some((item) => item.kind === 'note' && item.tone === 'error')) return
   api.chatStart().catch((e) => chat((c) => applyEvent(c, { type: 'phase', phase: 'off', error: message(e) })))
@@ -176,9 +180,18 @@ export function lookAround(): void {
   warmChat()
 }
 
+function signedIn(assist: ChatStatus): void {
+  if (assist.current !== 'claude') return set({ assist })
+  const { chat, chatDraft } = get()
+  const restored = chat.items.some((i) => i.kind === 'user')
+    ? recoverChat(chat, chatDraft)
+    : { chat: EMPTY_CHAT, input: chatDraft }
+  set({ assist, chat: restored.chat, chatDraft: restored.input, chatQueue: [] })
+}
+
 export async function setClaudeAuth(auth: ClaudeAuth): Promise<void> {
   if (get().assist?.claudeAuth === auth) return
-  set({ assist: await api.chatClaudeAuth(auth), chat: EMPTY_CHAT, chatQueue: [] })
+  signedIn(await api.chatClaudeAuth(auth))
   warmChat()
 }
 
@@ -239,7 +252,10 @@ function endProposal(askId?: string): void {
 export function reviewProposal(askId: string, index = 0): void {
   const item = get().chat.items.find((x) => x.kind === 'ask' && x.id === askId)
   const edit = item?.kind === 'ask' && item.state === 'waiting' && item.ask.kind === 'tool' ? item.ask.edits[index] : undefined
-  if (edit) void showProposal(askId, edit)
+  if (edit && item?.kind === 'ask' && item.ask.kind === 'tool' && item.ask.canOnce !== false) {
+    showChat()
+    void showProposal(askId, edit)
+  }
 }
 
 export function hideProposal(): void {
@@ -248,7 +264,10 @@ export function hideProposal(): void {
 
 /** Show a file the assistant changed without asking, if it is one of the paper's sources. */
 export function openEdited(edit: EditPreview): void {
-  if (allFiles(get().info).includes(edit.path)) void openFile(edit.path)
+  if (allFiles(get().info).includes(edit.path)) {
+    showChat()
+    void openFile(edit.path)
+  }
 }
 
 async function runTurnChecks(turn: TurnDone): Promise<void> {
@@ -351,16 +370,20 @@ export function clearWorkflow(): void {
   }
 }
 
+function afterPaperChange(turn: TurnDone): void {
+  void loadReviews()
+  void refreshHistory()
+  void checkTurnTouched(turn)
+  void runTurnChecks(turn)
+}
+
 function onEvent(event: ChatEvent): void {
   // Closing a previous stage's session between workflow stages emits phase: 'off'; keep the workflow moving cleanly.
   if (workflowSwitching && event.type === 'phase' && event.phase === 'off') return
   chat((c) => applyEvent(c, event))
   if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.edits.length) void checkTouched('ask' + event.id, event.ask.edits, turnComment)
   if (event.type === 'turn') {
-    void loadReviews() // what the turn changed for its comment is in the ledger now
-    void refreshHistory()
-    void checkTurnTouched(event.turn)
-    void runTurnChecks(event.turn)
+    afterPaperChange(event.turn)
     const wf = get().workflow
     if (wf && wf.status === 'running') {
       const qmds = event.turn.files.filter((f) => f.state !== 'deleted' && f.path.endsWith('.qmd')).map((f) => f.path)
@@ -370,7 +393,7 @@ function onEvent(event: ChatEvent): void {
       }
     }
   }
-  if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.edits[0]) void showProposal('ask' + event.id, event.ask.edits[0])
+  if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.canOnce !== false && event.ask.edits[0]) void showProposal('ask' + event.id, event.ask.edits[0])
   if (event.type === 'ask-closed') endProposal('ask' + event.id)
   if (event.type === 'result' || (event.type === 'phase' && event.phase === 'off')) endProposal()
   if (event.type === 'result') {
@@ -421,7 +444,8 @@ export function currentContext(): ChatContext {
 export async function sendChat(text: string, context: ChatContext | null = currentContext(), forComment: string | null = get().chatComment): Promise<void> {
   const clean = text.trim()
   if (!clean) return
-  showChat()
+  if (get().applyingDraft) return notify('Wait for the draft change to finish applying.', 'info')
+  if (get().chatView !== 'all' || get().runsOpen || !get().layout.chatOpen) showChat()
   if (!canChat()) {
     // not set up yet: the pane says what is missing, and for Claude on a key the box to give one opens
     const status = get().assist
@@ -444,7 +468,8 @@ export async function sendChat(text: string, context: ChatContext | null = curre
   }
   const busy = c.phase === 'running' || c.phase === 'starting' || chatQueue.length > 0
   const full = withContext(clean, context)
-  chat((x) => addUser(x, clean, context ? contextLabel(context) : null, busy))
+  // The paper checkpoint may still be pending while other chats finish.
+  chat((x) => addUser(busy ? x : { ...x, phase: 'running' }, clean, context ? contextLabel(context) : null, busy))
   set({ chatComment: null })
   const about: ChatAbout = { comment: forComment, prompt: clean }
   if (busy) set((s) => ({ chatQueue: [...s.chatQueue, { text: full, about }] }))
@@ -484,13 +509,8 @@ export function stopChat(): void {
   void api.chatStop()
 }
 
-export async function newChat(): Promise<void> {
-  const wf = get().workflow
-  await api.chatNew()
-  set({ chat: EMPTY_CHAT, chatQueue: [], turnChecks: {}, workflow: null })
-  if (wf && (get().assist?.agent ?? 'general') !== wf.agentKey) {
-    void api.chatChooseAgent(wf.agentKey).then((assist) => set({ assist })).catch(() => {})
-  }
+export function newChat(): void {
+  openDraftChat()
 }
 
 /** Go on with the last chat about this paper, with what was said in it shown above. */
@@ -517,7 +537,7 @@ export function answerAsk(itemId: string, answer: ChatAnswer, said: string | nul
 /** Keep an API key, and have Claude sign in with it. Returns what was wrong with it, or null. */
 export async function saveKey(key: string): Promise<string | null> {
   try {
-    set({ assist: await api.chatSetKey(key), chat: EMPTY_CHAT, chatQueue: [] })
+    signedIn(await api.chatSetKey(key))
     return null
   } catch (e) {
     return message(e)
@@ -525,7 +545,7 @@ export async function saveKey(key: string): Promise<string | null> {
 }
 
 export async function removeKey(): Promise<void> {
-  set({ assist: await api.chatClearKey(), chat: EMPTY_CHAT, chatQueue: [] })
+  signedIn(await api.chatClearKey())
 }
 
 // ---------------------------------------------------------------------------
@@ -534,6 +554,8 @@ export async function removeKey(): Promise<void> {
 
 /** Bring the assistant's pane into view. It sits beside the paper and the reply, so neither is covered. */
 export function showChat(): void {
+  if (commentDisplay(get(), window.innerWidth) === 'drawer') set({ commentReveal: false })
+  set({ runsOpen: false, chatView: 'paper' })
   if (!get().layout.chatOpen) setLayout({ chatOpen: true })
 }
 
@@ -605,7 +627,7 @@ async function runTool(name: AppToolName, args: Record<string, unknown>): Promis
     case 'show_comment': {
       const id = String(args.id ?? '')
       if (!s.comments.some((c) => c.id === id)) throw new Error(`There is no review comment ${id} in this paper's ledger.`)
-      await revealComment(id)
+      await navigateToComment(id)
       return `Comment ${id} is selected, and the editor is at its sentence.`
     }
     case 'refresh_preview':

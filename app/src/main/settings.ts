@@ -47,7 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   layout: {
     sidebarWidth: 220,
     dockWidth: 440,
-    marginWidth: 260,
+    marginWidth: 280,
     chatWidth: 340,
     sidebarOpen: true,
     dockOpen: true,

@@ -26,16 +26,20 @@ import type {
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
+import { inspectionCommand } from './inspection'
 import { MODE_TITLES } from '@shared/modes'
 import type { AppToolName, ChatAnswer, ChatAsk, ChatBlock, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
 import { version } from '../../package.json'
-import { clip, composePrompt, effectiveMode, preview, READ_ONLY_DENIAL, readNow, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup } from './assistant'
+import { clip, composePrompt, effectiveMode, preview, READ_ONLY_DENIAL, readNow, withoutContext, type ChatSession, type ChatSetup } from './assistant'
 
 /** The parts of the SDK used here. A test gives its own `query`. */
 export type Sdk = Pick<typeof import('@anthropic-ai/claude-agent-sdk'), 'query' | 'createSdkMcpServer' | 'tool' | 'getSessionMessages'>
 
 export interface ClaudeSetup extends ChatSetup {
   sdk: Sdk
+  /** A background review needs only file inspection, with no editor or project tools. */
+  review?: boolean
+  privateDraft?: boolean
   /** The author's API key, to run on that; null to run on the sign-in Claude Code has on this computer. */
   apiKey: string | null
   /** Claude Code's executable, where the SDK cannot find its own (inside the packaged app). */
@@ -205,6 +209,9 @@ export class ClaudeSession implements ChatSession {
   private ended = false
   /** The author stopped the turn under way: however it ends, that is not a failure. */
   private stopping = false
+  // The SDK can announce a session while warming up. Preserve the previous
+  // resumable chat until this one has received an actual message.
+  private sentMessage = false
   /** The mode Claude's process was last put in. */
   private modeSent: ChatMode | null = null
   /** A mode the process did not take up, said once. */
@@ -230,16 +237,27 @@ export class ClaudeSession implements ChatSession {
       // the mode chosen in the window, capped by the active agent's access ceiling
       permissionMode: claudeMode((this.modeSent = this.modeNow())),
       canUseTool: this.ask,
-      allowedTools: ['mcp__app__*', ...READ_ONLY],
+      ...(o.review ? {
+        tools: ['Read', 'Grep', 'Glob'],
+        allowedTools: ['Read', 'Grep', 'Glob'],
+        strictMcpConfig: true,
+        settingSources: [],
+      } : o.privateDraft ? {
+        allowedTools: READ_ONLY,
+        strictMcpConfig: true,
+        settingSources: [],
+      } : {
+        allowedTools: ['mcp__app__*', ...READ_ONLY],
+        settingSources: ['user', 'project', 'local'],
+        mcpServers: { app: this.appTools() },
+      }),
       ...(readOnly ? { disallowedTools: ['Edit', 'Write', 'NotebookEdit'] } : {}),
       includePartialMessages: true,
-      settingSources: ['user', 'project', 'local'],
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: composePrompt(true, o.agent) },
-      mcpServers: { app: this.appTools() },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: composePrompt(!o.review && !o.privateDraft, o.agent) },
       stderr: (data) => (this.stderrTail = (this.stderrTail + data).slice(-3000)),
       ...(o.resume ? { resume: o.resume } : {}),
       ...(o.executable ? { pathToClaudeCodeExecutable: o.executable } : {}),
-      ...(o.plugin ? { plugins: [{ type: 'local' as const, path: o.plugin }] } : {}),
+      ...(!o.review && !o.privateDraft && o.plugin ? { plugins: [{ type: 'local' as const, path: o.plugin }] } : {}),
     }
     try {
       this.q = o.sdk.query({ prompt: this.inbox, options })
@@ -312,6 +330,14 @@ export class ClaudeSession implements ChatSession {
     // the mode may have been changed since the last message, or the model may be one that cannot do the mode chosen
     await this.modeChanged()
     if (this.ended) return
+    if (this.stopping) {
+      this.stopping = false
+      this.o.emit({ type: 'result', ok: false, stopped: true, costUsd: 0, seconds: 0 })
+      this.setPhase('idle')
+      return
+    }
+    if (!this.sentMessage && this.sessionId) this.o.onSession(this.sessionId)
+    this.sentMessage = true
     this.inbox.push(text)
   }
 
@@ -433,7 +459,7 @@ export class ClaudeSession implements ChatSession {
           return
         }
         this.sessionId = m.session_id
-        this.o.onSession(m.session_id)
+        if (this.sentMessage) this.o.onSession(m.session_id)
         emit({ type: 'init', sessionId: m.session_id, model: m.model, skills: m.skills ?? [], plugins: (m.plugins ?? []).map((p) => p.name) })
         this.heard(m.permissionMode)
         return
@@ -489,8 +515,10 @@ export class ClaudeSession implements ChatSession {
   private ask: CanUseTool = async (tool, input, options): Promise<PermissionResult> => {
     if (this.o.agent?.access === 'read-only') {
       const mutatesFile = tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit'
-      const mutatesShell = tool === 'Bash' && !readOnlyCommand(typeof input.command === 'string' ? input.command : '')
-      if (mutatesFile || mutatesShell) return { behavior: 'deny', message: READ_ONLY_DENIAL }
+      if (tool === 'Bash' && !options.blockedPath && typeof input.command === 'string' &&
+          Object.keys(input).every((key) => ['command', 'description', 'timeout'].includes(key)) &&
+          inspectionCommand(this.o.cwd, input.command)) return { behavior: 'allow', updatedInput: input }
+      if (mutatesFile || tool === 'Bash') return { behavior: 'deny', message: READ_ONLY_DENIAL }
     }
     const id = String(++this.askSeq)
     const ask: ChatAsk =
@@ -557,7 +585,7 @@ export class ClaudeSession implements ChatSession {
         ),
         tool(
           'show_comment',
-          'Select a review comment by its ID (e.g. JD2.42): its card opens beside the text and the editor goes to the sentence it is about.',
+          'Select a review comment by its ID (e.g. JD2.42). The editor goes to its sentence and highlights the marker. The author can click it to open the thread.',
           { id: z.string().describe('The comment ID, as the ledger has it') },
           call('show_comment'),
         ),

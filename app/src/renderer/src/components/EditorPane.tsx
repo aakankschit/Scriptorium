@@ -106,7 +106,7 @@ export function EditorPane() {
     let last = ''
     const stop = editor.onCursor((info) => {
       set({ cursor: { line: info.line, column: info.column } })
-      // arriving on a line a comment is about selects that comment
+      // Highlight the marker under the cursor while comments are minimized.
       const here = info.path + ':' + info.line
       if (here !== last) selectAtLine(info.path, info.line)
       last = here

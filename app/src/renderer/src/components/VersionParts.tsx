@@ -2,8 +2,8 @@
  * putting the whole paper back, and a passage's layers. */
 
 import { useEffect, useState } from 'react'
-import type { HistoryFile, Layer, TimelineEntry } from '@shared/types'
-import { compareWith } from '../history'
+import type { EditPreview, HistoryFile, Layer, TimelineEntry } from '@shared/types'
+import { compareWith, refreshHistory, showChanges } from '../history'
 import { shortcut, terminalName } from '../lib/platform'
 import { revealComment } from '../reviews'
 import { set, useStore } from '../store'
@@ -30,12 +30,13 @@ import {
   pickTarget,
   planRestorePaper,
   putBackLayer,
-  setHistoryOpen,
+  loadTimeline,
   setTimelineScope,
 } from '../versions'
 import { since, slug, when } from '../lib/versionText'
+import { EditDiff } from './EditDiff'
 import { useDialogFocus } from './dialogFocus'
-import { ChevronIcon, CloseIcon } from './icons'
+import { BranchIcon, ChevronIcon, CloseIcon, RefreshIcon } from './icons'
 
 /** One empty list, so that a selector gives the same answer when nothing has changed. */
 const NO_FILES: HistoryFile[] = []
@@ -329,7 +330,7 @@ export function ComparePicker() {
           <section key={g.kind}>
             <div className="field-label">{g.title}</div>
             {rows.map((t) => (
-              <button key={t.kind + t.rev} className="pick-row" onClick={() => void pickTarget(t)}>
+              <button key={t.kind + t.rev} className="pick-row version-target" onClick={() => void pickTarget(t)}>
                 {t.label}
               </button>
             ))}
@@ -408,24 +409,60 @@ function kindLabel(e: TimelineEntry): string {
   return 'Checkpoint'
 }
 
+/** This comparison has two fixed endpoints. Later edits to the draft do not appear here. */
+function EntryDiff({ e, path, close }: { e: TimelineEntry; path: string; close: () => void }) {
+  const [edit, setEdit] = useState<EditPreview | null>(null)
+  const [error, setError] = useState('')
+  const from = e.kind === 'turn' ? e.before : e.parent
+  useEffect(() => {
+    let cancelled = false
+    const read = async (rev: string): Promise<string | null> => {
+      const answer = await window.api.backendTry<{ text: string | null }>('history.text', { rev, path })
+      if (!answer.ok) throw new Error(answer.message)
+      const text = answer.result.text
+      if (text && (text.length > 400_000 || text.includes('\0'))) throw new Error('This file is too large or contains binary data.')
+      return text
+    }
+    Promise.all([from ? read(from) : null, read(e.rev)]).then(([before, after]) => {
+      if (!cancelled) setEdit({ before: before ?? '', after: after ?? '', path, created: before === null })
+    }).catch((err) => { if (!cancelled) setError(err.message) })
+    return () => { cancelled = true }
+  }, [from, e.rev, path])
+  return (
+    <Dialog label="Changes in this entry" title={e.kind === 'turn' ? 'Changes in this turn' : 'Changes in this version'} close={close} wide
+      foot={<><span className="spacer" /><button className="button primary" onClick={close}>Done</button></>}>
+      <strong>{e.title}</strong>
+      <p className="np-hint">{e.kind === 'turn' ? 'Before and after this turn' : from ? `${from.slice(0, 7)} → ${e.short}` : 'First version'} · {when(e.time)}</p>
+      {error ? <p className="version-error" role="alert">{error}</p> : edit ? <EditDiff edit={edit} /> : <p role="status">Loading changes…</p>}
+    </Dialog>
+  )
+}
+
 function EntryRow({ e, open, toggle }: { e: TimelineEntry; open: boolean; toggle: () => void }) {
   const active = useStore((s) => s.active)
   const diffing = useStore((s) => s.diffing)
   const [naming, setNaming] = useState<string | null>(null)
+  const head = useStore((s) => e.kind === 'version' && s.history?.head?.sha === e.rev)
+  const [view, setView] = useState<string | null>(null)
+  const canDiff = e.kind === 'version' ? e.parent !== undefined : !!e.before
   const label = entryLabel(e)
   const tags = (e.tags ?? []).map((t) => t.replace(/^version\//, '').replace(/^sent\//, 'sent '))
   const fileThen = active && (e.kind !== 'turn' || e.files.includes(active)) ? active : null
   return (
     <div className="hist-entry" data-kind={e.kind} data-open={open || undefined}>
       <button className="hist-entry-row" onClick={toggle} aria-expanded={open} title={e.title}>
-        <span className="hist-kind">{kindLabel(e)}</span>
         <span className="hist-title">
           {e.kind === 'send' ? e.title : e.title || '(no title)'}
           {e.comment ? <span className="hist-for"> · for {e.comment}</span> : null}
         </span>
-        <span className="hist-when">{since(e.time)}</span>
+        <span className="hist-caption">
+          {head ? <b className="hist-head" title="Current version">HEAD</b> : <span className="hist-kind">{kindLabel(e)}</span>}
+          {e.short && <code>{e.short}</code>}
+          <span title={when(e.time)}>{since(e.time)}</span>
+        </span>
+        <span className="hist-chevron"><ChevronIcon open={open} /></span>
       </button>
-      {(tags.length > 0 || e.pushed === false) && !open && (
+      {(tags.length > 0 || e.pushed === false) && (
         <div className="hist-tags">
           {tags.map((t) => (
             <span key={t} className="hist-tag">
@@ -439,20 +476,21 @@ function EntryRow({ e, open, toggle }: { e: TimelineEntry; open: boolean; toggle
         <div className="hist-entry-body">
           <div className="hist-meta">
             {when(e.time)}
-            {e.short ? ` · ${e.short}` : ''}
             {e.author ? ` · ${e.author}` : ''}
-            {tags.length ? ` · ${tags.join(', ')}` : ''}
-            {e.pushed === false ? ' · not pushed' : ''}
+            {e.pushed === true ? ' · pushed' : ''}
           </div>
           {e.files.length > 0 && (
-            <div className="hist-files" title={e.files.join('\n')}>
-              {e.files.length <= 4 ? e.files.join(', ') : `${e.files.slice(0, 3).join(', ')} and ${e.files.length - 3} more`}
+            <div className="hist-files">
+              {e.files.map((path) => canDiff && /\.(qmd|md|tex|txt|bib|ya?ml|toml|py|r|json|csv|css|lua|sty|cls|html)$/i.test(path)
+                ? <button key={path} className="link" title="View changes in this entry" onClick={() => setView(path)}>{path}</button>
+                : <div key={path}>{path}</div>)}
             </div>
           )}
+          {view && <EntryDiff e={e} path={view} close={() => setView(null)} />}
           <div className="hist-actions">
             {e.kind !== 'restore' && (
-              <button className="chip-button" title={`Show the open files against ${e.kind === 'turn' ? 'how they were before this turn' : label}`} onClick={() => void compareEntry(e)}>
-                Compare
+              <button className="chip-button compare-draft" title={`Show the open files against ${e.kind === 'turn' ? 'how they were before this turn' : label}`} onClick={() => void compareEntry(e)}>
+                {e.kind === 'turn' ? 'Compare draft to before turn' : 'Compare with draft'}
               </button>
             )}
             {e.kind === 'restore' && (
@@ -509,56 +547,72 @@ function EntryRow({ e, open, toggle }: { e: TimelineEntry; open: boolean; toggle
 }
 
 export function HistorySection() {
-  const open = useStore((s) => s.historyOpen)
-  const ok = useStore((s) => s.history?.ok)
-  const why = useStore((s) => s.history?.why)
+  const history = useStore((s) => s.history)
+  const remote = useStore((s) => s.remote)
   const timeline = useStore((s) => s.timeline)
+  const loading = useStore((s) => s.timelineLoading)
+  const error = useStore((s) => s.timelineError)
+  const limit = useStore((s) => s.timelineLimit)
   const scope = useStore((s) => s.timelineScope)
   const active = useStore((s) => s.active)
   const platform = useStore((s) => s.platform)
   const [picked, setPicked] = useState<string | null>(null)
-  const [more, setMore] = useState(false)
+  const [query, setQuery] = useState('')
+  const [kind, setKind] = useState('')
   useEffect(() => {
-    if (open && scope === 'file') setTimelineScope('file')
+    if (scope === 'file') setTimelineScope(active ? 'file' : 'paper')
   }, [active]) // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = more ? timeline : timeline.slice(0, 15)
+  const shown = timeline.slice(0, limit).filter((e) => (!kind || kind === e.kind) &&
+    [e.title, e.rev, e.author, e.assistant, e.comment, ...e.files, ...(e.tags ?? [])].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  const changed = history?.changed.length ?? 0
+  const ahead = remote?.ahead ?? remote?.unpushed.length ?? 0
+  const sync = !remote?.ok ? null : !remote.remote ? 'Local only' : [
+    ahead && `${ahead} ahead`, remote.behind && `${remote.behind} behind`,
+  ].filter(Boolean).join(' · ') || (remote.upstream ? 'Up to date' : 'No upstream')
   return (
-    <section className="side-section history-section" aria-label="History">
-      <button className="side-heading" onClick={() => setHistoryOpen(!open)} aria-expanded={open}>
-        <ChevronIcon open={open} />
-        History
-      </button>
-      {open && (
-        <div className="side-body">
-          {!ok && <div className="side-empty">{why ?? 'History is not available for this paper.'}</div>}
-          {ok && (
-            <>
-              <div className="hist-scope" role="group" aria-label="Show the history of">
-                <button className="chip-button" aria-pressed={scope === 'paper'} onClick={() => setTimelineScope('paper')}>
-                  Paper
-                </button>
-                <button className="chip-button" aria-pressed={scope === 'file'} disabled={!active} onClick={() => setTimelineScope('file')} title={active ?? ''}>
-                  This file
-                </button>
-                <span className="spacer" />
-                <button className="chip-button" title={`Save a version (${shortcut('saveVersion', platform)})`} onClick={() => void openSave()}>
-                  Save…
-                </button>
-              </div>
-              <button className="chip-button" onClick={() => set({ sendView: 'send', sendTo: null })}>Send a Version…</button>
-              {!timeline.length && <div className="side-empty">{scope === 'file' ? 'Nothing in the history has changed this file.' : 'No history yet.'}</div>}
-              {shown.map((e) => {
-                const key = e.kind + e.rev + e.time
-                return <EntryRow key={key} e={e} open={picked === key} toggle={() => setPicked(picked === key ? null : key)} />
-              })}
-              {timeline.length > 15 && (
-                <button className="link hist-more" onClick={() => setMore(!more)}>
-                  {more ? 'Show fewer' : `Show ${timeline.length - 15} more`}
-                </button>
-              )}
-            </>
-          )}
-        </div>
+    <section className="history-section" aria-label="History">
+      {!history?.ok ? <div className="side-empty">{history?.why ?? 'History is not available for this paper.'}</div> : (
+        <>
+          <div className="hist-controls">
+            <div className="hist-branch">
+              <BranchIcon /><strong title={history.branch ?? ''}>{history.branch ?? (history.head ? 'Detached HEAD' : 'No commits yet')}</strong>
+              <button className="icon-button" aria-label="Refresh history" disabled={loading} onClick={() => void refreshHistory()}><RefreshIcon /></button>
+            </div>
+            <div className="hist-summary">
+              <button className="link" onClick={() => showChanges(true)}>{changed ? count(changed, 'file') + ' changed' : 'No changes'}</button>
+              {sync && <button className="hist-sync" title="Based on local Git data. Open push status to check the remote." onClick={() => void openPush()}>{sync}</button>}
+            </div>
+            <div className="hist-scope" role="group" aria-label="Show the history of">
+              <button className="chip-button" aria-pressed={scope === 'paper'} onClick={() => setTimelineScope('paper')}>Paper</button>
+              <button className="chip-button" aria-pressed={scope === 'file'} disabled={!active} onClick={() => setTimelineScope('file')} title={active ?? ''}>This file</button>
+            </div>
+            {scope === 'file' && <div className="hist-path" title={active ?? ''}>{active}</div>}
+            <input type="search" className="np-input" aria-label="Search history" placeholder="Search history" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <select className="np-input" aria-label="History type" value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">All activity</option>
+              <option value="version">Saved versions</option>
+              <option value="turn">Agent edits</option>
+              <option value="send">Sent to coauthors</option>
+              <option value="restore">Recovery checkpoints</option>
+            </select>
+          </div>
+          <div className="side-body hist-list" aria-busy={loading}>
+            {error && <div className="side-empty" role="alert">{error} <button className="link" onClick={() => void loadTimeline()}>Retry</button></div>}
+            {!shown.length && !loading && !error && <div className="side-empty" role="status">
+              {kind || query ? 'No matches in the loaded history.' : scope === 'file' ? 'No changes recorded for this file.' : 'No history yet.'}
+            </div>}
+            {shown.map((e) => {
+              const key = e.kind + e.rev + e.time + (e.id ?? '')
+              return <EntryRow key={key} e={e} open={picked === key} toggle={() => setPicked(picked === key ? null : key)} />
+            })}
+            {loading && <div className="side-empty" role="status">Loading history…</div>}
+            {!loading && timeline.length > limit && <button className="link hist-more" onClick={() => void loadTimeline(limit + 80)}>Load older activity</button>}
+          </div>
+          <div className="hist-footer">
+            <button className="chip-button" title={`Save a version (${shortcut('saveVersion', platform)})`} onClick={() => void openSave()}>Save…</button>
+            <button className="chip-button" onClick={() => set({ sendView: 'send', sendTo: null })}>Send a Version…</button>
+          </div>
+        </>
       )}
     </section>
   )

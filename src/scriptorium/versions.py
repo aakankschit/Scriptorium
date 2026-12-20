@@ -419,7 +419,7 @@ def _version_entries(repo: Path, limit: int, want: str | None) -> list[dict]:
     up = _upstream(repo, _branch(repo))
     unpushed = set(H.git(repo, "rev-list", head, "--not", f"refs/remotes/{up}", "--").split()) if up else set()
     return [{"kind": "version", "rev": f[0], "time": H._iso(int(f[2])), "title": f[5], "files": files.get(f[0], []),
-             "short": f[1], "author": f[3], "tags": tags.get(f[0], []),
+             "short": f[1], "author": f[3], "tags": tags.get(f[0], []), "parent": (f[4].split() or [None])[0],
              "pushed": (f[0] not in unpushed) if up else None} for f in rows]
 
 

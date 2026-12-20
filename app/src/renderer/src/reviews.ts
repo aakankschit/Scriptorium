@@ -2,11 +2,12 @@
  * as the text changes, and recording what was done about each. */
 
 import type { CommentPlace, ReviewComment, ReviewRound } from '@shared/types'
-import { notify, openFile, saveAll } from './actions'
+import { notify, openFile, rememberPaper, saveAll, setLayout } from './actions'
 import { editor } from './editor/controller'
 import { commentsIn } from './lib/comments'
+import { commentMode } from './lib/commentRail'
 import { loadReply } from './reply'
-import { get, passesFilter, placeOf, set, type CommentFilter } from './store'
+import { get, passesFilter, placeOf, set, type AppState, type CommentFilter } from './store'
 import { unwrapped } from './lib/errors'
 
 const api = window.api
@@ -84,33 +85,67 @@ async function relocate(): Promise<void> {
 // Acting on a comment
 // ---------------------------------------------------------------------------
 
+export function commentDisplay(s: AppState, width: number) {
+  return commentMode(s.layout, width, s.commentReveal)
+}
+
+export function minimizeComments(): void {
+  set({ commentReveal: false })
+  requestAnimationFrame(() => {
+    if (document.activeElement === document.body) {
+      const rail = document.querySelector('.comment-rail')
+      const target = rail?.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? rail?.querySelector('button')
+      target?.focus({ preventScroll: true })
+    }
+  })
+}
+
+/** The title button and View shortcut control the markers, never a particular thread. */
+export function toggleComments(): void {
+  const s = get()
+  if (!s.rounds.length) return
+  const grid = s.layout.chatOpen && s.chatView === 'all' && !s.runsOpen
+  set({ commentReveal: false, chatView: grid ? 'paper' : s.chatView })
+  setLayout({ marginOpen: grid || !s.layout.marginOpen })
+}
+
 export function setCommentFilter(change: Partial<CommentFilter>): void {
   set((s) => ({ commentFilter: { ...s.commentFilter, ...change } }))
+  rememberPaper()
 }
 
-export function selectComment(id: string | null): void {
-  if (get().selectedComment !== id) set({ selectedComment: id })
-}
-
-/** The cursor is on a line: if a comment is about it, that comment is the selected one. */
+/** Cursor movement highlights a marker without opening or changing a thread. */
 export function selectAtLine(path: string, line: number): void {
-  const here = commentsIn(get(), path).find((p) => p.place.line === line)
-  if (here) selectComment(here.comment.id)
+  const state = get()
+  if (state.commentReveal) return
+  const here = commentsIn(state, path).find((p) => p.place.line === line)
+  if (here && here.comment.id !== state.selectedComment) set({ selectedComment: here.comment.id })
 }
 
-/** Select a comment and bring its sentence into view, in whichever file it is. */
-export async function revealComment(id: string): Promise<void> {
+/** Only a user activating a comment opens its panel. */
+export function revealComment(id: string): Promise<void> {
+  return navigateToComment(id, true)
+}
+
+/** Imports and assistant navigation point to the sentence with the panel minimized. */
+export async function navigateToComment(id: string, expand = false): Promise<void> {
   const state = get()
   const comment = state.comments.find((c) => c.id === id)
   if (!comment) return
   // a comment the filter hides is shown by widening the filter, not left invisible
   if (!passesFilter(comment, state.commentFilter)) set({ commentFilter: { round: null, status: 'all' } })
-  if (!state.layout.marginOpen) set((s) => ({ layout: { ...s.layout, marginOpen: true } }))
-  set({ selectedComment: id })
-  const place = placeOf(get(), comment)
-  if (place && place.state !== 'gone') await openFile(place.file, place.line)
-  else if (comment.anchor && comment.anchor.file in get().texts) await openFile(comment.anchor.file)
-  else if (!get().active) await openFile(get().info?.documents[0]?.path ?? '') // its file is gone: any file lists it
+  const place = placeOf(state, comment)
+  if (place && place.state !== 'gone') {
+    // Re-opening the active file would dismiss a pending assistant edit preview.
+    if (place.file === state.active) editor.goto(place.line)
+    else await openFile(place.file, place.line)
+  } else if (comment.anchor && comment.anchor.file in state.texts) {
+    if (comment.anchor.file !== state.active) await openFile(comment.anchor.file)
+  } else if (!get().active) await openFile(get().info?.documents[0]?.path ?? '') // its file is gone: any file lists it
+  if (get().info?.repo !== state.info?.repo) return
+  // Cursor changes may pick the first of several comments on one line.
+  set({ selectedComment: id, commentReveal: expand })
+  if (!get().layout.marginOpen) setLayout({ marginOpen: true })
 }
 
 /** Record a status or a response in the ledger. */
@@ -129,10 +164,21 @@ export function applyChosen(rest: 'keep' | 'dismiss' = 'keep'): Promise<void> {
 }
 
 async function writeComment(id: string, change: { status?: string; response?: string }): Promise<void> {
+  const repo = get().info?.repo
   try {
     const updated = await api.backendCall<ReviewComment>('ledger.set', { id, ...change })
-    set((s) => ({ comments: s.comments.map((c) => (c.id === id ? updated : c)) }))
-    set({ rounds: await api.backendCall<ReviewRound[]>('ledger.rounds') })
+    if (get().info?.repo !== repo) return
+    set((s) => {
+      let responseDrafts = s.responseDrafts
+      if (change.response !== undefined && responseDrafts[id]?.trim() === change.response) {
+        responseDrafts = { ...responseDrafts }
+        delete responseDrafts[id]
+      }
+      return { responseDrafts, comments: s.comments.map((c) => (c.id === id ? updated : c)) }
+    })
+    const rounds = await api.backendCall<ReviewRound[]>('ledger.rounds')
+    if (get().info?.repo !== repo) return
+    set({ rounds })
     refreshHistorySoon(0)
   } catch (e) {
     notify(`Could not update ${id}: ${message(e)}`)

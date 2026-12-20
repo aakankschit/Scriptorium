@@ -2,31 +2,9 @@
  * used, and what it asked the author. Events from the main process are folded
  * into it one at a time. */
 
-import type { ChatAsk, ChatEvent, ChatPast, ChatPhase, EditPreview, TurnDone } from '@shared/types'
-
-export type ChatItem =
-  | { kind: 'user'; id: string; text: string; context: string | null; waiting: boolean }
-  | { kind: 'assistant'; id: string; text: string; streaming: boolean }
-  /** `edits`: what an edit changed, as its own call says it, shown when it was made without the author being asked. */
-  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; state: 'running' | 'done' | 'failed'; result: string | null; edits?: EditPreview[] }
-  | { kind: 'ask'; id: string; ask: ChatAsk; state: 'waiting' | 'allowed' | 'denied' | 'answered' | 'withdrawn'; said: string | null }
-  | { kind: 'note'; id: string; tone: 'info' | 'error'; text: string }
-  /** What a turn changed in the paper's files, to look at or take back. `undone` names the files put back. */
-  | { kind: 'turn'; id: string; turn: TurnDone; undone: string[] | null }
-
-export interface ChatState {
-  phase: ChatPhase
-  items: ChatItem[]
-  /** What the chat has cost so far, as Claude Code estimates it. */
-  costUsd: number
-  /** What the last turn added to that. */
-  turnUsd: number | null
-  sessionId: string | null
-  model: string | null
-  skills: string[]
-  plugins: string[]
-  seq: number
-}
+import type { ChatEvent, ChatPast, EditPreview } from '@shared/types'
+import type { ChatItem, ChatState } from '@shared/chatWorkspace'
+export type { ChatItem, ChatState } from '@shared/chatWorkspace'
 
 export const EMPTY_CHAT: ChatState = {
   phase: 'off',

@@ -28,6 +28,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 
 const LOG = process.env.SCRIPTORIUM_FAKE_CLAUDE_LOG
+let starts = 0
 const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max']
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const textOf = (content) => (typeof content === 'string' ? content : content.map((b) => b.text ?? '').join(''))
@@ -180,6 +181,12 @@ export function query({ prompt, options }) {
         gave(id, say_.message, true)
         await say('No answer, so I will go on with my best guess.')
       }
+    } else if (word === 'show-review') {
+      const args = { id: 'JS1.03' }
+      const id = use('mcp__app__show_comment', args)
+      const shown = await callApp('show_comment', args)
+      gave(id, shown.text, shown.failed)
+      await say(shown.text)
     } else if (word === 'window') {
       const id = use('mcp__app__editor_state', {})
       const state = await callApp('editor_state', {})
@@ -214,12 +221,16 @@ export function query({ prompt, options }) {
       path.join(LOG, 'started.json'),
       JSON.stringify({
         cwd: options.cwd,
+        starts: ++starts,
         model: options.model ?? null,
         effort: options.effort ?? null,
         resume: options.resume ?? null,
         permissionMode: options.permissionMode,
         settingSources: options.settingSources,
         allowedTools: options.allowedTools,
+        tools: options.tools,
+        strictMcpConfig: options.strictMcpConfig,
+        serverNames: Object.keys(options.mcpServers ?? {}),
         appendsPrompt: typeof options.systemPrompt?.append === 'string' && options.systemPrompt.append.includes('scriptorium-context'),
         plugins: options.plugins ?? null,
         keyEnding: (env.ANTHROPIC_API_KEY ?? '').slice(-4),

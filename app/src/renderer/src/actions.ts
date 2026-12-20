@@ -2,15 +2,17 @@
  * components call these; the state they change is in the store. */
 
 import { renderKey, type FileChange, type Layout, type MenuAction, type PaperInfo, type RenderFormat } from '@shared/types'
-import { listenToChat, loadChat, newChat, showChat, toggleChat } from './chat'
+import { listenToChat, loadAgents, newChat, showChat, toggleChat } from './chat'
+import { restoreWorkspace } from './chatWorkspace'
 import { editor } from './editor/controller'
 import { refreshThumbs, resetFigures, runCellAtCursor } from './figures'
 import { listenToExport, loadFormats, openExport } from './formats'
+import { openJournals } from './journals'
 import { listenToNewPaper, openNewPaper } from './newPaper'
 import { checkPaperSoon, environmentDescribed, loadEnvironment, lookOnReturn, openChecks, openPython } from './python'
 import { buildDiff, resetReply, showReply, updateNow } from './reply'
 import { listenToReferences, openCitePalette, openReferences, refreshFromZotero, reloadRefsSoon, resetReferences } from './references'
-import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate } from './reviews'
+import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate, toggleComments } from './reviews'
 import { allFiles, DEFAULT_LAYOUT, documentOf, get, previewJob, set } from './store'
 import { unwrapped } from './lib/errors'
 
@@ -165,13 +167,16 @@ export async function openPaper(folder: string): Promise<void> {
       comments: [],
       places: {},
       selectedComment: null,
-      commentFilter: { round: null, status: 'open' },
+      commentReveal: false,
+      responseDrafts: reopening ? previous.responseDrafts : {},
+      commentFilter: memory?.commentFilter ?? { round: null, status: 'open' },
     })
     resetReply()
     resetReferences()
     loadEnvironment(info)
     void loadFormats()
-    void loadChat()
+    restoreWorkspace(opened.workspace, opened.assist, opened.chatProblem)
+    void loadAgents()
     reportDirty()
     void loadReviews()
     void loadHistory()
@@ -218,7 +223,11 @@ export async function openFile(path: string, line?: number, show = true): Promis
     editor.load(path, text)
     compareOpened(path)
   }
-  set((s) => ({ tabs: s.tabs.includes(path) ? s.tabs : [...s.tabs, path], active: show ? path : s.active }))
+  set((s) => ({
+    tabs: s.tabs.includes(path) ? s.tabs : [...s.tabs, path],
+    active: show ? path : s.active,
+    commentReveal: s.commentReveal && (!show || s.active === path),
+  }))
   if (show) {
     editor.show(path)
     if (line) editor.goto(line)
@@ -238,7 +247,7 @@ export function closeFile(path: string): void {
     const { [path]: _d, ...dirty } = s.dirty
     const { [path]: _c, ...conflicts } = s.conflicts
     const { [path]: _t, ...drafts } = s.drafts
-    return { tabs: left, active: next, dirty, conflicts, drafts, cursor: next ? s.cursor : null }
+    return { tabs: left, active: next, commentReveal: s.commentReveal && active === next, dirty, conflicts, drafts, cursor: next ? s.cursor : null }
   })
   if (next) editor.show(next)
   reportDirty()
@@ -408,13 +417,16 @@ export function setLayout(change: Partial<Layout>, persist = true): void {
 /** Remember which files were open in this paper, for next time. */
 function remember(): void {
   clearTimeout(rememberTimer)
-  rememberTimer = setTimeout(() => {
-    const { info, tabs, active, previewDoc, settings } = get()
-    if (!info || !settings) return
-    const papers = { ...settings.papers, [info.repo]: { open: tabs, active, previewDoc, pdfStyle: get().pdfStyle } }
-    set({ settings: { ...settings, papers } })
-    void api.updateSettings({ papers })
-  }, 500)
+  rememberTimer = setTimeout(rememberPaper, 500)
+}
+
+export function rememberPaper(): void {
+  clearTimeout(rememberTimer)
+  const { info, tabs, active, previewDoc, settings, commentFilter, pdfStyle } = get()
+  if (!info || !settings) return
+  const papers = { ...settings.papers, [info.repo]: { open: tabs, active, previewDoc, pdfStyle, commentFilter } }
+  set({ settings: { ...settings, papers } })
+  void api.updateSettings({ papers })
 }
 
 // ---------------------------------------------------------------------------
@@ -464,7 +476,7 @@ async function onMenu(action: MenuAction): Promise<void> {
       setLayout({ dockOpen: !layout.dockOpen })
       break
     case 'toggle-margin':
-      setLayout({ marginOpen: !layout.marginOpen })
+      toggleComments()
       break
     case 'toggle-log':
       setLayout({ logOpen: !layout.logOpen })
@@ -534,6 +546,9 @@ async function onMenu(action: MenuAction): Promise<void> {
       break
     case 'run-cell':
       if (phase === 'ready') await runCellAtCursor()
+      break
+    case 'journal-formats':
+      if (phase === 'ready' && !get().journals) openJournals()
       break
     case 'export-submission':
       if (phase === 'ready') await openExport()

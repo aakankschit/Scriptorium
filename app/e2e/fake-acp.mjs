@@ -7,7 +7,7 @@
 //
 // SCRIPTORIUM_FAKE_AGENT_LOG names a folder where it notes what it was asked.
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -61,14 +61,20 @@ async function prompt(p) {
     if (ok) writeFileSync(file, newText)
     update(p.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: ok ? 'completed' : 'failed' })
     if (!cancelled) await say(ok ? 'Done.' : 'I have left the text as it was.')
-  } else if (/^run /.test(said)) {
-    const command = said.slice(4)
-    const call = { toolCallId: 'call' + ++seq, title: command, kind: 'execute', status: 'pending', rawInput: { command } }
+  } else if (/^(run|read|search) /.test(said)) {
+    const command = said.slice(said.indexOf(' ') + 1)
+    const kind = said.startsWith('read ') ? 'read' : said.startsWith('search ') ? 'search' : 'execute'
+    const rawInput = kind === 'read' ? { path: path.join(cwd, command) } : kind === 'search' ? { query: command } : { command }
+    const call = { toolCallId: 'call' + ++seq, title: command, kind, status: 'pending', rawInput }
     update(p.sessionId, { sessionUpdate: 'tool_call', ...call })
     const { outcome } = await ask('session/request_permission', {
       sessionId: p.sessionId,
       toolCall: call,
-      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+      options: [
+        ...(command === 'ls -t' ? [] : [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }]),
+        { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+        { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+      ],
     })
     const ok = outcome?.outcome === 'selected' && outcome.optionId === 'yes'
     update(p.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: ok ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: ok ? 'ran: ' + command : '' } }] })
@@ -78,8 +84,14 @@ async function prompt(p) {
 }
 
 const answers = {
-  initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: false }, authMethods: [] }),
+  initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: !!LOG && existsSync(path.join(LOG, 'acp-load')) }, authMethods: [] }),
   'session/new': (p) => ((cwd = p.cwd), note('acp-started.json', { cwd: p.cwd, mcpServers: p.mcpServers }), { sessionId: 'session' + Date.now().toString(36), configOptions: options() }),
+  'session/load': (p) => {
+    cwd = p.cwd
+    note('acp-loaded.json', { cwd, sessionId: p.sessionId })
+    update(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Replayed message' } })
+    return { configOptions: options() }
+  },
   'session/set_config_option': (p) => {
     if (p.configId === 'model') model = p.value
     if (p.configId === 'thinking') level = p.value
