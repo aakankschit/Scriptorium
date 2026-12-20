@@ -77,6 +77,16 @@ References
   refs link --library L [--collection C] | --none
                        the library searched first, and a collection refresh adds
 
+Writing agents
+  agent                list all writing agents and rulesets (built-in, personal, paper)
+  agent rules          list reusable scientific writing rulesets
+  agent show KEY       inspect one agent's resolved settings and instructions
+  agent prompt KEY     print the compiled standing prompt for this paper (--compact for local models)
+  agent new KEY        create a custom agent (--from OTHER, --scope personal|paper)
+  agent remove KEY     remove a personal or per-paper agent
+  agent validate       validate every agent and ruleset file
+  check [FILE...]      run deterministic writing checks (citations, one-sentence-per-line, AI tells, TODOs)
+
 Review rounds
   intake PDF --from JS number, crop and anchor a coauthor's annotated PDF
   intake A.docx B.docx --from JS    ... or the Word files they sent back (comments, tracked changes)
@@ -259,6 +269,16 @@ def _refs(argv: list[str]) -> int:
     return refs.main(argv, prog="scriptorium refs")
 
 
+def _agent(argv: list[str]) -> int:
+    from . import agents
+    return agents.main(argv, prog="scriptorium agent")
+
+
+def _check(argv: list[str]) -> int:
+    from . import checks
+    return checks.main(argv, prog="scriptorium check")
+
+
 def _serve(argv: list[str]) -> int:
     from . import server
     return server.main(argv, prog="scriptorium serve")
@@ -282,6 +302,8 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "template": _formats("template"),
     "journal": _journal,
     "refs": _refs,
+    "agent": _agent,
+    "check": _check,
     "intake": _review("intake"),
     "locate": _review("locate"),
     "diff": _review("diff"),

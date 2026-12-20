@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type {
+  AgentList,
   AppToolName,
   ChatAbout,
   AssistantId,
@@ -11,6 +12,7 @@ import type {
   ChatPast,
   ChatStatus,
   ClaudeAuth,
+  CompiledAgent,
   FileChange,
   FileContent,
   InitialState,
@@ -101,6 +103,15 @@ const api = {
   /** Look at assistants (all of them, if none is named) without starting a chat. What is learned arrives through `onChatStatus`. */
   chatLook: (ids?: AssistantId[]): Promise<void> => ipcRenderer.invoke('chat:look', ids),
   chatChoose: (id: AssistantId): Promise<ChatStatus> => ipcRenderer.invoke('chat:choose', id),
+  chatChooseAgent: (key: string): Promise<ChatStatus> => ipcRenderer.invoke('chat:agent', key),
+  agentList: (): Promise<AgentList> => ipcRenderer.invoke('agent:list'),
+  agentCompile: (key: string, compact?: boolean): Promise<CompiledAgent> => ipcRenderer.invoke('agent:compile', key, compact),
+  agentSave: (params: { key: string; scope?: string; from_key?: string; content?: string; replace?: boolean }): Promise<unknown> =>
+    ipcRenderer.invoke('agent:save', params),
+  agentRemove: (key: string, scope?: string): Promise<unknown> => ipcRenderer.invoke('agent:remove', key, scope),
+  agentRuleSave: (params: { key: string; scope?: string; content?: string; replace?: boolean }): Promise<unknown> =>
+    ipcRenderer.invoke('agent:rule-save', params),
+  agentRuleRemove: (key: string, scope?: string): Promise<unknown> => ipcRenderer.invoke('agent:rule-remove', key, scope),
   chatClaudeAuth: (auth: ClaudeAuth): Promise<ChatStatus> => ipcRenderer.invoke('chat:claude-auth', auth),
   /** Hand the API key to the main process to keep. It cannot be read back from here. */
   chatSetKey: (key: string): Promise<ChatStatus> => ipcRenderer.invoke('chat:set-key', key),

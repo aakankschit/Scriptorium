@@ -1979,7 +1979,8 @@ input:focus-visible {
   position: relative;
   min-width: 0;
 }
-.picker-button {
+.picker-button,
+.agent-picker-button {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1995,7 +1996,9 @@ input:focus-visible {
   cursor: default;
 }
 .picker-button:hover,
-.picker-button[aria-expanded='true'] {
+.picker-button[aria-expanded='true'],
+.agent-picker-button:hover,
+.agent-picker-button[aria-expanded='true'] {
   background: var(--bg-hover);
   border-color: var(--border-strong);
 }
@@ -4098,3 +4101,253 @@ section[aria-label='Preview'] > .dock-bar {
 .send-add input { width: 100%; }
 .send-form summary { cursor: pointer; }
 .send-card a { color: var(--accent); }
+
+/* ---------------------------------------------------------------------------
+   Custom writing agents and rulesets
+   --------------------------------------------------------------------------- */
+
+.chat-agent-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+  font-size: 12px;
+}
+.chat-agent-bar .picker {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.agent-picker-button .picker-label {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.agent-manage-link {
+  flex: none;
+  font-size: 11.5px;
+}
+.agent-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-dim);
+  background: var(--bg);
+  white-space: nowrap;
+}
+.chat-agent-bar > .agent-badge {
+  margin-left: 0;
+  flex: none;
+}
+.agent-badge.read-only {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.agent-badge.propose-only {
+  border-color: var(--border-strong);
+  color: var(--text-dim);
+}
+.mode-button.locked {
+  opacity: 0.9;
+  color: var(--accent);
+}
+.mode-dot.read-only {
+  background: var(--accent);
+}
+.pick-note.wrong {
+  color: var(--err, #c6382b);
+}
+
+.agents-dialog {
+  width: min(720px, 94vw);
+}
+.agents-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.agent-editor,
+.agent-preview {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-raised);
+}
+.agent-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.agent-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+  min-width: 0;
+}
+.agent-field input,
+.agent-field select,
+.agent-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.agent-textarea {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.agent-checks-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.agent-fieldset {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+.agent-fieldset legend {
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.agent-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text);
+}
+.agent-check small {
+  color: var(--text-dim);
+}
+.agent-preview-code {
+  margin: 0;
+  padding: 10px;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.segmented.small button {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+/* Post-turn deterministic checks strip */
+.turn-checks {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  font-size: 11.5px;
+}
+.turn-checks-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.turn-checks-label {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+.check-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.check-pill.ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+.check-pill.warn {
+  color: var(--err, #c6382b);
+  border-color: var(--err, #c6382b);
+}
+.turn-checks-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 3px;
+  color: var(--text-dim);
+}
+
+/* Multi-step workflow stepper & gate controls */
+.workflow-bar {
+  margin: 0 10px 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  display: grid;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.workflow-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.workflow-step {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  background: var(--bg);
+}
+.workflow-step.done {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+.workflow-step.running,
+.workflow-step.waiting {
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.workflow-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.workflow-hint {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.agent-badge.workflow {
+  border-color: var(--ok);
+  color: var(--ok);
+}

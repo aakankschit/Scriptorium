@@ -87,7 +87,7 @@ const answers = {
     threadId = 'thread' + Date.now().toString(36)
     cwd = p.cwd
     policy = p.approvalPolicy ?? policy
-    note('codex-started.json', { cwd: p.cwd, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, model: p.model ?? null, provider: p.modelProvider ?? null, told: typeof p.developerInstructions === 'string' && p.developerInstructions.includes('scriptorium-context') })
+    note('codex-started.json', { cwd: p.cwd, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, model: p.model ?? null, provider: p.modelProvider ?? null, told: typeof p.developerInstructions === 'string' && p.developerInstructions.includes('scriptorium-context'), developerInstructions: p.developerInstructions ?? '' })
     return { thread: { id: threadId }, model: p.model ?? 'gpt-sol' }
   },
   'thread/resume': (p) => ((threadId = p.threadId), (cwd = p.cwd), { thread: { id: threadId }, model: p.model ?? 'gpt-sol' }),

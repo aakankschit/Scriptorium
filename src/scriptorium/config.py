@@ -57,6 +57,9 @@ LEGACY_WORK_DIR = ".manuscript-kit"
 PACKAGE_DATA = Path(__file__).resolve().parent / "data"
 PROFILES = PACKAGE_DATA / "profiles"   # a publisher's figure sizes, dpi and citation style
 JOURNALS = PACKAGE_DATA / "journals"   # a journal: its publisher's profile, and how it is typeset
+BUILTIN_DATA = Path(__file__).resolve().parent / "builtin"
+BUILTIN_AGENTS = BUILTIN_DATA / "agents"
+BUILTIN_RULES = BUILTIN_DATA / "rules"
 
 DEFAULTS: dict = {
     "root": None,
@@ -65,6 +68,9 @@ DEFAULTS: dict = {
     "python": None,
     "journal": None,
     "style_guide": None,
+    "agent": None,
+    "agents_dir": "agents",
+    "rules_dir": "rules",
     "figures": {
         "dir": "figures",
         "formats": ["pdf", "png"],
@@ -126,6 +132,30 @@ def personal_journals_dir() -> Path:
     """Where the author's own journals are kept, for every paper on this computer:
     one <name>.toml each (`scriptorium journal add` writes them)."""
     return settings_dir() / "journals"
+
+
+def personal_agents_dir() -> Path:
+    """Where the author's own writing agents live, shared across every paper on this computer."""
+    return settings_dir() / "agents"
+
+
+def personal_rules_dir() -> Path:
+    """Where the author's own reusable writing rulesets live, shared across every paper."""
+    return settings_dir() / "rules"
+
+
+def paper_agents_dir(repo: Path, cfg: dict | None = None) -> Path:
+    """Where per-paper custom agents live inside `repo` (default: `agents/`)."""
+    rel = (cfg or {}).get("agents_dir") or "agents"
+    p = Path(str(rel)).expanduser()
+    return p if p.is_absolute() else repo / p
+
+
+def paper_rules_dir(repo: Path, cfg: dict | None = None) -> Path:
+    """Where per-paper custom rulesets live inside `repo` (default: `rules/`)."""
+    rel = (cfg or {}).get("rules_dir") or "rules"
+    p = Path(str(rel)).expanduser()
+    return p if p.is_absolute() else repo / p
 
 
 def profile_names() -> list[str]:

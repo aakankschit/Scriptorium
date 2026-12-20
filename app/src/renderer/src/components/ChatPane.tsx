@@ -4,11 +4,16 @@ import { MODE_TITLES } from '@shared/modes'
 import type { AssistantInfo, ChatAsk, ChatQuestion, ChatStatus, EditPreview } from '@shared/types'
 import {
   answerAsk,
+  chooseAgent,
   chooseAssistant,
+  clearWorkflow,
+  continueWorkflow,
   currentContext,
+  loadAgents,
   lookAgain,
   lookAround,
   newChat,
+  openAgentsDialog,
   openEdited,
   removeKey,
   resumeChat,
@@ -20,9 +25,12 @@ import {
   setChatModel,
   setClaudeAuth,
   stopChat,
+  stopWorkflow,
   warmChat,
 } from '../chat'
+import { agentAccessLabel, agentAccessNote, currentAgent, originLabel } from '../lib/agents'
 import { currentAssistant, currentEffort, currentRow, effortName, effortNote, modelRows, modesOf, pickerLabel, setupGuide, standing, usable } from '../lib/assistants'
+import { AgentsDialog } from './AgentsDialog'
 import { CopyButton } from './CopyButton'
 import { diffCount, diffLines, type DiffLine } from '../lib/diff'
 import { Markdown } from '../lib/markdown'
@@ -346,6 +354,7 @@ function Transcript() {
 function ModeSwitch() {
   const name = useName()
   const a = useStore((s) => currentAssistant(s.assist))
+  const access = useStore((s) => s.assist?.agentAccess ?? 'edit')
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const modes = useMemo(() => modesOf(a), [a])
@@ -358,32 +367,54 @@ function ModeSwitch() {
     return () => document.removeEventListener('mousedown', away)
   }, [open])
   if (!modes) return null
+  if (access === 'read-only') {
+    return (
+      <span className="mode-button locked" data-mode="read-only" title={agentAccessNote('read-only')}>
+        <span className="mode-dot read-only" aria-hidden />
+        Read-only
+      </span>
+    )
+  }
+  const effective = access === 'propose-only' ? 'ask' : modes.mode
   return (
     <div className="mode" ref={box} onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
-      <button className="mode-button" data-mode={modes.mode} aria-haspopup="true" aria-expanded={open} title={`What ${name} does without asking you first`} onClick={() => setOpen(!open)}>
-        <span className={'mode-dot ' + modes.mode} aria-hidden />
-        {MODE_TITLES[modes.mode]}
+      <button
+        className="mode-button"
+        data-mode={effective}
+        aria-haspopup="true"
+        aria-expanded={open}
+        title={access === 'propose-only' ? agentAccessNote('propose-only') : `What ${name} does without asking you first`}
+        onClick={() => setOpen(!open)}
+      >
+        <span className={'mode-dot ' + effective} aria-hidden />
+        {MODE_TITLES[effective]}
         <ChevronIcon open={open} />
       </button>
       {open && (
         <div className="mode-panel" role="radiogroup" aria-label={`What ${name} does without asking`}>
-          {modes.choices.map((choice) => (
-            <button
-              key={choice.value}
-              className={'pick-row' + (choice.value === modes.mode ? ' on' : '')}
-              role="radio"
-              aria-checked={choice.value === modes.mode}
-              disabled={!!choice.off}
-              data-mode={choice.value}
-              onClick={() => (setChatMode(choice.value), setOpen(false))}
-            >
-              <span className="pick-mark" aria-hidden />
-              <span className="pick-text">
-                <span className="pick-title">{choice.title}</span>
-                <span className="pick-note">{choice.note}</span>
-              </span>
-            </button>
-          ))}
+          {access === 'propose-only' && (
+            <p className="pick-about">This writing agent is propose-only: every edit waits for your Accept/Reject diff.</p>
+          )}
+          {modes.choices.map((choice) => {
+            const blocked = !!choice.off || (access === 'propose-only' && choice.value !== 'ask')
+            return (
+              <button
+                key={choice.value}
+                className={'pick-row' + (choice.value === effective ? ' on' : '')}
+                role="radio"
+                aria-checked={choice.value === effective}
+                disabled={blocked}
+                data-mode={choice.value}
+                onClick={() => (setChatMode(choice.value), setOpen(false))}
+              >
+                <span className="pick-mark" aria-hidden />
+                <span className="pick-text">
+                  <span className="pick-title">{choice.title}</span>
+                  <span className="pick-note">{choice.note}</span>
+                </span>
+              </button>
+            )
+          })}
         </div>
       )}
     </div>
@@ -769,12 +800,150 @@ function NotReady({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
   )
 }
 
+/** The Scriptorium writing agent picker: choose role/rules independently of which model runs it. */
+function AgentPicker() {
+  const list = useStore((s) => s.agents)
+  const workflow = useStore((s) => s.workflow)
+  const assistAgent = useStore((s) => s.assist?.agent ?? 'general')
+  const activeKey = workflow?.agentKey ?? assistAgent
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const active = currentAgent(list, activeKey)
+  useEffect(() => {
+    if (!open) return
+    void loadAgents()
+    const away = (e: MouseEvent): void => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', away)
+    return () => document.removeEventListener('mousedown', away)
+  }, [open])
+  if (!list || list.agents.length === 0) return null
+  return (
+    <div className="chat-agent-bar">
+      <div className="picker" ref={box}>
+        <button
+          className="agent-picker-button"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          title="Choose the Scriptorium writing agent and ruleset (works with any linked model)"
+          onClick={() => setOpen(!open)}
+        >
+          <span className="picker-label">Agent</span>
+          <span className="picker-who">{active?.name ?? activeKey}</span>
+          <ChevronIcon open={open} />
+        </button>
+        {open && (
+          <div className="picker-panel" role="dialog" aria-label="Writing agent" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
+            <section>
+              <h4>Writing agent</h4>
+              <p className="pick-about">Runs on whichever model you have chosen above, with Scriptorium’s writing rules and guardrails.</p>
+              <div role="radiogroup" aria-label="Writing agent">
+                {list.agents.map((agent) => {
+                  const on = agent.key === (active?.key ?? activeKey)
+                  return (
+                    <button
+                      key={agent.key}
+                      className={'pick-row' + (on ? ' on' : '')}
+                      role="radio"
+                      aria-checked={on}
+                      disabled={!!agent.problem}
+                      data-agent={agent.key}
+                      onClick={() => (void chooseAgent(agent.key), setOpen(false))}
+                    >
+                      <span className="pick-mark" aria-hidden />
+                      <span className="pick-text">
+                        <span className="pick-title">
+                          {agent.name}
+                          {agent.workflow?.length ? <span className="agent-badge workflow">{agent.workflow.length}-stage</span> : null}
+                          {agent.access !== 'edit' && <span className={'agent-badge ' + agent.access}>{agentAccessLabel(agent.access)}</span>}
+                          {agent.origin !== 'shipped' && <span className="pick-state unknown">{originLabel(agent.origin)}</span>}
+                        </span>
+                        <span className={'pick-note' + (agent.problem ? ' wrong' : '')}>{agent.problem ?? agent.description}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="pick-links">
+                <button className="link" onClick={() => (setOpen(false), openAgentsDialog())}>
+                  Manage agents &amp; rules…
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+      </div>
+      {active && active.access !== 'edit' && (
+        <span className={'agent-badge ' + active.access} title={agentAccessNote(active.access)}>
+          {agentAccessLabel(active.access)}
+        </span>
+      )}
+      <span className="spacer" />
+      <button className="link agent-manage-link" onClick={openAgentsDialog}>
+        Agents…
+      </button>
+    </div>
+  )
+}
+
+/** Progress stepper and approval gate for a multi-step writing workflow. */
+function WorkflowBar() {
+  const wf = useStore((s) => s.workflow)
+  if (!wf) return null
+  const next = wf.stages[wf.index + 1]
+  return (
+    <div className="workflow-bar" role="region" aria-label={`Workflow: ${wf.agentName}`}>
+      <div className="workflow-steps">
+        {wf.stages.map((stage, i) => {
+          const state = wf.status === 'done' || i < wf.index ? 'done' : i === wf.index ? wf.status : 'pending'
+          return (
+            <span key={stage.id} className={'workflow-step ' + state}>
+              {state === 'done' ? '✓' : `${i + 1}.`} {stage.title}
+            </span>
+          )
+        })}
+      </div>
+      {wf.status === 'waiting' && next && (
+        <div className="workflow-actions">
+          <button className="chip-button primary" onClick={() => void continueWorkflow()}>
+            Continue to {next.title}
+          </button>
+          <button className="chip-button" onClick={() => void stopWorkflow()}>
+            Stop workflow
+          </button>
+          <span className="workflow-hint">Or type below to revise this stage.</span>
+        </div>
+      )}
+      {wf.status === 'running' && (
+        <div className="workflow-actions">
+          <span className="workflow-hint">Running stage {wf.index + 1} of {wf.stages.length}…</span>
+          <span className="spacer" />
+          <button className="chip-button" onClick={() => void stopWorkflow()}>
+            Stop workflow
+          </button>
+        </div>
+      )}
+      {(wf.status === 'done' || wf.status === 'stopped') && (
+        <div className="workflow-actions">
+          <span className="workflow-hint">{wf.status === 'done' ? 'Workflow finished.' : 'Workflow stopped.'}</span>
+          <span className="spacer" />
+          <button className="link" onClick={clearWorkflow}>
+            Dismiss
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ChatPane() {
   const status = useStore((s) => s.assist)
   const cost = useStore((s) => s.chat.costUsd)
   const turn = useStore((s) => s.chat.turnUsd)
   const hasItems = useStore((s) => s.chat.items.length > 0)
   const settingsOpen = useStore((s) => s.chatSettingsOpen)
+  const agentsDialogOpen = useStore((s) => s.agentsDialogOpen)
   const shown = useStore((s) => s.layout.chatOpen)
   const a = currentAssistant(status)
   // money is counted only where it is spent by the call: a chat on a plan has no price of its own
@@ -783,7 +952,7 @@ export function ChatPane() {
   // seeing the chat is reason enough to find out who is signed in and what models there are
   useEffect(() => {
     if (shown && ready) warmChat()
-  }, [shown, ready, status?.current, status?.claudeAuth])
+  }, [shown, ready, status?.current, status?.claudeAuth, status?.agent])
   return (
     <section className="dock-page chat" aria-label={a?.name ?? 'Assistant'}>
       <div className="dock-bar">
@@ -806,15 +975,18 @@ export function ChatPane() {
           <GearIcon />
         </button>
       </div>
+      <AgentPicker />
       {status && a && !ready ? (
         <NotReady status={status} a={a} />
       ) : (
         <>
           <Transcript />
+          <WorkflowBar />
           <Composer />
         </>
       )}
       {settingsOpen && <ChatSettings />}
+      {agentsDialogOpen && <AgentsDialog />}
     </section>
   )
 }

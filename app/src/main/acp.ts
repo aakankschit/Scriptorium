@@ -16,7 +16,7 @@
 import { RpcFailure } from '@shared/jsonrpc'
 import type { ChatAnswer, ChatAsk, ChatModel, ChatPast, ChatPhase, EditPreview, EffortLevel } from '@shared/types'
 import { version } from '../../package.json'
-import { appPrompt, clip, paperFile, preview, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
+import { clip, composePrompt, effectiveMode, paperFile, preview, readOnlyCommand, withoutContext, wrapAgentPrelude, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
 import { execTool } from './proc'
 
@@ -303,7 +303,7 @@ export class AcpSession implements ChatSession {
       let reason = 'end_turn'
       while (next !== null && !this.ended) {
         // the protocol has no place for standing instructions: they go ahead of the first message
-        const prompt = this.told || this.o.resume ? next : `${appPrompt(false)}\n\n---\n\n${next}`
+        const prompt = this.told || this.o.resume ? next : wrapAgentPrelude(composePrompt(false, this.o.agent), next)
         this.told = true
         this.replay = null
         const answer: { stopReason?: string } = await this.peer.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text: prompt }] })
@@ -442,12 +442,16 @@ export class AcpSession implements ChatSession {
     const tool = acpTool(call)
     const edits = this.editsOf(call)
     if (tool.name === 'Bash' && typeof tool.input.command === 'string' && readOnlyCommand(tool.input.command)) return selected(pick('allow_once', 'allow_always'))
+    if (this.o.agent?.access === 'read-only') {
+      const mutating = call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move' || edits.length > 0 || tool.name === 'Bash'
+      if (mutating) return selected(pick('reject_once', 'reject_always'))
+    }
     // outside "ask", an edit of the paper's own files needs no say. It must be an edit and nothing else: every file
     // it names shown as a diff, and each of them one of the paper's own. Anything else is put to the author.
     const diffs = (call.content ?? []).filter((c) => c.type === 'diff')
     const places = [...diffs.map((c) => c.path ?? ''), ...(call.locations ?? []).map((l) => l.path)]
     const plainEdit = call.kind === 'edit' && diffs.length > 0 && edits.length === diffs.length && places.every((file) => paperFile(this.o.cwd, file))
-    if (this.o.mode() !== 'ask' && plainEdit && pick('allow_once')) return selected(pick('allow_once'))
+    if (effectiveMode(this.o.mode(), this.o.agent?.access) !== 'ask' && plainEdit && pick('allow_once')) return selected(pick('allow_once'))
 
     const ask: ChatAsk = {
       kind: 'tool',

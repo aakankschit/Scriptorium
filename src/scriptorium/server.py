@@ -1102,6 +1102,114 @@ def changes_note(p: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Writing agents and rulesets
+# ---------------------------------------------------------------------------
+
+@method("agent.list", slow=True, locked=False)
+def agent_list(_: dict) -> dict:
+    """Every writing agent and ruleset visible for this paper (paper > personal > shipped),
+    with origins, overrides, and any validation problems."""
+    from . import agents
+    return agents.list_agents()
+
+
+@method("agent.compile", slow=True, locked=False)
+def agent_compile(p: dict) -> dict:
+    """Compile an agent's standing instructions, rulesets, paper style guide, context,
+    and access guardrails for this paper."""
+    from . import agents
+    key = p.get("key")
+    if key is None:
+        key = agents.DEFAULT_AGENT
+    elif not isinstance(key, str) or not key.strip():
+        raise SystemExit("error: key must be a non-empty string")
+    return agents.compile_agent(key.strip(), compact=p.get("compact") is True)
+
+
+@method("agent.save", slow=True, locked=False)
+def agent_save(p: dict) -> dict:
+    """Create, duplicate, or update a custom agent in personal or paper scope."""
+    from . import agents
+    key = _one(p, "key", str)
+    scope = p.get("scope", "personal")
+    if not isinstance(scope, str):
+        raise SystemExit("error: scope must be a string")
+    from_key = p.get("from_key")
+    if from_key is not None and not isinstance(from_key, str):
+        raise SystemExit("error: from_key must be a string")
+    content = p.get("content")
+    if content is not None and not isinstance(content, str):
+        raise SystemExit("error: content must be a string")
+    return agents.create_agent(
+        key,
+        scope=scope,
+        from_key=from_key,
+        content=content,
+        replace=p.get("replace") is True,
+    )
+
+
+@method("agent.remove", slow=True, locked=False)
+def agent_remove(p: dict) -> dict:
+    """Delete a custom agent from personal or paper scope."""
+    from . import agents
+    key = _one(p, "key", str)
+    scope = p.get("scope", "personal")
+    if not isinstance(scope, str):
+        raise SystemExit("error: scope must be a string")
+    return agents.remove_agent(key, scope=scope)
+
+
+@method("agent.rule.save", slow=True, locked=False)
+def agent_rule_save(p: dict) -> dict:
+    """Create or update a custom ruleset in personal or paper scope."""
+    from . import agents
+    key = _one(p, "key", str)
+    scope = p.get("scope", "personal")
+    if not isinstance(scope, str):
+        raise SystemExit("error: scope must be a string")
+    content = p.get("content")
+    if content is not None and not isinstance(content, str):
+        raise SystemExit("error: content must be a string")
+    return agents.save_rule(key, content=content, scope=scope, replace=p.get("replace") is True)
+
+
+@method("agent.rule.remove", slow=True, locked=False)
+def agent_rule_remove(p: dict) -> dict:
+    """Delete a custom ruleset from personal or paper scope."""
+    from . import agents
+    key = _one(p, "key", str)
+    scope = p.get("scope", "personal")
+    if not isinstance(scope, str):
+        raise SystemExit("error: scope must be a string")
+    return agents.remove_rule(key, scope=scope)
+
+
+@method("agent.validate", slow=True, locked=False)
+def agent_validate(_: dict) -> dict:
+    """Validate every agent and ruleset visible for this paper."""
+    from . import agents
+    return agents.validate_all()
+
+
+@method("check.run", slow=True, locked=False)
+def check_run(p: dict) -> dict:
+    """Run deterministic writing checks (citations, one_sentence_per_line, ai_tells, todos)
+    on `files` (or all paper `.qmd` sources if omitted)."""
+    from . import checks
+    files = p.get("files")
+    if files is not None and (not isinstance(files, list) or any(not isinstance(f, str) for f in files)):
+        raise SystemExit("error: files must be a list of paths")
+    want = p.get("checks")
+    if want is not None and (not isinstance(want, list) or any(not isinstance(c, str) for c in want)):
+        raise SystemExit("error: checks must be a list of check names")
+    agent = p.get("agent")
+    if agent is not None and not isinstance(agent, str):
+        raise SystemExit("error: agent must be a string")
+    return checks.run_checks(files, checks=want, agent=agent)
+
+
+# ---------------------------------------------------------------------------
 # The protocol
 # ---------------------------------------------------------------------------
 
