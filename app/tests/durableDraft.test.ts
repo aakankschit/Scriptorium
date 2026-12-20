@@ -51,8 +51,11 @@ describe('durable chat drafts', () => {
   })
 
   it('refuses relative storage, storage inside the paper, and an unrelated directory', async () => {
-    const { repo, storage, open } = fixture()
-    for (const bad of [path.relative(process.cwd(), storage), path.join(repo, 'copy')]) {
+    const { root, repo, storage, open } = fixture()
+    // On Windows the checkout and temp folder can be on different drives,
+    // in which case path.relative returns an absolute path. Use a unique leaf.
+    const relative = path.basename(root)
+    for (const bad of [relative, path.join(repo, 'copy')]) {
       await expect(ChatDraft.open(repo, ['main.qmd'], bad)).rejects.toThrow(Error)
       expect(fs.existsSync(bad)).toBe(false)
     }
