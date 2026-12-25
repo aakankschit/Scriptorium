@@ -24,6 +24,7 @@ import { version } from '../../package.json'
 import { applyUnifiedDiff, clip, composePrompt, effectiveMode, paperFile, preview, readNow, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
 import { inspectionCommand } from './inspection'
+import { qmdBashDumpBlocked } from './qmdScope'
 
 export interface CodexSetup extends ChatSetup {
   /** The command that starts Codex: "codex", unless the author or a test names another. */
@@ -453,6 +454,9 @@ export class CodexSession implements ChatSession {
       case 'item/commandExecution/requestApproval': {
         const command = typeof p.command === 'string' ? p.command : ''
         const local = (!p.cwd || p.cwd === this.o.cwd) && !p.reason && !p.additionalPermissions && !p.networkApprovalContext
+        if (this.o.agent?.qmdCodeOnly && qmdBashDumpBlocked(command)) {
+          return { decision: 'decline' }
+        }
         if (this.o.agent?.access === 'read-only') {
           return { decision: local && inspectionCommand(this.o.cwd, command) ? 'accept' : 'decline' }
         }

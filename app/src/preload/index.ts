@@ -122,7 +122,7 @@ const api = {
   /** Look at assistants (all of them, if none is named) without starting a chat. What is learned arrives through `onChatStatus`. */
   chatLook: (ids?: AssistantId[]): Promise<void> => ipcRenderer.invoke('chat:look', ids),
   chatChoose: (id: AssistantId): Promise<ChatStatus> => ipcRenderer.invoke('chat:choose', id),
-  chatChooseAgent: (key: string): Promise<ChatStatus> => ipcRenderer.invoke('chat:agent', key),
+  chatChooseAgent: (key: string, applyHarness?: boolean): Promise<ChatStatus> => ipcRenderer.invoke('chat:agent', key, applyHarness),
   agentList: (): Promise<AgentList> => ipcRenderer.invoke('agent:list'),
   agentCompile: (key: string, compact?: boolean): Promise<CompiledAgent> => ipcRenderer.invoke('agent:compile', key, compact),
   agentSave: (params: { key: string; scope?: string; from_key?: string; content?: string; replace?: boolean }): Promise<unknown> =>

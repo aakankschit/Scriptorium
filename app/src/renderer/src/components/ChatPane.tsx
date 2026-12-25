@@ -28,7 +28,7 @@ import {
   stopWorkflow,
   warmChat,
 } from '../chat'
-import { agentAccessLabel, agentAccessNote, currentAgent, originLabel } from '../lib/agents'
+import { agentAccessLabel, agentAccessNote, assistantHarnessLabel, currentAgent, originLabel } from '../lib/agents'
 import { currentAssistant, currentEffort, currentRow, effortName, effortNote, modelRows, modesOf, pickerLabel, setupGuide, standing, usable } from '../lib/assistants'
 import { ChatBoard, useDraftScope, useDraftAnswer, useTranscriptScroll } from './DraftChats'
 import { focusChat } from '../draftChats'
@@ -786,7 +786,7 @@ function AgentPicker() {
           className="agent-picker-button"
           aria-haspopup="dialog"
           aria-expanded={open}
-          title="Choose the Scriptorium writing agent and ruleset (works with any linked model)"
+          title="Choose the Scriptorium writing or coding agent (works with Claude Code, Codex, Antigravity, or local models)"
           onClick={() => setOpen(!open)}
         >
           <span className="picker-label">Agent</span>
@@ -796,11 +796,12 @@ function AgentPicker() {
         {open && (
           <div className="picker-panel" role="dialog" aria-label="Writing agent" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
             <section>
-              <h4>Writing agent</h4>
-              <p className="pick-about">Runs on whichever model you have chosen above, with Scriptorium’s writing rules and guardrails.</p>
+              <h4>Scriptorium agent</h4>
+              <p className="pick-about">Runs on whichever harness you have chosen above, or connects to the agent’s default harness automatically.</p>
               <div role="radiogroup" aria-label="Writing agent">
                 {list.agents.map((agent) => {
                   const on = agent.key === (active?.key ?? activeKey)
+                  const harness = assistantHarnessLabel(agent.preferred_assistant)
                   return (
                     <button
                       key={agent.key}
@@ -815,6 +816,8 @@ function AgentPicker() {
                       <span className="pick-text">
                         <span className="pick-title">
                           {agent.name}
+                          {harness && <span className="pick-state ready">{harness}</span>}
+                          {agent.qmd_code_only && <span className="pick-state unknown">code blocks only</span>}
                           {agent.workflow?.length ? <span className="agent-badge workflow">{agent.workflow.length}-stage</span> : null}
                           {agent.access !== 'edit' && <span className={'agent-badge ' + agent.access}>{agentAccessLabel(agent.access)}</span>}
                           {agent.origin !== 'shipped' && <span className="pick-state unknown">{originLabel(agent.origin)}</span>}
@@ -837,6 +840,11 @@ function AgentPicker() {
       {active && active.access !== 'edit' && (
         <span className={'agent-badge ' + active.access} title={agentAccessNote(active.access)}>
           {agentAccessLabel(active.access)}
+        </span>
+      )}
+      {active?.qmd_code_only && (
+        <span className="pick-state unknown" title="Only reads executable code blocks in .qmd files to save tokens">
+          Code blocks only
         </span>
       )}
       <span className="spacer" />

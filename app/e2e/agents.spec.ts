@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { launch, makePaper, quit, type Running } from './helpers'
@@ -131,5 +131,55 @@ test.describe('Custom writing agents', () => {
     await wfBar.getByRole('button', { name: 'Continue to Check & Critique' }).click()
     await expect(wfBar).toContainText('Workflow finished.')
     expect(note('codex-started.json')).toMatchObject({ sandbox: 'read-only' })
+  })
+
+  test('auto-selects a coding agent default harness, allows manual override, and runs Python checks', async () => {
+    paper = makePaper()
+    mkdirSync(path.join(paper, 'code'), { recursive: true })
+    writeFileSync(path.join(paper, 'code', 'figlib.py'), 'def size(kind):\n    return (3.3, 2.5)\n', 'utf8')
+    running = await launch(paper, undefined, { claude: true, codex: true })
+    page = running.page
+    await expect(page.locator('.agent-picker-button')).toContainText('General Assistant', { timeout: 60_000 })
+    await expect(page.locator('.picker-button')).toContainText('Claude')
+
+    // Customize Coding Agent pinned to ChatGPT (Codex) in this paper
+    await page.locator('.agent-manage-link').click()
+    const dialog = page.getByRole('dialog', { name: 'Writing agents and rules' })
+    await expect(dialog.locator('[data-agent-key="coder"]')).toContainText('Coding Agent')
+    await dialog.locator('[data-agent-key="coder"]').getByRole('button', { name: 'Customize' }).click()
+    const form = dialog.getByRole('form', { name: 'New writing agent' })
+    await form.getByLabel('Display name').fill('Codex Coder')
+    await form.getByLabel('Save in').selectOption('paper')
+    await form.getByLabel('Default harness').selectOption('chatgpt')
+    await form.getByRole('button', { name: 'Save agent' }).click()
+
+    const row = dialog.locator('[data-agent-key="codex-coder"]')
+    await expect(row).toContainText('Codex Coder')
+    await expect(row).toContainText('Codex')
+
+    // Activating the coding agent auto-switches the active harness from Claude to ChatGPT (Codex)
+    await row.getByRole('button', { name: 'Use' }).click()
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(page.locator('.agent-picker-button')).toContainText('Codex Coder')
+    await expect(page.locator('.picker-button')).toContainText('ChatGPT')
+
+    // Send an edit to code/figlib.py introducing a syntax error and verify Python syntax check fires
+    await box().fill('edit code/figlib.py: def size => def size(')
+    await box().press('Enter')
+    const ask = page.locator('.chat-items .ask')
+    await expect(ask).toContainText('ChatGPT wants to make this edit')
+    await ask.getByRole('button', { name: 'Accept' }).click()
+    const checksStrip = page.locator('.turn-checks')
+    await expect(checksStrip).toBeVisible()
+    await expect(checksStrip).toContainText('1 Python syntax')
+    expect(note('codex-started.json').developerInstructions).toContain('Active Scriptorium Agent: Codex Coder')
+    expect(note('codex-started.json').developerInstructions).toContain('### Paper Code Environment')
+
+    // Manual override back to Claude keeps Codex Coder active
+    await page.locator('.picker-button').click()
+    await page.locator('.picker-panel').getByRole('radiogroup', { name: 'Assistant' }).getByRole('radio', { name: /^Claude/ }).click()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.picker-button')).toContainText('Claude')
+    await expect(page.locator('.agent-picker-button')).toContainText('Codex Coder')
   })
 })

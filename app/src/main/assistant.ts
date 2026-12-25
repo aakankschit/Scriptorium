@@ -12,11 +12,12 @@ import { promises as fs, realpathSync } from 'node:fs'
 import path from 'node:path'
 import type { AgentAccess, AppToolName, AssistantInfo, ChatAnswer, ChatEvent, ChatMode, ChatPast, ChatPhase, EditPreview } from '@shared/types'
 
-/** What the active Scriptorium writing agent contributes to a chat session. */
+/** What the active Scriptorium writing or coding agent contributes to a chat session. */
 export interface ActiveAgent {
   key: string
   name: string
   access: AgentAccess
+  qmdCodeOnly?: boolean
   instructions: string
 }
 
@@ -129,7 +130,7 @@ export function readOnlyCommand(command: string): boolean {
   if (/^scriptorium env(?: --json)?(?: list)?(?: --json)?$/.test(line)) return true
   // running a cell runs the paper's code, so "fig run" is asked about each time; listing the cells is not
   // looking at the paper's history is free too; undo and restore write files, so they are asked about
-  if (!/^(?:git (?:status|diff|log)|scriptorium (?:ledger (?:show|list|summary)|fig list|agent (?:list|rules|show|prompt|validate)|check|history (?:status|turns|list|changed|show|versions|diff|comment)))(?: [\w@%+=:,.\/\\~^-]+)*$|^scriptorium history remote(?: --json)?$/.test(line)) return false
+  if (!/^(?:git (?:status|diff|log)|scriptorium (?:ledger (?:show|list|summary)|fig (?:list|show)|agent (?:list|rules|show|prompt|validate)|check|history (?:status|turns|list|changed|show|versions|diff|comment)))(?: [\w@%+=:,.\/\\~^-]+)*$|^scriptorium history remote(?: --json)?$/.test(line)) return false
   // git can be told to write what it would print
   return !line.split(' ').some((word) => word.startsWith('--output') || word === '-o')
 }

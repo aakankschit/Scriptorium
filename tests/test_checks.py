@@ -134,3 +134,46 @@ def test_clean_manuscript_passes_cli_and_rpc(sample_paper: tuple[Path, Path], ca
     finally:
         proc.terminate()
         proc.wait(timeout=5)
+
+
+def test_python_syntax_and_figure_cells_checks(sample_paper: tuple[Path, Path]) -> None:
+    paper, _ = sample_paper
+    (paper / "code").mkdir()
+    (paper / "code" / "bad.py").write_text("def broken(:\n    return 1\n", encoding="utf-8")
+    (paper / "code" / "good.py").write_text("def ok():\n    return 1\n", encoding="utf-8")
+    (paper / "sections" / "_results.qmd").write_text(
+        "Prose line here.\n"
+        "\n"
+        "::: {#fig-a}\n"
+        "```{python}\n"
+        "#| label: fig-a\n"
+        "%matplotlib inline\n"
+        "x = 1\n"
+        "```\n"
+        ":::\n"
+        "\n"
+        "::: {#fig-a}\n"
+        "```{python}\n"
+        "#| label: fig-a\n"
+        "if True\n"
+        "    export(fig, 'fig-a')\n"
+        "```\n"
+        ":::\n",
+        encoding="utf-8",
+    )
+
+    report = checks.run_checks(agent="coder", start=paper)
+    assert report["ok"] is False
+    assert report["checks"] == ["python_syntax", "figure_cells"]
+    assert "code/bad.py" in report["files"]
+    assert "code/good.py" in report["files"]
+
+    syntax_findings = [f for f in report["findings"] if f["check"] == "python_syntax"]
+    assert len(syntax_findings) == 2
+    by_file = {f["file"]: f for f in syntax_findings}
+    assert by_file["code/bad.py"]["line"] == 1
+    assert by_file["sections/_results.qmd"]["line"] == 14
+
+    fig_findings = [f for f in report["findings"] if f["check"] == "figure_cells"]
+    assert any("does not call `export(...)`" in f["message"] for f in fig_findings)
+    assert any("Duplicate figure label `fig-a`" in f["message"] for f in fig_findings)

@@ -4,6 +4,7 @@
 
 import type { ChatEvent, ChatPast, EditPreview } from '@shared/types'
 import type { ChatItem, ChatState } from '@shared/chatWorkspace'
+import type { ActiveCodeCell } from './qmdCells'
 export type { ChatItem, ChatState } from '@shared/chatWorkspace'
 
 export const EMPTY_CHAT: ChatState = {
@@ -167,24 +168,32 @@ export function appliedEdits(state: ChatState, item: Extract<ChatItem, { kind: '
 /** One list for "none", so that whoever watches for a change sees none. */
 const NO_EDITS: EditPreview[] = []
 
-/** What the author has in front of them, for Claude to read "this" and "here" by. */
+/** What the author has in front of them, for the assistant to read "this" and "here" by. */
 export interface ChatContext {
   file: string | null
   line: number | null
   selection: string | null
   comment: string | null
+  /** Active executable code block when the cursor is inside a `.qmd` cell or figure div. */
+  cell?: ActiveCodeCell | null
+  /** File-level setup cell (e.g. `from figlib import ...`) when distinct from `cell`. */
+  setupCell?: ActiveCodeCell | null
 }
 
 /** The context as the chip beside the message box says it. */
 export function contextLabel(c: ChatContext): string | null {
   const parts: string[] = []
-  if (c.file) parts.push(c.file.slice(c.file.lastIndexOf('/') + 1) + (c.line ? ':' + c.line : ''))
+  if (c.file) {
+    const base = c.file.slice(c.file.lastIndexOf('/') + 1) + (c.line ? ':' + c.line : '')
+    const tag = c.cell ? ` (${c.cell.label ?? `${c.cell.lang} cell`})` : ''
+    parts.push(base + tag)
+  }
   if (c.selection) parts.push('selection')
   if (c.comment) parts.push(c.comment)
   return parts.length ? parts.join(' · ') : null
 }
 
-/** A message with the context under it, in the block the system prompt tells Claude about. */
+/** A message with the context under it, in the block the system prompt tells the assistant about. */
 export function withContext(text: string, c: ChatContext | null): string {
   if (!c || !contextLabel(c)) return text
   const lines: string[] = []
@@ -192,6 +201,14 @@ export function withContext(text: string, c: ChatContext | null): string {
   if (c.line) lines.push('line: ' + c.line)
   if (c.selection) lines.push('selection: ' + JSON.stringify(c.selection.length > 2000 ? c.selection.slice(0, 2000) + '…' : c.selection))
   if (c.comment) lines.push('comment: ' + c.comment)
+  if (c.setupCell) {
+    lines.push(`setup_cell: lines ${c.setupCell.startLine}-${c.setupCell.endLine} [${c.setupCell.lang}]`)
+    lines.push('<setup_cell>\n' + c.setupCell.numbered + '\n</setup_cell>')
+  }
+  if (c.cell) {
+    lines.push(`code_cell: ${c.cell.label ?? '(unlabelled)'} [${c.cell.lang}] lines ${c.cell.startLine}-${c.cell.endLine}`)
+    lines.push('<code_cell>\n' + c.cell.numbered + '\n</code_cell>')
+  }
   return `${text}\n\n<scriptorium-context>\n${lines.join('\n')}\n</scriptorium-context>`
 }
 

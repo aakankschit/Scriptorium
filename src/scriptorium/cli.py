@@ -31,6 +31,7 @@ Paper setup
 
 Figures
   fig list QMD         list a file's code cells
+  fig show QMD [LABEL] print only a file's code cells with line numbers (no prose)
   fig run QMD LABEL    run one figure cell and write a preview PNG (about a second)
   fig diff OLD NEW     does a ported figure reproduce the original?
   fig check            after a render: references, images, renumbering, sizes
@@ -234,9 +235,10 @@ def _env(argv: list[str]) -> int:
 
 
 FIG_USAGE = """\
-usage: scriptorium fig <list|run|diff|check> ...
+usage: scriptorium fig <list|show|run|diff|check> ...
 
   fig list QMD                    list a file's code cells
+  fig show QMD [LABEL]            print only the code cells of QMD with line numbers (omitting prose)
   fig run QMD LABEL [--dpi N]     run one figure cell, write .scriptorium/preview/LABEL.png
   fig diff OLD NEW [--out PNG]    compare a figure with the one it should reproduce
   fig check [--pdf] [--tex]       check a rendered manuscript's figures
@@ -251,6 +253,9 @@ def _fig(argv: list[str]) -> int:
     if sub == "list":
         from . import run_cell
         return run_cell.main([*rest, "--list"], prog="scriptorium fig list")
+    if sub == "show":
+        from . import run_cell
+        return run_cell.show_main(rest, prog="scriptorium fig show")
     if sub == "run":
         from . import run_cell
         return run_cell.main(rest, prog="scriptorium fig run")

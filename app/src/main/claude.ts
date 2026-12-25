@@ -18,6 +18,7 @@
 
 import type {
   CanUseTool,
+  HookCallback,
   Options,
   PermissionMode,
   PermissionResult,
@@ -27,6 +28,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import { inspectionCommand } from './inspection'
+import { qmdBashDumpBlocked, qmdReadCheck } from './qmdScope'
 import { MODE_TITLES } from '@shared/modes'
 import type { AppToolName, ChatAnswer, ChatAsk, ChatBlock, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
 import { version } from '../../package.json'
@@ -56,6 +58,8 @@ const READ_ONLY = [
   'Bash(scriptorium ledger show:*)',
   'Bash(scriptorium ledger list:*)',
   'Bash(scriptorium ledger summary:*)',
+  'Bash(scriptorium fig list:*)',
+  'Bash(scriptorium fig show:*)',
   'Bash(scriptorium agent list:*)',
   'Bash(scriptorium agent rules:*)',
   'Bash(scriptorium agent show:*)',
@@ -252,6 +256,7 @@ export class ClaudeSession implements ChatSession {
         mcpServers: { app: this.appTools() },
       }),
       ...(readOnly ? { disallowedTools: ['Edit', 'Write', 'NotebookEdit'] } : {}),
+      ...(o.agent?.qmdCodeOnly ? { hooks: { PreToolUse: [{ matcher: 'Read|Bash', hooks: [this.qmdCodeOnlyHook] }] } } : {}),
       includePartialMessages: true,
       systemPrompt: { type: 'preset', preset: 'claude_code', append: composePrompt(!o.review && !o.privateDraft, o.agent) },
       stderr: (data) => (this.stderrTail = (this.stderrTail + data).slice(-3000)),
@@ -511,8 +516,37 @@ export class ClaudeSession implements ChatSession {
     }
   }
 
+  /** Block full-file reads or shell dumps of `.qmd` manuscripts when `qmd_code_only` is active. */
+  private qmdCodeOnlyHook: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {}
+    const args = (input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {}) as Record<string, unknown>
+    if (input.tool_name === 'Read') {
+      const file = typeof args.file_path === 'string' ? args.file_path : ''
+      const check = qmdReadCheck(this.o.cwd, file, { offset: args.offset, limit: args.limit })
+      if (!check.allowed) {
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: check.reason } }
+      }
+    } else if (input.tool_name === 'Bash' && typeof args.command === 'string') {
+      const blocked = qmdBashDumpBlocked(args.command)
+      if (blocked) {
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: blocked } }
+      }
+    }
+    return {}
+  }
+
   /** Put a tool call, or Claude's questions, to the author and wait for their say. */
   private ask: CanUseTool = async (tool, input, options): Promise<PermissionResult> => {
+    if (this.o.agent?.qmdCodeOnly) {
+      if (tool === 'Read' && typeof input.file_path === 'string') {
+        const check = qmdReadCheck(this.o.cwd, input.file_path, { offset: input.offset, limit: input.limit })
+        if (!check.allowed) return { behavior: 'deny', message: check.reason }
+      }
+      if (tool === 'Bash' && typeof input.command === 'string') {
+        const blocked = qmdBashDumpBlocked(input.command)
+        if (blocked) return { behavior: 'deny', message: blocked }
+      }
+    }
     if (this.o.agent?.access === 'read-only') {
       const mutatesFile = tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit'
       if (tool === 'Bash' && !options.blockedPath && typeof input.command === 'string' &&

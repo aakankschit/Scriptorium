@@ -80,7 +80,18 @@ function PrivateChat({ row, Item }: { row: DraftChat; Item: Message }) {
           }}>
             {status?.assistants.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
-          <select aria-label="Writing agent" value={config.agent} disabled={row.started} onChange={(e) => edit({ agent: e.target.value })}>
+          <select aria-label="Writing agent" value={config.agent} disabled={row.started} onChange={(e) => {
+            const nextKey = e.target.value
+            const nextAgent = agents?.agents.find((a) => a.key === nextKey)
+            const preferred = nextAgent?.preferred_assistant
+            const preferredProvider = preferred ? status?.assistants.find((a) => a.id === preferred) : undefined
+            if (preferredProvider && preferredProvider.id !== config.provider) {
+              edit({ agent: nextKey, ...providerDefaults(preferredProvider) })
+              void window.api.chatLook([preferredProvider.id]).catch(() => notify('Could not check this assistant.'))
+            } else {
+              edit({ agent: nextKey })
+            }
+          }}>
             {agents?.agents.filter((a) => !a.problem && !a.workflow?.length).map((a) => <option key={a.key} value={a.key}>{a.name}</option>)}
           </select>
           {!!provider?.models.length && !row.started && <select aria-label="Model" value={config.model ?? ''} onChange={(e) => edit({ model: e.target.value || null, effort: null })}>
