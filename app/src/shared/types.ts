@@ -706,9 +706,11 @@ export interface AgentInfo {
   extends: string | null
   rules: string[]
   use_paper_style_guide: boolean
+  qmd_code_only: boolean
   access: AgentAccess
   context: string[]
   checks: string[]
+  preferred_assistant: AssistantId | null
   recommended_effort: string | null
   workflow: WorkflowStage[] | null
   body: string
@@ -734,8 +736,10 @@ export interface CompiledAgent {
   origin: AgentOrigin
   source: string
   access: AgentAccess
+  qmd_code_only: boolean
   checks: string[]
   banned_phrases: string[]
+  preferred_assistant: AssistantId | null
   recommended_effort: string | null
   instructions: string
   rules: { key: string; name: string; origin: AgentOrigin; source: string }[]

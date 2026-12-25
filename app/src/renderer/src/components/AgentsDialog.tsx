@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AgentAccess, AgentInfo, AgentRuleInfo, CompiledAgent } from '@shared/types'
+import type { AgentAccess, AgentInfo, AgentRuleInfo, AssistantId, CompiledAgent } from '@shared/types'
 import {
   chooseAgent,
   closeAgentsDialog,
@@ -11,7 +11,9 @@ import {
 } from '../chat'
 import {
   ACCESS_OPTIONS,
+  ASSISTANT_OPTIONS,
   agentAccessLabel,
+  assistantHarnessLabel,
   buildAgentMarkdown,
   buildRuleMarkdown,
   CHECK_OPTIONS,
@@ -140,6 +142,21 @@ function AgentEditor({
             ))}
           </select>
         </label>
+        <label className="agent-field">
+          <span>Default harness</span>
+          <select
+            className="np-input"
+            value={draft.preferred_assistant}
+            title="Automatically switches to this harness when you pick this agent; you can still switch manually anytime."
+            onChange={(e) => setDraft({ preferred_assistant: e.target.value as AssistantId | '' })}
+          >
+            {ASSISTANT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <label className="agent-field">
         <span>Description</span>
@@ -191,6 +208,17 @@ function AgentEditor({
               <span>{c.label}</span>
             </label>
           ))}
+          <label
+            className="agent-check"
+            title="Block full-file reads of .qmd manuscripts so this agent only inspects executable code blocks (saves tokens)."
+          >
+            <input
+              type="checkbox"
+              checked={draft.qmd_code_only}
+              onChange={(e) => setDraft({ qmd_code_only: e.target.checked })}
+            />
+            <span>Only read code blocks in <code>.qmd</code> files</span>
+          </label>
         </fieldset>
 
         <fieldset className="agent-fieldset">
@@ -389,6 +417,8 @@ function PromptPreview({
         <>
           <p className="np-hint">
             Guardrail: <b>{agentAccessLabel(compiled.access)}</b>
+            {compiled.qmd_code_only ? ' · .qmd scope: code blocks only' : ''}
+            {compiled.preferred_assistant ? ` · Default harness: ${assistantHarnessLabel(compiled.preferred_assistant)}` : ''}
             {compiled.rules.length > 0 ? ` · Rulesets: ${compiled.rules.map((r) => r.name).join(', ')}` : ''}
             {compiled.style_guide ? ` · Style guide: ${compiled.style_guide}` : ''}
           </p>
@@ -429,12 +459,15 @@ function AgentRow({
 }) {
   const [removing, setRemoving] = useState(false)
   const removable = agent.origin !== 'shipped'
+  const harness = assistantHarnessLabel(agent.preferred_assistant)
   return (
     <div className={'journal-row' + (active ? ' own' : '')} data-agent-key={agent.key}>
       <div className="journal-what">
         <div className="journal-name">
           {agent.name}
           {active && <span className="pick-state ready">active</span>}
+          {harness && <span className="pick-state unknown">{harness}</span>}
+          {agent.qmd_code_only && <span className="pick-state unknown">code blocks only</span>}
           {agent.access !== 'edit' && <span className={'agent-badge ' + agent.access}>{agentAccessLabel(agent.access)}</span>}
         </div>
         <div className="journal-note">

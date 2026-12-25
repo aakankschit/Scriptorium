@@ -584,7 +584,7 @@ async function createChat(contents: WebContents, agentKey: string, resume?: stri
   let activeAgent: ActiveAgent = { key: DEFAULT_AGENT, name: 'General Assistant', access: 'edit', instructions: '' }
   try {
     const compiled = await paper.backend.call<CompiledAgent>('agent.compile', { key: agentKey, compact: id === 'local' })
-    activeAgent = { key: compiled.key, name: compiled.name, access: compiled.access, instructions: compiled.instructions }
+    activeAgent = { key: compiled.key, name: compiled.name, access: compiled.access, qmdCodeOnly: compiled.qmd_code_only, instructions: compiled.instructions }
   } catch (e) {
     if (review || agentKey !== DEFAULT_AGENT) throw e
   }
@@ -1016,13 +1016,26 @@ function registerIpc(): void {
     }
     return chatStatus(event.sender)
   })
-  ipcMain.handle('chat:agent', (event, key: string) => {
+  ipcMain.handle('chat:agent', async (event, key: string, applyHarness = true) => {
     const next = typeof key === 'string' && key.trim() ? key.trim() : DEFAULT_AGENT
-    if (next !== activeAgentKey(event.sender)) {
-      settings.update({ agent: next })
-      selectPaperChat(event.sender.id, { ...preferences(event.sender.id), agent: next })
+    if (!agentCache.has(event.sender.id)) await refreshAgents(event.sender)
+    const row = agentCache.get(event.sender.id)?.agents.find((a) => a.key === next)
+    const preferred =
+      applyHarness && row?.preferred_assistant && ASSISTANT_IDS.includes(row.preferred_assistant)
+        ? row.preferred_assistant
+        : null
+    const s = preferences(event.sender.id)
+    const nextAssistant = preferred ?? s.assistant
+    const switchedAssistant = nextAssistant !== s.assistant
+    if (next !== activeAgentKey(event.sender) || switchedAssistant) {
+      settings.update({ agent: next, ...(switchedAssistant ? { assistant: nextAssistant } : {}) })
+      selectPaperChat(event.sender.id, { ...s, agent: next, assistant: nextAssistant })
       endChat(event.sender.id)
       pushStatus()
+      if (switchedAssistant) {
+        const cwd = sessions.get(event.sender.id)?.repo ?? os.homedir()
+        void look(nextAssistant, cwd)
+      }
     }
     return chatStatus(event.sender)
   })

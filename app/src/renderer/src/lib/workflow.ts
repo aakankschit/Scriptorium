@@ -7,6 +7,8 @@ export const CHECK_LABELS: Record<string, string> = {
   one_sentence_per_line: '1-sentence/line',
   ai_tells: 'AI tells',
   todos: 'TODOs',
+  python_syntax: 'Python syntax',
+  figure_cells: 'figure cells',
 }
 
 export function checkLabel(name: string): string {
@@ -32,7 +34,7 @@ export function formatFindings(findings: CheckFinding[], limit = 25): string {
 /** Message sent when the author clicks "Ask agent to fix" on a turn's check strip. */
 export function fixChecksPrompt(report: CheckReport): string {
   return [
-    'Please fix these deterministic writing check findings in the files you just edited (keep edits minimal and preserve meaning):',
+    'Please fix these deterministic check findings in the files you just edited (keep edits minimal and preserve intent):',
     '',
     formatFindings(report.findings),
   ].join('\n')

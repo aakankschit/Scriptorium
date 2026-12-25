@@ -30,7 +30,7 @@ function inspection(cwd: string, line: string): boolean {
   if (cmd === 'git' || cmd === 'scriptorium') {
     // No arbitrary git flags, pager commands, output destinations or helper programs.
     if (cmd === 'scriptorium') return readOnlyCommand(line) && args.every((s) =>
-      !s.includes('..') && !s.startsWith('/') && !s.includes('=') && (!s.startsWith('-') || s === '--json'))
+      !s.includes('..') && !s.startsWith('/') && !s.includes('=') && (!s.startsWith('-') || s === '--json' || s === '--no-setup'))
     const [op, ...rest] = args
     const separator = rest.indexOf('--')
     if (separator >= 0 && (!['diff', 'log', 'ls-files', 'status'].includes(op) ||

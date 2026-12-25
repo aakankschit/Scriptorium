@@ -37,12 +37,24 @@ FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", 
 
 DEFAULT_AGENT = "general"
 ACCESS_LEVELS = ("read-only", "propose-only", "edit")
-CONTEXT_KINDS = ("journal", "outline", "bib_keys")
-CHECK_KINDS = ("citations", "one_sentence_per_line", "ai_tells", "todos")
+PREFERRED_ASSISTANTS = ("claude", "chatgpt", "gemini", "local")
+ASSISTANT_ALIASES = {
+    "claude": "claude",
+    "claude-code": "claude",
+    "chatgpt": "chatgpt",
+    "codex": "chatgpt",
+    "gemini": "gemini",
+    "antigravity": "gemini",
+    "agy": "gemini",
+    "local": "local",
+    "ollama": "local",
+}
+CONTEXT_KINDS = ("journal", "outline", "bib_keys", "code_env", "figures")
+CHECK_KINDS = ("citations", "one_sentence_per_line", "ai_tells", "todos", "python_syntax", "figure_cells")
 SCOPES = ("personal", "paper")
 
-STANDARD_BUDGET = {"style_guide": 12_000, "outline": 4_000, "bib_keys": 3_000}
-COMPACT_BUDGET = {"style_guide": 4_000, "outline": 1_500, "bib_keys": 800}
+STANDARD_BUDGET = {"style_guide": 12_000, "outline": 4_000, "bib_keys": 3_000, "code_env": 3_000, "figures": 3_000}
+COMPACT_BUDGET = {"style_guide": 4_000, "outline": 1_500, "bib_keys": 800, "code_env": 1_200, "figures": 1_200}
 
 AGENT_TEMPLATE = """\
 ---
@@ -255,9 +267,11 @@ def load_agent_file(path: Path, origin: str) -> dict[str, Any]:
         "extends": None,
         "rules": [],
         "use_paper_style_guide": True,
+        "qmd_code_only": False,
         "access": "edit",
         "context": [],
         "checks": [],
+        "preferred_assistant": None,
         "recommended_effort": None,
         "workflow": None,
         "body": "",
@@ -318,6 +332,13 @@ def load_agent_file(path: Path, origin: str) -> dict[str, Any]:
         else:
             problems.append("`use_paper_style_guide` must be true or false")
 
+    if "qmd_code_only" in meta:
+        explicit.add("qmd_code_only")
+        if isinstance(meta["qmd_code_only"], bool):
+            raw["qmd_code_only"] = meta["qmd_code_only"]
+        else:
+            problems.append("`qmd_code_only` must be true or false")
+
     if "access" in meta:
         explicit.add("access")
         if isinstance(meta["access"], str) and meta["access"].strip() in ACCESS_LEVELS:
@@ -354,6 +375,17 @@ def load_agent_file(path: Path, origin: str) -> dict[str, Any]:
                 raw["checks"] = chks
         except ValueError as e:
             problems.append(str(e))
+
+    if "preferred_assistant" in meta and meta["preferred_assistant"] is not None:
+        explicit.add("preferred_assistant")
+        raw_pref = meta["preferred_assistant"]
+        if isinstance(raw_pref, str) and raw_pref.strip().lower() in ASSISTANT_ALIASES:
+            raw["preferred_assistant"] = ASSISTANT_ALIASES[raw_pref.strip().lower()]
+        else:
+            problems.append(
+                f"`preferred_assistant` must be one of: {', '.join(PREFERRED_ASSISTANTS)} "
+                f"(or alias: codex, antigravity, ollama)"
+            )
 
     if "recommended_effort" in meta and meta["recommended_effort"] is not None:
         explicit.add("recommended_effort")
@@ -416,9 +448,11 @@ def _resolve_agent(
             "description",
             "rules",
             "use_paper_style_guide",
+            "qmd_code_only",
             "access",
             "context",
             "checks",
+            "preferred_assistant",
             "recommended_effort",
             "workflow",
         ):
@@ -471,8 +505,8 @@ def list_agents(start: Path | None = None) -> dict[str, Any]:
                 overrides.setdefault(k, []).append(raw_map[k]["origin"])
             raw_map[k] = item
 
-    # Sort with `general` first, then built-in writing agents, then alphabetical.
-    order = {"general": 0, "drafter": 1, "critic": 2, "reviewer": 3, "section-workflow": 4}
+    # Sort with `general` first, then built-in writing/coding agents, then alphabetical.
+    order = {"general": 0, "drafter": 1, "critic": 2, "reviewer": 3, "coder": 4, "section-workflow": 5}
     resolved_list: list[dict[str, Any]] = []
     for k in sorted(raw_map, key=lambda name: (order.get(name, 100), name)):
         res = _public_agent(_resolve_agent(k, raw_map, rules_map))
@@ -580,6 +614,114 @@ def _bib_keys_context(cfg: dict[str, Any], limit: int) -> str | None:
     )
 
 
+def _code_env_context(repo: Path, cfg: dict[str, Any], limit: int) -> str | None:
+    """Summarize the paper's Python interpreter, pyproject.toml, and `code/` tree."""
+    lines: list[str] = []
+    python = cfg.get("python")
+    if python:
+        lines.append(f"- Configured Python: `{python}`")
+    pyproject = repo / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            text = pyproject.read_text(encoding="utf-8").strip()
+        except OSError:
+            text = ""
+        if text:
+            clipped_py, _ = _clip_text(text, max(400, limit // 2), "# (pyproject.toml truncated)")
+            lines.append("```toml\n# pyproject.toml\n" + clipped_py + "\n```")
+    code_dir = repo / "code"
+    if code_dir.is_dir():
+        files: list[str] = []
+        for p in sorted(code_dir.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(repo)
+            if any(part.startswith(".") or part == "__pycache__" for part in rel.parts):
+                continue
+            files.append(rel.as_posix())
+        if files:
+            shown = files[:40]
+            more = f" (+{len(files) - len(shown)} more)" if len(files) > len(shown) else ""
+            lines.append("- Paper code files: " + ", ".join(f"`{f}`" for f in shown) + more)
+    data_proc = repo / "data" / "processed"
+    if data_proc.is_dir():
+        tables = sorted(
+            p.relative_to(repo).as_posix()
+            for p in data_proc.iterdir()
+            if p.is_file() and not p.name.startswith(".")
+        )
+        if tables:
+            shown = tables[:20]
+            more = f" (+{len(tables) - len(shown)} more)" if len(tables) > len(shown) else ""
+            lines.append("- Processed data tables: " + ", ".join(f"`{t}`" for t in shown) + more)
+    if not lines:
+        return None
+    body, _ = _clip_text("\n".join(lines), limit, "(Code environment summary truncated.)")
+    return f"### Paper Code Environment\n{body}"
+
+
+def _figures_context(repo: Path, cfg: dict[str, Any], limit: int) -> str | None:
+    """Inventory executable code/figure cells across `.qmd` sources and journal figure specs."""
+    from . import cells as qmdcells
+    from . import project
+
+    lines: list[str] = []
+    fig_prof = (cfg.get("journal_profile") or {}).get("figure") or {}
+    specs: list[str] = []
+    if fig_prof.get("single_column_cm"):
+        specs.append(f"single-column {fig_prof['single_column_cm']} cm")
+    if fig_prof.get("double_column_cm"):
+        specs.append(f"double-column {fig_prof['double_column_cm']} cm")
+    if fig_prof.get("dpi"):
+        specs.append(f"min {fig_prof['dpi']} dpi")
+    if specs:
+        lines.append("- Journal figure specs: " + ", ".join(specs))
+    max_s = (cfg.get("figures") or {}).get("max_cell_seconds")
+    if max_s:
+        lines.append(f"- Fast-cell target: <= {max_s}s per cell (`scriptorium fig run FILE LABEL`)")
+
+    candidates: list[Path] = []
+    root = project.find_root(repo=repo)
+    if root:
+        candidates = project.walk_includes(repo / root, resolve=True)
+    for top in sorted(repo.glob("*.qmd")):
+        if not top.name.startswith("_"):
+            for p in project.walk_includes(top, resolve=True):
+                if p not in candidates:
+                    candidates.append(p)
+    if not candidates:
+        candidates = sorted(
+            p.resolve()
+            for p in repo.rglob("*.qmd")
+            if not any(part.startswith(".") for part in p.relative_to(repo).parts)
+        )
+
+    cell_rows: list[str] = []
+    seen: set[Path] = set()
+    for p in candidates:
+        if not p.is_file() or p in seen:
+            continue
+        seen.add(p)
+        try:
+            rel = p.relative_to(repo.resolve()).as_posix()
+        except ValueError:
+            rel = p.name
+        for c in qmdcells.cells(p):
+            kind = "setup" if c.is_setup else (c.label or "(unlabelled)")
+            exported = ""
+            if c.label and c.label.startswith("fig-") and c.lang == "python":
+                exported = " [exports]" if "export(" in c.source else " [no export()]"
+            cell_rows.append(f"- `{rel}:{c.start}-{c.end}` `{c.lang}` `{kind}`{exported}")
+
+    if cell_rows:
+        lines.append("Executable cells:")
+        lines.extend(cell_rows)
+    if not lines:
+        return None
+    body, _ = _clip_text("\n".join(lines), limit, "(Figure cell inventory truncated; run `scriptorium fig list FILE`.)")
+    return f"### Paper Figure Cells\n{body}"
+
+
 def compile_agent(key: str = DEFAULT_AGENT, start: Path | None = None, *, compact: bool = False) -> dict[str, Any]:
     """Compile an agent's standing instructions, rulesets, context, and guardrails for a paper.
 
@@ -659,8 +801,26 @@ def compile_agent(key: str = DEFAULT_AGENT, start: Path | None = None, *, compac
         b = _bib_keys_context(cfg, budget["bib_keys"])
         if b:
             ctx_blocks.append(b)
+    if "code_env" in requested_ctx:
+        ce = _code_env_context(repo, cfg, budget["code_env"])
+        if ce:
+            ctx_blocks.append(ce)
+    if "figures" in requested_ctx:
+        fc = _figures_context(repo, cfg, budget["figures"])
+        if fc:
+            ctx_blocks.append(fc)
     if ctx_blocks:
         sections.append("## Paper Context\n\n" + "\n\n".join(ctx_blocks))
+
+    if agent.get("qmd_code_only"):
+        sections.append(
+            "## Quarto Code-Block Scope (Token-Saving Rule)\n\n"
+            "- Never read full `.qmd` files; skip manuscript prose.\n"
+            "- When editing a figure or code cell, rely on the code block supplied in `<scriptorium-context>`, "
+            "run `scriptorium fig show FILE [LABEL]` to inspect only the code blocks in a `.qmd` file with exact line numbers, "
+            "or pass explicit line ranges (`offset`/`limit` or `start_line`/`end_line`) strictly within a code cell from Paper Figure Cells.\n"
+            "- Leave moving code blocks between sections or editing manuscript prose to writing agents."
+        )
 
     return {
         "key": agent["key"],
@@ -669,8 +829,10 @@ def compile_agent(key: str = DEFAULT_AGENT, start: Path | None = None, *, compac
         "origin": agent["origin"],
         "source": agent["source"],
         "access": agent["access"],
+        "qmd_code_only": agent["qmd_code_only"],
         "checks": agent["checks"],
         "banned_phrases": banned_phrases,
+        "preferred_assistant": agent["preferred_assistant"],
         "recommended_effort": agent["recommended_effort"],
         "instructions": "\n\n".join(sections).strip(),
         "rules": used_rules,
@@ -879,6 +1041,10 @@ def main(argv: list[str] | None = None, prog: str = "scriptorium agent") -> int:
             print(f"{agent['name']} ({agent['key']}) [{agent['origin']}]")
             print(f"Source: {agent['source']}")
             print(f"Access: {agent['access']}")
+            if agent.get("qmd_code_only"):
+                print("QMD scope: code blocks only")
+            if agent.get("preferred_assistant"):
+                print(f"Harness: {agent['preferred_assistant']}")
             if agent.get("rules"):
                 print(f"Rules:  {', '.join(agent['rules'])}")
             if agent.get("context"):

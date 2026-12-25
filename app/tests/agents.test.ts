@@ -11,9 +11,12 @@ import { AcpSession } from '../src/main/acp'
 import { composePrompt, effectiveMode, READ_ONLY_DENIAL, readOnlyCommand, withoutContext, wrapAgentPrelude } from '../src/main/assistant'
 import { ClaudeSession, type Sdk } from '../src/main/claude'
 import { CodexSession } from '../src/main/codex'
+import { qmdBashDumpBlocked, qmdReadCheck } from '../src/main/qmdScope'
 import { DEFAULT_AGENT, lastChatFor, SettingsStore, withLastChat } from '../src/main/settings'
-import { agentAccessLabel, buildAgentMarkdown, buildRuleMarkdown, currentAgent, draftFromAgent, draftFromRule, originLabel, slugifyKey } from '../src/renderer/src/lib/agents'
+import { agentAccessLabel, assistantHarnessLabel, buildAgentMarkdown, buildRuleMarkdown, currentAgent, draftFromAgent, draftFromRule, originLabel, slugifyKey } from '../src/renderer/src/lib/agents'
 import { fixMessage } from '../src/renderer/src/lib/assistants'
+import { extractActiveQmdCell } from '../src/renderer/src/lib/qmdCells'
+import { contextLabel, withContext } from '../src/renderer/src/lib/transcript'
 import { checkBadges, fixChecksPrompt, stagePrompt, startWorkflowRun } from '../src/renderer/src/lib/workflow'
 import type { AgentList, ChatEvent, CheckReport } from '../src/shared/types'
 
@@ -69,6 +72,8 @@ describe('shared agent prompt, access ceiling, and read-only commands', () => {
     expect(readOnlyCommand('scriptorium agent list --json')).toBe(true)
     expect(readOnlyCommand('scriptorium agent show drafter')).toBe(true)
     expect(readOnlyCommand('scriptorium agent validate')).toBe(true)
+    expect(readOnlyCommand('scriptorium fig show sections/_results.qmd fig-demo --no-setup')).toBe(true)
+    expect(readOnlyCommand('scriptorium fig list sections/_results.qmd')).toBe(true)
     expect(readOnlyCommand('scriptorium check sections/_results.qmd --json')).toBe(true)
     expect(readOnlyCommand('scriptorium check sections\\_results.qmd --json')).toBe(true)
     expect(readOnlyCommand('scriptorium agent new my-agent')).toBe(false)
@@ -192,6 +197,72 @@ describe('ClaudeSession agent enforcement', () => {
     session.start()
     expect(captured()!.permissionMode).toBe('default')
     expect(captured()!.disallowedTools).toBeUndefined()
+    session.close()
+  })
+
+  it('registers PreToolUse hook to block full .qmd reads and shell dumps when qmdCodeOnly is true', async () => {
+    const { paper } = tempPaper()
+    writeFileSync(
+      path.join(paper, 'sections', '_results.qmd'),
+      [
+        '```{python}',
+        'from figlib import load, size, export',
+        '```',
+        '',
+        'Long manuscript prose paragraph one.',
+        'Long manuscript prose paragraph two.',
+        '',
+        '::: {#fig-demo}',
+        '```{python}',
+        '#| label: fig-demo',
+        'x = 1',
+        'export(fig, "fig-demo")',
+        '```',
+        ':::',
+      ].join('\n'),
+    )
+    const { sdk, captured } = fakeSdk()
+    const session = new ClaudeSession({
+      cwd: paper,
+      env: process.env,
+      model: null,
+      effort: null,
+      mode: () => 'auto',
+      agent: { key: 'coder', name: 'Coding Agent', access: 'edit', qmdCodeOnly: true, instructions: 'Code only.' },
+      emit: () => {},
+      callWindow: async () => ({}),
+      onSession: () => {},
+      onFound: () => {},
+      sdk,
+      apiKey: null,
+    })
+    session.start()
+    const opts = captured()!
+    const preHooks = opts.hooks?.PreToolUse
+    expect(preHooks?.length).toBe(1)
+    const hook = preHooks![0].hooks[0]
+    const ac = new AbortController()
+    const base = { session_id: 's1', transcript_path: '', cwd: paper, hook_event_name: 'PreToolUse' as const, tool_use_id: 'u1' }
+
+    // Full-file read of .qmd is blocked and lists exact cell ranges
+    const blockedRead = await hook({ ...base, tool_name: 'Read', tool_input: { file_path: 'sections/_results.qmd' } }, 'u1', { signal: ac.signal })
+    expect((blockedRead as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } }).hookSpecificOutput?.permissionDecision).toBe('deny')
+    expect((blockedRead as { hookSpecificOutput?: { permissionDecisionReason?: string } }).hookSpecificOutput?.permissionDecisionReason).toContain('fig-demo')
+    expect((blockedRead as { hookSpecificOutput?: { permissionDecisionReason?: string } }).hookSpecificOutput?.permissionDecisionReason).toContain('scriptorium fig show')
+
+    // Cell-bounded read is allowed
+    const okCellRead = await hook({ ...base, tool_name: 'Read', tool_input: { file_path: 'sections/_results.qmd', offset: 9, limit: 5 } }, 'u2', { signal: ac.signal })
+    expect(okCellRead).toEqual({})
+
+    // Standalone Python files are always allowed
+    const okPyRead = await hook({ ...base, tool_name: 'Read', tool_input: { file_path: 'code/figlib.py' } }, 'u3', { signal: ac.signal })
+    expect(okPyRead).toEqual({})
+
+    // Dumping .qmd via cat is blocked, while `scriptorium fig show` is allowed
+    const blockedCat = await hook({ ...base, tool_name: 'Bash', tool_input: { command: 'cat sections/_results.qmd' } }, 'u4', { signal: ac.signal })
+    expect((blockedCat as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision).toBe('deny')
+    const okShow = await hook({ ...base, tool_name: 'Bash', tool_input: { command: 'scriptorium fig show sections/_results.qmd fig-demo' } }, 'u5', { signal: ac.signal })
+    expect(okShow).toEqual({})
     session.close()
   })
 })
@@ -345,13 +416,23 @@ describe('renderer agent helpers and Markdown serialization', () => {
       ...draftFromAgent(null),
       name: 'Methods Drafter',
       description: 'Drafts methods sections with force-field details.',
+      preferred_assistant: 'chatgpt',
+      context: ['journal', 'code_env', 'figures'],
+      checks: ['python_syntax', 'figure_cells'],
       body: 'Always list software versions.',
     })
     expect(md).toMatch(/^---\n/)
     expect(md).toContain('name: Methods Drafter')
     expect(md).toContain('access: propose-only')
+    expect(md).toContain('preferred_assistant: chatgpt')
+    expect(md).toContain('code_env')
+    expect(md).toContain('python_syntax')
     expect(md).toContain('scientific-writing')
     expect(md).toContain('Always list software versions.')
+    expect(assistantHarnessLabel('claude')).toBe('Claude Code')
+    expect(assistantHarnessLabel('chatgpt')).toBe('Codex')
+    expect(assistantHarnessLabel('gemini')).toBe('Antigravity')
+    expect(assistantHarnessLabel(null)).toBe('')
 
     const ruleMd = buildRuleMarkdown({
       ...draftFromRule(null),
@@ -369,8 +450,8 @@ describe('renderer agent helpers and Markdown serialization', () => {
   it('resolves the active agent cleanly with fallback to general', () => {
     const list: AgentList = {
       agents: [
-        { key: 'general', name: 'General Assistant', description: '', extends: null, rules: [], use_paper_style_guide: false, access: 'edit', context: [], checks: [], recommended_effort: null, workflow: null, body: '', origin: 'shipped', source: '', problem: null },
-        { key: 'critic', name: 'Manuscript Critic', description: '', extends: null, rules: ['scientific-writing'], use_paper_style_guide: true, access: 'read-only', context: [], checks: [], recommended_effort: null, workflow: null, body: '', origin: 'shipped', source: '', problem: null },
+        { key: 'general', name: 'General Assistant', description: '', extends: null, rules: [], use_paper_style_guide: false, qmd_code_only: false, access: 'edit', context: [], checks: [], preferred_assistant: null, recommended_effort: null, workflow: null, body: '', origin: 'shipped', source: '', problem: null },
+        { key: 'critic', name: 'Manuscript Critic', description: '', extends: null, rules: ['scientific-writing'], use_paper_style_guide: true, qmd_code_only: false, access: 'read-only', context: [], checks: [], preferred_assistant: null, recommended_effort: null, workflow: null, body: '', origin: 'shipped', source: '', problem: null },
       ],
       rules: [],
       folders: { paper: '', personal: '', shipped: '' },
@@ -402,6 +483,16 @@ describe('deterministic check helpers and multi-step workflow prompts', () => {
       { check: 'one_sentence_per_line', label: '1-sentence/line', count: 0, ok: true },
       { check: 'ai_tells', label: 'AI tells', count: 1, ok: false },
     ])
+    expect(checkBadges({
+      files: ['code/figlib.py'],
+      checks: ['python_syntax', 'figure_cells'],
+      ok: false,
+      counts: { python_syntax: 1, figure_cells: 0 },
+      findings: [],
+    })).toEqual([
+      { check: 'python_syntax', label: 'Python syntax', count: 1, ok: false },
+      { check: 'figure_cells', label: 'figure cells', count: 0, ok: true },
+    ])
     const prompt = fixChecksPrompt(report)
     expect(prompt).toContain('sections/_results.qmd:5 [citations]')
     expect(prompt).toContain('sections/_results.qmd:7 [ai_tells]')
@@ -422,5 +513,125 @@ describe('deterministic check helpers and multi-step workflow prompts', () => {
     expect(p2).toContain('Paragraph 1: Binding gain.')
     expect(p2).toContain('Deterministic check findings (2 issue(s))')
     expect(p2).toContain('@fake2099')
+  })
+})
+
+describe('qmd_code_only token-saving guardrails and active code cell context', () => {
+  const sampleQmd = [
+    '```{python}',
+    'from figlib import load, size, export',
+    '```',
+    '',
+    'Manuscript prose sentence one.',
+    'Manuscript prose sentence two.',
+    '',
+    '::: {#fig-recovery}',
+    '```{python}',
+    '#| label: fig-recovery',
+    'df = load("summary")',
+    'export(fig, "fig-recovery")',
+    '```',
+    ':::',
+  ].join('\n')
+
+  it('checks .qmd read ranges and shell dumps accurately', () => {
+    const { paper } = tempPaper()
+    writeFileSync(path.join(paper, 'sections', '_results.qmd'), sampleQmd)
+    writeFileSync(path.join(paper, 'sections', '_prose.qmd'), 'Only prose here.\n')
+
+    expect(qmdReadCheck(paper, 'code/figlib.py').allowed).toBe(true)
+    expect(qmdReadCheck(paper, 'sections/_results.qmd').allowed).toBe(false)
+    expect(qmdReadCheck(paper, 'sections/_results.qmd', { offset: 9, limit: 5 }).allowed).toBe(true)
+    expect(qmdReadCheck(paper, 'sections/_results.qmd', { startLine: 8, endLine: 14 }).allowed).toBe(true)
+    expect(qmdReadCheck(paper, 'sections/_results.qmd', { offset: 1, limit: 14 }).allowed).toBe(false)
+    const noCells = qmdReadCheck(paper, 'sections/_prose.qmd')
+    expect(noCells.allowed).toBe(false)
+    if (!noCells.allowed) expect(noCells.reason).toContain('no executable code blocks')
+
+    expect(qmdBashDumpBlocked('cat sections/_results.qmd')).toContain('scriptorium fig show')
+    expect(qmdBashDumpBlocked('head -n 80 sections/_results.qmd')).toContain('scriptorium fig show')
+    expect(qmdBashDumpBlocked('scriptorium fig show sections/_results.qmd fig-recovery')).toBeNull()
+    expect(qmdBashDumpBlocked('cat code/figlib.py')).toBeNull()
+  })
+
+  it('extracts active code cell + setup cell into <scriptorium-context> without prose', () => {
+    // Cursor in prose -> null
+    expect(extractActiveQmdCell(sampleQmd, 5)).toBeNull()
+
+    // Cursor inside figure cell -> extracts cell + setup cell
+    const hit = extractActiveQmdCell(sampleQmd, 11)
+    expect(hit).not.toBeNull()
+    expect(hit!.cell.label).toBe('fig-recovery')
+    expect(hit!.cell.startLine).toBe(9)
+    expect(hit!.cell.endLine).toBe(13)
+    expect(hit!.setupCell?.label).toBe('setup')
+    expect(hit!.setupCell?.startLine).toBe(1)
+
+    const ctx = { file: 'sections/_results.qmd', line: 11, selection: null, comment: null, cell: hit!.cell, setupCell: hit!.setupCell }
+    expect(contextLabel(ctx)).toBe('_results.qmd:11 (fig-recovery)')
+    const msg = withContext('Add error bars to this plot', ctx)
+    expect(msg).toContain('<setup_cell>')
+    expect(msg).toContain('from figlib import load, size, export')
+    expect(msg).toContain('<code_cell>')
+    expect(msg).toContain('L11: df = load("summary")')
+    expect(msg).not.toContain('Manuscript prose sentence')
+  })
+
+  it('serializes qmd_code_only in custom agent Markdown when enabled', () => {
+    const md = buildAgentMarkdown({ ...draftFromAgent(null), name: 'Fast Coder', qmd_code_only: true })
+    expect(md).toContain('qmd_code_only: true')
+  })
+
+  it('auto-declines full .qmd shell dumps in Codex and ACP without prompting when qmdCodeOnly is true', async () => {
+    const { paper, log } = tempPaper()
+    writeFileSync(path.join(paper, 'sections', '_results.qmd'), sampleQmd)
+
+    const codexEvents: ChatEvent[] = []
+    const codex = new CodexSession({
+      cwd: paper,
+      env: { ...process.env, SCRIPTORIUM_FAKE_AGENT_LOG: log },
+      model: null,
+      effort: null,
+      mode: () => 'ask',
+      agent: { key: 'coder', name: 'Coding Agent', access: 'edit', qmdCodeOnly: true, instructions: 'Code only.' },
+      emit: (e) => codexEvents.push(e),
+      callWindow: async () => ({}),
+      onSession: () => {},
+      onFound: () => {},
+      command: FAKE_CODEX,
+    })
+    try {
+      await codex.send('run cat sections/_results.qmd')
+      for (let i = 0; i < 200 && !codexEvents.some((e) => e.type === 'result'); i++) {
+        await new Promise((r) => setTimeout(r, 15))
+      }
+      expect(codexEvents.some((e) => e.type === 'ask')).toBe(false)
+      const spoken = codexEvents.filter((e): e is Extract<ChatEvent, { type: 'delta' }> => e.type === 'delta').map((e) => e.text).join('')
+      expect(spoken).toContain('I did not run it.')
+    } finally {
+      codex.close()
+    }
+
+    const acpEvents: ChatEvent[] = []
+    const acp = new AcpSession({
+      cwd: paper,
+      env: { ...process.env, SCRIPTORIUM_FAKE_AGENT_LOG: log },
+      model: null,
+      effort: null,
+      mode: () => 'auto',
+      agent: { key: 'coder', name: 'Coding Agent', access: 'edit', qmdCodeOnly: true, instructions: 'Code only.' },
+      emit: (e) => acpEvents.push(e),
+      callWindow: async () => ({}),
+      onSession: () => {},
+      onFound: () => {},
+      command: FAKE_ACP,
+      engine: 'Antigravity',
+    })
+    try {
+      await acp.send('run cat sections/_results.qmd')
+      expect(acpEvents.some((e) => e.type === 'ask')).toBe(false)
+    } finally {
+      acp.close()
+    }
   })
 })

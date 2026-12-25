@@ -51,17 +51,24 @@ def test_builtin_agents_and_rules_valid(isolated_env: tuple[Path, Path]) -> None
 
     info = agents.list_agents(paper)
     keys = [a["key"] for a in info["agents"]]
-    assert keys[:4] == ["general", "drafter", "critic", "reviewer"]
+    assert keys[:6] == ["general", "drafter", "critic", "reviewer", "coder", "section-workflow"]
 
     by_key = {a["key"]: a for a in info["agents"]}
     assert by_key["general"]["access"] == "edit"
     assert by_key["drafter"]["access"] == "propose-only"
     assert by_key["critic"]["access"] == "read-only"
     assert by_key["reviewer"]["access"] == "propose-only"
+    assert by_key["coder"]["access"] == "edit"
+    assert by_key["coder"]["qmd_code_only"] is True
+    assert by_key["drafter"]["qmd_code_only"] is False
+    assert by_key["coder"]["rules"] == ["scientific-coding"]
+    assert by_key["coder"]["context"] == ["journal", "code_env", "figures"]
+    assert by_key["coder"]["checks"] == ["python_syntax", "figure_cells"]
     assert by_key["drafter"]["rules"] == ["scientific-writing"]
 
     rule_keys = [r["key"] for r in info["rules"]]
     assert "scientific-writing" in rule_keys
+    assert "scientific-coding" in rule_keys
 
 
 def test_three_tier_precedence_and_overrides(isolated_env: tuple[Path, Path]) -> None:
@@ -239,3 +246,109 @@ def test_server_rpc_agent_methods(isolated_env: tuple[Path, Path]) -> None:
     finally:
         proc.terminate()
         proc.wait(timeout=5)
+
+
+def test_coding_agent_context_and_preferred_assistant(isolated_env: tuple[Path, Path]) -> None:
+    paper, cfg_dir = isolated_env
+    (paper / "pyproject.toml").write_text('[project]\nname = "demo"\ndependencies = ["matplotlib", "pandas"]\n', encoding="utf-8")
+    (paper / "code" / "pipeline").mkdir(parents=True)
+    (paper / "code" / "figlib.py").write_text("def export(fig, label): pass\n", encoding="utf-8")
+    (paper / "code" / "pipeline" / "analyze.py").write_text("x = 1\n", encoding="utf-8")
+    (paper / "data" / "processed").mkdir(parents=True)
+    (paper / "data" / "processed" / "summary.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    (paper / "manuscript.qmd").write_text(
+        "# Results\n\n"
+        "::: {#fig-demo}\n"
+        "```{python}\n"
+        "#| label: fig-demo\n"
+        "export(fig, 'fig-demo')\n"
+        "```\n"
+        ":::\n",
+        encoding="utf-8",
+    )
+
+    compiled = agents.compile_agent("coder", paper)
+    assert compiled["access"] == "edit"
+    assert compiled["qmd_code_only"] is True
+    assert compiled["preferred_assistant"] is None
+    assert "Active Scriptorium Agent: Coding Agent" in compiled["instructions"]
+    assert "### Scientific Coding" in compiled["instructions"]
+    assert "### Paper Code Environment" in compiled["instructions"]
+    assert "code/figlib.py" in compiled["instructions"]
+    assert "code/pipeline/analyze.py" in compiled["instructions"]
+    assert "data/processed/summary.csv" in compiled["instructions"]
+    assert "### Paper Figure Cells" in compiled["instructions"]
+    assert "fig-demo" in compiled["instructions"]
+    assert "[exports]" in compiled["instructions"]
+    assert "Quarto Code-Block Scope" in compiled["instructions"]
+    assert "scriptorium fig show" in compiled["instructions"]
+
+    # Alias normalization + extends inheritance + invalid preferred_assistant reporting
+    personal = cfg_dir / "agents"
+    personal.mkdir(parents=True)
+    (personal / "codex-coder.md").write_text(
+        "---\nname: Codex Coder\nextends: coder\npreferred_assistant: codex\n---\nPrefer fast pytest loops.\n",
+        encoding="utf-8",
+    )
+    (personal / "agy-coder.md").write_text(
+        "---\nname: Antigravity Coder\nextends: coder\npreferred_assistant: antigravity\n---\n",
+        encoding="utf-8",
+    )
+    (personal / "child-coder.md").write_text(
+        "---\nname: Child Coder\nextends: codex-coder\n---\n",
+        encoding="utf-8",
+    )
+    (personal / "bad-harness.md").write_text(
+        "---\nname: Bad Harness\npreferred_assistant: unknown-cli\n---\n",
+        encoding="utf-8",
+    )
+
+    assert agents.get_agent("codex-coder", paper)["preferred_assistant"] == "chatgpt"
+    assert agents.get_agent("codex-coder", paper)["qmd_code_only"] is True
+    assert agents.get_agent("agy-coder", paper)["preferred_assistant"] == "gemini"
+    assert agents.get_agent("child-coder", paper)["preferred_assistant"] == "chatgpt"
+    assert agents.compile_agent("codex-coder", paper)["preferred_assistant"] == "chatgpt"
+
+    info = agents.list_agents(paper)
+    bad = next(a for a in info["agents"] if a["key"] == "bad-harness")
+    assert bad["problem"] and "preferred_assistant" in bad["problem"]
+
+
+def test_fig_show_cli_extracts_only_code_blocks(isolated_env: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    paper, _ = isolated_env
+    (paper / "sections").mkdir()
+    (paper / "sections" / "_results.qmd").write_text(
+        "```{python}\n"
+        "from figlib import load, size, export\n"
+        "```\n"
+        "\n"
+        "Long manuscript prose that should never be sent to the coding agent.\n"
+        "Another prose sentence about molecular dynamics.\n"
+        "\n"
+        "::: {#fig-demo}\n"
+        "```{python}\n"
+        "#| label: fig-demo\n"
+        "fig, ax = plt.subplots(figsize=size('single'))\n"
+        "export(fig, 'fig-demo')\n"
+        "```\n"
+        ":::\n",
+        encoding="utf-8",
+    )
+
+    # All cells, zero prose
+    capsys.readouterr()
+    assert cli.main(["fig", "show", "sections/_results.qmd"]) == 0
+    out = capsys.readouterr().out
+    assert "from figlib import load, size, export" in out
+    assert "L10: #| label: fig-demo" in out
+    assert "Long manuscript prose" not in out
+    assert "omitted 6 non-code lines" in out
+
+    # Single label with --no-setup + --json
+    assert cli.main(["fig", "show", "sections/_results.qmd", "fig-demo", "--no-setup", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["cells"]) == 1
+    assert payload["cells"][0]["label"] == "fig-demo"
+    assert payload["cells"][0]["start"] == 9
+    assert payload["cells"][0]["end"] == 13
+    assert "Long manuscript prose" not in json.dumps(payload)

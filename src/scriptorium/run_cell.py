@@ -174,3 +174,106 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
         return 3 if "exit" in res else 4
     print(json.dumps(res))
     return 0
+
+
+def show(
+    qmd: str | Path,
+    label: str | None = None,
+    *,
+    include_setup: bool = True,
+    cwd: str | Path | None = None,
+) -> dict:
+    """Return ONLY the executable code cells of a `.qmd` file (never prose), with 1-based line numbers."""
+    cfg = kitconfig.load(Path(cwd) if cwd else None, strict=False)
+    repo = Path(cwd or cfg["repo"]).resolve()
+    qmd_path = Path(qmd) if Path(qmd).is_absolute() else repo / qmd
+    qmd_resolved = qmd_path.resolve()
+    if not qmd_resolved.is_file():
+        raise FileNotFoundError(f"no such file: {qmd}")
+    try:
+        rel = qmd_resolved.relative_to(repo).as_posix()
+    except ValueError:
+        rel = qmd_resolved.name
+
+    file_lines = qmd_resolved.read_text(encoding="utf-8", errors="ignore").splitlines()
+    all_cells = qmdcells.cells(qmd_resolved)
+
+    selected: list[qmdcells.Cell]
+    if label:
+        if label == "setup":
+            selected = [c for c in all_cells if c.is_setup]
+        else:
+            target = next((c for c in all_cells if label in (c.options.get("label"), c.div)), None)
+            if target is None:
+                raise LookupError(f"no cell labelled {label} in {rel}")
+            selected = []
+            if include_setup:
+                for c in all_cells:
+                    if c.is_setup and c is not target:
+                        selected.append(c)
+            selected.append(target)
+    else:
+        selected = list(all_cells)
+
+    cell_line_count = 0
+    out_cells = []
+    for c in selected:
+        raw_lines = file_lines[c.start - 1 : c.end]
+        cell_line_count += len(raw_lines)
+        numbered = "\n".join(f"L{c.start + idx}: {ln}" for idx, ln in enumerate(raw_lines))
+        out_cells.append({
+            "start": c.start,
+            "end": c.end,
+            "lang": c.lang,
+            "label": "setup" if c.is_setup else (c.label or None),
+            "div": c.div,
+            "is_setup": c.is_setup,
+            "options": c.options,
+            "raw": "\n".join(raw_lines),
+            "numbered": numbered,
+        })
+
+    return {
+        "file": rel,
+        "total_lines": len(file_lines),
+        "omitted_lines": max(0, len(file_lines) - cell_line_count),
+        "cells": out_cells,
+    }
+
+
+def show_main(argv: list[str] | None = None, prog: str = "scriptorium fig show") -> int:
+    ap = argparse.ArgumentParser(
+        prog=prog,
+        description="Print only the executable code cells of a .qmd file with line numbers (omitting prose).",
+    )
+    ap.add_argument("qmd", help="the .qmd file to inspect")
+    ap.add_argument("label", nargs="?", help="optional cell label (or figure div id, or 'setup')")
+    ap.add_argument("--no-setup", action="store_true", help="when showing one label, omit the file's setup cell")
+    ap.add_argument("--json", action="store_true", help="output JSON")
+    a = ap.parse_args(argv)
+
+    try:
+        data = show(a.qmd, a.label, include_setup=not a.no_setup)
+    except FileNotFoundError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    except LookupError as e:
+        print(f"error: {e} (try `scriptorium fig list {a.qmd}`)", file=sys.stderr)
+        return 2
+
+    if a.json:
+        print(json.dumps(data, indent=2))
+        return 0
+
+    if not data["cells"]:
+        print(f"{data['file']}: no executable code cells ({data['total_lines']} prose lines omitted).")
+        return 0
+
+    for idx, c in enumerate(data["cells"]):
+        if idx:
+            print()
+        tag = c["label"] or "(unlabelled)"
+        print(f"=== {data['file']}:{c['start']}-{c['end']} [{c['lang']}] {tag} ===")
+        print(c["numbered"])
+    print(f"\n# omitted {data['omitted_lines']} non-code lines from {data['file']}")
+    return 0

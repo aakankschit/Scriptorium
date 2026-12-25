@@ -1,21 +1,24 @@
-"""Deterministic, zero-LLM writing checks for Quarto manuscripts.
+"""Deterministic, zero-LLM checks for Quarto manuscripts and paper code.
 
-    scriptorium check [FILE ...] [--checks citations,one_sentence_per_line,ai_tells,todos]
+    scriptorium check [FILE ...] [--checks citations,one_sentence_per_line,ai_tells,todos,python_syntax,figure_cells]
                       [--agent KEY] [--json]
 
-Every check runs locally on the paper's `.qmd` sources and `.bib` files so *any*
+Every check runs locally on the paper's `.qmd`, `.bib`, and `.py` sources so *any*
 linked model (Claude, ChatGPT, Gemini, or local Ollama) gets concrete, verifiable
-feedback on mechanical writing rules:
+feedback on mechanical writing and coding rules:
 
   citations              verify every `[@key]` exists in the bibliography (with fuzzy suggestions)
   one_sentence_per_line  flag prose lines containing more than one sentence
   ai_tells               scan prose against `banned_phrases` from active writing rulesets
   todos                  list unresolved `TODO` / `TODO(...)` markers
+  python_syntax          check Python AST syntax in `.py` files and `{python}` cells in `.qmd`
+  figure_cells           check `{python}` figure cells for duplicate labels and missing `export()` calls
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import sys
@@ -25,6 +28,7 @@ from typing import Any, Iterator
 from rapidfuzz import fuzz, process
 
 from . import agents as agents_mod
+from . import cells as qmdcells
 from . import config as kitconfig
 from . import project, refs
 
@@ -296,11 +300,119 @@ def check_todos(rel_path: str, text: str) -> list[dict[str, Any]]:
     return findings
 
 
+def _sanitize_python_source(source: str) -> str:
+    """Replace IPython line magics (`%...`) with `pass` so `ast.parse` keeps exact line numbers."""
+    out: list[str] = []
+    for line in source.splitlines():
+        if re.match(r"^\s*%[A-Za-z_]", line):
+            indent = line[: len(line) - len(line.lstrip())]
+            out.append(f"{indent}pass")
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def check_python_syntax(rel_path: str, text: str) -> list[dict[str, Any]]:
+    """Verify Python AST syntax in `.py` files and `{python}` cells inside `.qmd` files."""
+    findings: list[dict[str, Any]] = []
+    lines = text.splitlines()
+
+    if rel_path.endswith(".py"):
+        try:
+            ast.parse(text, filename=rel_path)
+        except SyntaxError as e:
+            line_no = e.lineno or 1
+            snippet = lines[line_no - 1].strip()[:160] if 1 <= line_no <= len(lines) else ""
+            findings.append({
+                "check": "python_syntax",
+                "file": rel_path,
+                "line": line_no,
+                "message": f"Python syntax error: {e.msg}",
+                "snippet": snippet,
+            })
+        return findings
+
+    i = 0
+    n = len(lines)
+    while i < n:
+        m = qmdcells.FENCE_OPEN.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        fence, lang = m.group(1), m.group(2)
+        j = i + 1
+        while j < n and not re.match(rf"^{fence}\s*$", lines[j]):
+            j += 1
+        if lang == "python":
+            code_lines: list[str] = []
+            code_start = i + 2  # 1-based line after opening fence
+            seen_code = False
+            for idx in range(i + 1, j):
+                line = lines[idx]
+                if not seen_code and qmdcells.OPTION.match(line):
+                    code_start = idx + 2
+                    continue
+                seen_code = True
+                code_lines.append(line)
+            if code_lines:
+                src = _sanitize_python_source("\n".join(code_lines))
+                try:
+                    ast.parse(src, filename=rel_path)
+                except SyntaxError as e:
+                    line_no = code_start + (e.lineno or 1) - 1
+                    snippet = lines[line_no - 1].strip()[:160] if 1 <= line_no <= len(lines) else ""
+                    findings.append({
+                        "check": "python_syntax",
+                        "file": rel_path,
+                        "line": line_no,
+                        "message": f"Python syntax error in `{{python}}` cell: {e.msg}",
+                        "snippet": snippet,
+                    })
+        i = j + 1
+    return findings
+
+
+def check_figure_cells(
+    rel_path: str,
+    path: Path,
+    seen_labels: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Static checks on `{python}` figure cells: duplicate `fig-*` labels and missing `export()` calls."""
+    if not rel_path.endswith(".qmd"):
+        return []
+    findings: list[dict[str, Any]] = []
+    lines = path.read_text(errors="ignore", encoding="utf-8").splitlines()
+    for cell in qmdcells.cells(path):
+        label = cell.label
+        if not label or not label.startswith("fig-"):
+            continue
+        snippet = lines[cell.start - 1].strip()[:160] if 1 <= cell.start <= len(lines) else ""
+        if label in seen_labels:
+            findings.append({
+                "check": "figure_cells",
+                "file": rel_path,
+                "line": cell.start,
+                "message": f"Duplicate figure label `{label}` (already defined at {seen_labels[label]})",
+                "snippet": snippet,
+            })
+        else:
+            seen_labels[label] = f"{rel_path}:{cell.start}"
+        if cell.lang == "python" and not cell.is_setup and "export(" not in cell.source:
+            findings.append({
+                "check": "figure_cells",
+                "file": rel_path,
+                "line": cell.start,
+                "message": f"Figure cell `{label}` does not call `export(...)`, so no submission figure is written",
+                "snippet": snippet,
+            })
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
 
-def _target_files(repo: Path, explicit: list[str] | None) -> list[tuple[str, Path]]:
+def _target_files(repo: Path, explicit: list[str] | None, *, include_python: bool = False) -> list[tuple[str, Path]]:
     out: list[tuple[str, Path]] = []
     seen: set[Path] = set()
     if explicit:
@@ -330,6 +442,14 @@ def _target_files(repo: Path, explicit: list[str] | None) -> list[tuple[str, Pat
                     candidates.append(p)
     if not candidates:
         candidates = sorted(p.resolve() for p in repo.rglob("*.qmd") if not any(part.startswith(".") for part in p.relative_to(repo).parts))
+    if include_python:
+        code_dir = repo / "code"
+        if code_dir.is_dir():
+            for p in sorted(code_dir.rglob("*.py")):
+                rel_parts = p.relative_to(repo).parts
+                if any(part.startswith(".") or part == "__pycache__" for part in rel_parts):
+                    continue
+                candidates.append(p.resolve())
     for p in candidates:
         if p.is_file() and p not in seen:
             seen.add(p)
@@ -381,7 +501,7 @@ def run_checks(
     else:
         wanted = list(DEFAULT_CHECKS)
 
-    targets = _target_files(repo, files)
+    targets = _target_files(repo, files, include_python="python_syntax" in wanted)
     known_keys: set[str] = set()
     if "citations" in wanted:
         try:
@@ -393,19 +513,26 @@ def run_checks(
     banned = _active_phrases(agent, repo) if "ai_tells" in wanted else []
 
     findings: list[dict[str, Any]] = []
+    seen_fig_labels: dict[str, str] = {}
     for rel, path in targets:
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        if "citations" in wanted:
-            findings.extend(check_citations(rel, text, known_keys))
-        if "one_sentence_per_line" in wanted:
-            findings.extend(check_one_sentence_per_line(rel, text))
-        if "ai_tells" in wanted:
-            findings.extend(check_ai_tells(rel, text, banned))
-        if "todos" in wanted:
-            findings.extend(check_todos(rel, text))
+        is_python = rel.endswith(".py")
+        if not is_python:
+            if "citations" in wanted:
+                findings.extend(check_citations(rel, text, known_keys))
+            if "one_sentence_per_line" in wanted:
+                findings.extend(check_one_sentence_per_line(rel, text))
+            if "ai_tells" in wanted:
+                findings.extend(check_ai_tells(rel, text, banned))
+            if "todos" in wanted:
+                findings.extend(check_todos(rel, text))
+            if "figure_cells" in wanted:
+                findings.extend(check_figure_cells(rel, path, seen_fig_labels))
+        if "python_syntax" in wanted:
+            findings.extend(check_python_syntax(rel, text))
 
     counts = {c: sum(1 for f in findings if f["check"] == c) for c in wanted}
     return {

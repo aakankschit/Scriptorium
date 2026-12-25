@@ -5,6 +5,7 @@ import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, Ch
 import { notify, openFile, requestRender, saveAll, setLayout } from './actions'
 import { editor } from './editor/controller'
 import { agentAccessLabel, currentAgent } from './lib/agents'
+import { extractActiveQmdCell } from './lib/qmdCells'
 import { currentAssistant, currentEffort, currentRow, draftMessage, fixMessage, modelRows, usable } from './lib/assistants'
 import { diffLines } from './lib/diff'
 import { addUser, answered, applyEvent, contextLabel, EMPTY_CHAT, withContext, withPast, type ChatContext, type ChatState } from './lib/transcript'
@@ -42,15 +43,18 @@ export async function loadAgents(): Promise<void> {
   }
 }
 
-/** Switch the active Scriptorium writing agent. Ends any open chat so the new prompt & guardrails take effect. */
+/** Switch the active Scriptorium agent. Ends any open chat so the new prompt, harness, and guardrails take effect. */
 export async function chooseAgent(key: string): Promise<void> {
   if ((get().assist?.agent ?? 'general') === key && !get().workflow) return
   endProposal()
   try {
-    set({ assist: await api.chatChooseAgent(key), chat: EMPTY_CHAT, chatQueue: [], turnChecks: {}, workflow: null })
+    const prevAssistant = get().assist?.current
+    const assist = await api.chatChooseAgent(key, true)
+    set({ assist, chat: EMPTY_CHAT, chatQueue: [], turnChecks: {}, workflow: null })
+    if (assist.current !== prevAssistant) void api.chatLook([assist.current]).catch(() => {})
     warmChat()
   } catch (e) {
-    notify('The writing agent could not be changed: ' + message(e))
+    notify('The agent could not be changed: ' + message(e))
   }
 }
 
@@ -275,10 +279,12 @@ async function runTurnChecks(turn: TurnDone): Promise<void> {
   const activeKey = s.assist?.agent ?? 'general'
   const agent = currentAgent(s.agents, activeKey)
   if (!agent?.checks.length) return
-  const qmdFiles = turn.files.filter((f) => f.state !== 'deleted' && f.path.endsWith('.qmd')).map((f) => f.path)
-  if (!qmdFiles.length) return
+  const checkFiles = turn.files
+    .filter((f) => f.state !== 'deleted' && (f.path.endsWith('.qmd') || f.path.endsWith('.py')))
+    .map((f) => f.path)
+  if (!checkFiles.length) return
   try {
-    const report = await api.backendCall<CheckReport>('check.run', { files: qmdFiles, checks: agent.checks, agent: agent.key })
+    const report = await api.backendCall<CheckReport>('check.run', { files: checkFiles, checks: agent.checks, agent: agent.key })
     set((prev) => ({ turnChecks: { ...prev.turnChecks, [turn.turn]: report } }))
   } catch {
     // older or mock backends without check.run skip quietly
@@ -324,7 +330,7 @@ async function dispatchWorkflowStage(run: WorkflowRun, context: ChatContext | nu
   const stageAgent = currentAgent(get().agents, stageAgentKey)
   workflowSwitching = true
   try {
-    const status = await api.chatChooseAgent(stageAgentKey)
+    const status = await api.chatChooseAgent(stageAgentKey, false)
     set({ assist: status })
   } finally {
     workflowSwitching = false
@@ -356,7 +362,7 @@ export async function stopWorkflow(): Promise<void> {
   stopChat()
   set({ workflow: { ...wf, status: 'stopped' } })
   try {
-    set({ assist: await api.chatChooseAgent(wf.agentKey) })
+    set({ assist: await api.chatChooseAgent(wf.agentKey, false) })
   } catch {
     // ignore restore errors
   }
@@ -366,7 +372,7 @@ export function clearWorkflow(): void {
   const wf = get().workflow
   set({ workflow: null })
   if (wf && (get().assist?.agent ?? 'general') !== wf.agentKey) {
-    void api.chatChooseAgent(wf.agentKey).then((assist) => set({ assist })).catch(() => {})
+    void api.chatChooseAgent(wf.agentKey, false).then((assist) => set({ assist })).catch(() => {})
   }
 }
 
@@ -412,7 +418,7 @@ function onEvent(event: ChatEvent): void {
       } else {
         set({ workflow: { ...wf, status: 'done', stageSummaries } })
         if ((get().assist?.agent ?? 'general') !== wf.agentKey) {
-          void api.chatChooseAgent(wf.agentKey).then((assist) => set({ assist })).catch(() => {})
+          void api.chatChooseAgent(wf.agentKey, false).then((assist) => set({ assist })).catch(() => {})
         }
       }
     }
@@ -425,16 +431,25 @@ function onEvent(event: ChatEvent): void {
 // Messages
 // ---------------------------------------------------------------------------
 
-/** What the author has in front of them: the file and line, a selection, the comment in hand. */
+/** What the author has in front of them: the file and line, a selection, the comment in hand,
+ * and (when the cursor is inside a `.qmd` code block) the active code cell + setup cell. */
 export function currentContext(): ChatContext {
   const s = get()
   const at = editor.cursor()
   const selection = editor.selection()
+  const file = at?.path ?? s.active
+  const line = at?.line ?? null
+  let extracted: ReturnType<typeof extractActiveQmdCell> = null
+  if (file && line && file.endsWith('.qmd')) {
+    const text = editor.text(file) ?? s.texts[file] ?? ''
+    if (text) extracted = extractActiveQmdCell(text, line)
+  }
   return {
-    file: at?.path ?? s.active,
-    line: at?.line ?? null,
+    file,
+    line,
     selection: selection?.text.trim() || null,
     comment: s.chatComment ?? s.selectedComment,
+    ...(extracted ? { cell: extracted.cell, setupCell: extracted.setupCell } : {}),
   }
 }
 

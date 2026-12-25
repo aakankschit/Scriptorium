@@ -11,6 +11,7 @@
  */
 
 import { geminiInspection } from './inspection'
+import { qmdBashDumpBlocked, qmdReadCheck } from './qmdScope'
 import { RpcFailure } from '@shared/jsonrpc'
 import type { ChatAnswer, ChatAsk, ChatModel, ChatPast, ChatPhase, EditPreview, EffortLevel } from '@shared/types'
 import { version } from '../../package.json'
@@ -460,6 +461,25 @@ export class AcpSession implements ChatSession {
     const tool = acpTool(call)
     const edits = this.editsOf(call)
     const mode = this.o.mode()
+    if (this.o.agent?.qmdCodeOnly) {
+      const raw = call.rawInput ?? {}
+      if (call.kind === 'read') {
+        const file =
+          call.locations?.[0]?.path ??
+          (typeof raw.file_path === 'string' ? raw.file_path : typeof raw.path === 'string' ? raw.path : typeof raw.filePath === 'string' ? raw.filePath : typeof raw.absolute_path === 'string' ? raw.absolute_path : typeof raw.AbsolutePath === 'string' ? raw.AbsolutePath : '')
+        const check = qmdReadCheck(this.o.cwd, file, {
+          offset: raw.offset,
+          limit: raw.limit,
+          startLine: raw.start_line ?? raw.StartLine,
+          endLine: raw.end_line ?? raw.EndLine,
+        })
+        if (!check.allowed) return selected(pick('reject_once', 'reject_always'))
+      }
+      if (call.kind === 'execute') {
+        const cmd = typeof raw.command === 'string' ? raw.command : typeof raw.CommandLine === 'string' ? raw.CommandLine : ''
+        if (cmd && qmdBashDumpBlocked(cmd)) return selected(pick('reject_once', 'reject_always'))
+      }
+    }
     // Even in a locked agent, inspection does not grant permission to change anything.
     if (pick('allow_once') && geminiInspection(this.o.cwd, call, mode === 'auto' || this.o.agent?.access === 'read-only')) {
       return selected(pick('allow_once'))
