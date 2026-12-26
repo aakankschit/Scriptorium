@@ -1,56 +1,51 @@
-<p align="center">
-  <img src="docs/images/scriptorium.jpg" alt="Scriptorium" width="760">
-</p>
+<h1 align="center"><img src="app/src/renderer/src/assets/icon.png" width="52" align="absmiddle" alt=""> Scriptorium</h1>
 
-# Scriptorium
+<div align="center">
 
-A desktop app for the lead author of a scientific paper written in Quarto. It keeps the writing, the figures, the coauthors' comments and the journal's format in one window.
+**Write your paper in Quarto. Switch journal layouts without editing your manuscript.**
+
+[![Download for macOS 13 or later on Apple silicon](docs/images/download-macos.svg)][mac]
+[![Download for Windows 10 or 11 on x64](docs/images/download-windows.svg)][win]
+
+Free desktop app · v0.4.0 · [Installation help](#download-and-install) · [Latest release](https://github.com/aakankschit/Scriptorium/releases/latest) · [Checksums][sums]
+
+[![Scriptorium keeps manuscript.qmd open while the PDF changes from a preprint to Digital Discovery, JCIM and a double-spaced JCTC submission.](docs/demo/journal-layouts.gif)][video]
+
+[18-second demo (MP4)][video] · [Sample paper (ZIP)][sample] · [Journal formats](docs/journal-formats.md)
+
+</div>
 
 ## Download and install
 
-Everything Scriptorium needs comes in the installer: Quarto, LaTeX, Python, uv and Git. Nothing else to install.
+- **Mac with Apple silicon (macOS 13 or later)** — [Download the DMG (521 MB)][mac], open it and drag **Scriptorium** to **Applications**.
+- **Windows 10 or 11 (x64)** — [Download the installer (675 MB)][win], run the `.exe` and follow the prompts.
 
-| | macOS (Apple silicon, macOS 13 or later) | Windows 10/11 (x64) |
-|---|---|---|
-| Download | `Scriptorium-<version>-arm64.dmg`, about 521 MB | `Scriptorium-<version>-x64-Setup.exe`, about 675 MB |
-| Space needed | about 2 GB, plus your papers | about 2 GB, plus your papers |
+The installer includes Quarto, LaTeX, Python, uv and Git. Allow about 2 GB plus space for your papers. On first launch, Scriptorium prepares LaTeX while you start writing.
 
-1. Download the installer for your computer from **Assets** on the [latest release](https://github.com/aakankschit/Scriptorium/releases/latest).
-2. Install it.
-   - **macOS:** open the DMG and drag **Scriptorium** to **Applications**.
-   - **Windows:** run the Setup.exe.
-3. Open Scriptorium and choose **New Paper…** or **Open Paper…**. The first launch prepares LaTeX once, with a progress bar.
+The installers are unsigned. If your computer shows a warning, check the [first-launch instructions for macOS and Windows](docs/install.md#the-security-warning).
 
-### First launch: the security warning
+## Try the same paper in three journals
 
-Scriptorium is free software and is not signed with a paid Apple or Microsoft certificate, so your computer warns you the first time.
+1. Unzip the [sample paper][sample]. In Scriptorium, choose **Open Paper…** and select the **spectra** folder.
+2. Select **PDF** and click **Render PDF** to see the preprint.
+3. Open **Own format** and choose **Journal layout** under **Digital Discovery**. The figure now fits in one column of a two-column page.
+4. Use the same menu to compare the unnumbered headings in **J. Chem. Inf. Model.** with the double-spaced **Submission layout** in **J. Chem. Theory Comput.**
 
-**macOS**
+Scriptorium keeps a separate PDF for each layout. Your `manuscript.qmd` and `_quarto.yml` stay the same. To [start your own paper](docs/app-papers.md), choose **New Paper…**.
 
-1. Open Scriptorium. When macOS says it cannot check the app, choose **Done**.
-2. Open **System Settings › Privacy & Security**, scroll down and choose **Open Anyway**, then confirm.
-3. If previews or PDFs still fail, quit Scriptorium, open **Terminal**, paste this line once and press Return, then open Scriptorium again:
+When you’re ready to submit, choose **File › Export Submission…** to package the LaTeX source, figures, bibliography and PDFs. The [journal guide](docs/journal-formats.md#in-the-desktop-app) explains what goes into the ZIP and how to add another journal.
 
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/Scriptorium.app
-   ```
+## Writing and review
 
-**Windows**
+- **Write alongside a live preview.** Run [Python figure cells](docs/app-python.md) and insert [Zotero citations](docs/references.md) from the editor.
+- **Send a draft for review.** Share PDF, Word or Google Docs copies. **Review › Who Has What** shows which version each coauthor received and whose comments are back.
+- **Work through revisions.** [Import comments](docs/app-reviews.md) next to the passages they refer to, compare [versions](docs/history.md) and export a response table.
+- **Use an optional assistant.** [Connect Claude, ChatGPT, Gemini or a local Ollama model](docs/app-assistant.md).
 
-If SmartScreen says it protected your PC, choose **More info › Run anyway**.
+[Desktop guide](app/README.md) · [Setup](docs/install.md) · [Command line](docs/command.md) · [Claude Code plugin](plugin/README.md) · [All guides](docs/README.md)
 
-## Features
-
-- Edit Quarto prose, run figure cells and insert Zotero references alongside a live preview. Render a journal PDF or export a submission with figures and supporting information.
-- Choose **Review › Send a Version…** to prepare PDF, Word or Google Docs copies. **Review › Who Has What** shows which version each coauthor read and whose comments have arrived.
-- Use **Review › Import Review…** for annotated PDFs, Word files or Google Docs. Write responses in **Review › Show Reply**, then choose **Export reply…** for the Word table and answered review PDF. Use **Review › Build the Diff** to compare versions.
-- Choose **File › Update Paper Template…** to preview changes, save a backup version and merge the updated template into an existing paper.
-- Work with Claude, ChatGPT, Gemini or a local Ollama model in the editor.
-
-## Components
-
-- The **desktop app** includes the editor, review windows and rendering tools. [Desktop guide](app/README.md)
-- The optional **command-line tool** runs the same paper workflows from a terminal. [CLI reference](docs/command.md)
-- The optional **Claude Code plugin** adds paper and review commands inside Claude Code. [Plugin guide](plugin/README.md)
-
-[Installation and assistant setup](docs/install.md) · [Desktop app](app/README.md) · [CLI reference](docs/command.md) · [Claude Code plugin](plugin/README.md) · [All guides](docs/README.md)
+[mac]: https://github.com/aakankschit/Scriptorium/releases/download/v0.4.0/Scriptorium-0.4.0-arm64.dmg
+[win]: https://github.com/aakankschit/Scriptorium/releases/download/v0.4.0/Scriptorium-0.4.0-x64-Setup.exe
+[sums]: https://github.com/aakankschit/Scriptorium/releases/download/v0.4.0/SHA256SUMS.txt
+[video]: docs/demo/journal-layouts.mp4?raw=1
+[sample]: docs/demo/spectra.zip?raw=1

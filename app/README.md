@@ -2,7 +2,7 @@
 
 One window for a Quarto manuscript: its files, an editor, and a rendered preview that follows what you write. The `scriptorium` Python package is its backend.
 
-The Apple silicon installer includes the backend, Python, Quarto, TinyTeX, uv, Git and Git LFS. The bundled Windows x64 installer awaits native CI verification. [Download and install](../README.md#download-and-install)
+[Download Scriptorium for macOS or Windows](../README.md#download-and-install). Both installers include the backend, Python, Quarto, TinyTeX, uv, Git and Git LFS.
 
 ## Starting a paper
 

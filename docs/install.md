@@ -1,8 +1,6 @@
 # Installing Scriptorium
 
-Download a bundled release, open its installer and start Scriptorium. See the platform and first-launch notes in [Download and install](../README.md#download-and-install).
-
-The macOS download is about 521 MB and the Windows installer about 675 MB. Allow about 2 GB once installed (the app plus its unpacked LaTeX), plus space for your papers and their environments.
+[Download the installer for your computer](../README.md#download-and-install) and follow the instructions for macOS or Windows. Allow about 2 GB for the app and LaTeX, plus space for your papers and their environments.
 
 ## What comes with the app
 
