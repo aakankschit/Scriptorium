@@ -7,7 +7,7 @@
 [![Download for macOS 13 or later on Apple silicon](docs/images/download-macos.svg)][mac]
 [![Download for Windows 10 or 11 on x64](docs/images/download-windows.svg)][win]
 
-[Install v0.4.0](#download-and-install) · [Custom agents](#custom-agents) · [Journal demo](#one-manuscript-three-journals) · [Sample paper (ZIP)][sample] · [Documentation](docs/README.md)
+[Website](https://aakankschit.github.io/Scriptorium/) · [Install v0.4.0](#download-and-install) · [Custom agents](#custom-agents) · [Journal demo](#one-manuscript-three-journals) · [Sample paper (ZIP)][sample] · [Documentation](https://aakankschit.github.io/Scriptorium/guide/)
 
 </div>
 
