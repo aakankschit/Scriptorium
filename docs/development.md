@@ -26,7 +26,7 @@ The desktop app's build steps, tests, and layout are below ([Build and run](#bui
 
 3. Wait for the **Release** workflow (`.github/workflows/release.yml`) to finish. It builds both the macOS `.dmg` and the Windows NSIS installer, verifies the Windows installer on `windows-latest`, and creates a draft GitHub release containing both installers and `SHA256SUMS.txt`.
 4. Review the draft release on GitHub and publish it. The draft is not visible at `/releases/latest` until it is published.
-5. In the [README](../README.md), update the displayed version, installer sizes and the `[mac]`, `[win]` and `[sums]` links to the published assets. Check that each button downloads the right installer and that the checksums match the release.
+5. In the [README](../README.md), update the displayed version, installer sizes and the `[mac]`, `[win]` and `[sums]` links to the published assets. Check that each button downloads the right installer and that the checksums match the release. Update the availability notes in the README and guides for any features that have shipped.
 
 To build and verify both installers without creating a release, run the **CI** workflow manually from the Actions tab or with:
 
@@ -38,9 +38,16 @@ Download the artifacts with `gh run download <run-id> -n installer-windows` or `
 
 ## Build and run
 
-Use Node.js 22 for a release build. The packaging commands fetch the pinned native toolchain. [Installing](install.md)
+To try [custom agents](custom-agents.md) before the next release, use Git and Node.js 22 on the platform you want to build for. On Windows, make sure `7z` is on your PATH. The packaging commands fetch the bundled tools.
 
-Install the app dependencies from the repository root.
+For a fresh checkout, clone the full repository so the build can package the paper templates from earlier releases.
+
+```sh
+git clone https://github.com/aakankschit/Scriptorium.git
+cd Scriptorium
+```
+
+From the repository root, install the app dependencies, then choose the unpacked app or installer command for your platform.
 
 ```sh
 cd app

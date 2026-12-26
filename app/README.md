@@ -68,6 +68,8 @@ Details: [Journal formats](../docs/journal-formats.md#in-the-desktop-app).
 
 ## The assistant
 
+In a [build from `main`](../docs/development.md#build-and-run), choose an **Agent** in the assistant pane to change how it works. Try **Manuscript Critic** for a read-only review, **Scientific Drafter** for proposed edits or **Coding Agent** for figure code. Open **Agents…** to customize a role or save one with your paper. [Try the Methods Reviewer](../docs/custom-agents.md#try-the-methods-reviewer).
+
 - Open the right-edge assistant pane (**Assistant › Show or Hide Assistant** or the spark button) to chat with Claude, ChatGPT (Codex), Gemini (Antigravity), or a local Ollama model on your own sign-in.
 - Messages automatically carry the current file, cursor line, selection, and active review comment; **Ask …**, **Fix with …**, and **Draft with …** connect comment cards and Reply rows to the assistant.
 - Choose **New chat** to work in up to four conversations together. Reopen the same paper to resume all four, including unsent messages and unapplied edits. Extra chats use private copies. Review and apply their changes file by file.

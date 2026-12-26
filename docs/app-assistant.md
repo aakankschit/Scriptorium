@@ -4,12 +4,24 @@ The pane at the window's right edge is a chat about the open paper with the assi
 
 Use **Assistant › Show or Hide Assistant** or the spark button to open the pane.
 
+## Choose an assistant and an agent
+
+The **assistant** is the program you connect to Scriptorium. The **agent** is a reusable set of instructions for a task. For example, the same read-only Methods Reviewer can run with ChatGPT through Codex or with Claude Code.
+
+1. [Set up an assistant](install.md#assistants-in-the-window), then select it and a model in the top menu.
+2. Open **Agent** beneath it to choose a role. An agent with a preferred assistant selects it automatically. You can change that choice.
+3. Choose **Agents…** to customize instructions, preview the context or add a writing ruleset. [Follow the custom agent guide](custom-agents.md).
+
+The agent picker, parallel chats and independent reviews described here require a [build from `main`](development.md#build-and-run). The v0.4.0 installers support [choosing an assistant](#choosing-an-assistant).
+
+## What the assistant can work on
+
 The paper chat works on the same files you do.
 
 - prose and figure cells in `.qmd` files (as edits that wait for you or apply at once, as you choose)
 - responses in the review ledger (**Draft with …** on a row of the reply asks it to propose one, recorded only when you agree)
 
-Each assistant is its maker's own command-line agent, started in the paper's folder and signed in by you in that program, so it runs on the plan you already pay for. The app starts the program and listens; it never sees or keeps the sign-in.
+The app starts the selected assistant in the paper’s folder. Each assistant uses its own sign-in or local setup. [Connection details](#choosing-an-assistant) vary by assistant.
 
 ## Running up to four chats
 
@@ -107,7 +119,7 @@ Choose a mode under the message box. The paper chat saves your preference for ea
 ## Working from a comment card
 
 - **Ask …** starts a message about that comment.
-- **Fix with …** hands the comment over to be resolved: Claude through the review-walk skill, the others by being told the steps. Edits wait for you like any other.
+- **Fix with …** asks the active agent to read the comment, propose a change and record the agreed response. With **General Assistant** and Claude Code, this uses the plugin’s review-walk skill. Other combinations receive the steps directly.
 
 ## Differences between assistants
 

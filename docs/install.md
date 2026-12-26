@@ -51,6 +51,8 @@ Open **Scriptorium › Setup…** on macOS or **Help › Setup…** on Windows. 
 
 ## Assistants in the window
 
+Writing, rendering and exporting work without an assistant. Choose any of the four options below to add chat. If you want to [create custom agents](custom-agents.md) or run parallel reviews, use a [build from `main`](development.md#build-and-run). The v0.4.0 installers predate those features.
+
 Each assistant in Scriptorium's assistant pane runs through its maker's own command-line agent on your own sign-in. After setup, click **Check again** in the assistant picker or in *Sign-in and keys…*.
 
 ### Claude (Claude Code)

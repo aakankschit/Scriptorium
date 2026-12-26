@@ -26,6 +26,30 @@ Open a new shell and run `scriptorium --help`.
 
 Run `scriptorium doctor --system` from any folder to check Quarto, LuaLaTeX, `latexdiff`, uv, Git, Git LFS, and whether Poppler and the assistant CLIs are available. The check gives installation hints for your system.
 
+## Agents and checks
+
+These commands use the CLI from `main`. Run them in the unzipped [sample paper](demo/spectra.zip?raw=1) folder. The [Methods Reviewer](custom-agents.md) lives in `agents/methods-reviewer.md`.
+
+```sh
+scriptorium agent list
+scriptorium agent rules
+scriptorium agent show methods-reviewer
+scriptorium agent prompt methods-reviewer --compact
+scriptorium agent validate
+scriptorium check manuscript.qmd --agent methods-reviewer --json
+```
+
+`agent prompt` prints the role’s instructions, rules and selected paper context. Review the text before passing it to an external assistant. `check` runs locally without calling a model. The sample role checks citation keys and unfinished TODO markers.
+
+To start a role of your own, copy the critic into the paper and edit `agents/lab-critic.md`.
+
+```sh
+scriptorium agent new lab-critic --from critic --scope paper
+scriptorium agent validate
+```
+
+Use `--scope personal` to make the copy available to all your papers on this computer. For scripts, add `--json` to `agent list`, `agent show`, `agent prompt` or `agent validate`.
+
 ## Start a paper
 
 ```sh
