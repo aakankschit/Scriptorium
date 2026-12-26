@@ -1,0 +1,94 @@
+project:
+  type: website
+  render:
+    - index.qmd
+    - guide/*.qmd
+  resources:
+    - site.js
+    - assets/
+    - media/
+    - .nojekyll
+
+website:
+  title: Scriptorium
+  description: "A free desktop editor for scientific papers in Quarto. Write, review with coauthors, and prepare journal submissions."
+  site-url: https://aakankschit.github.io/Scriptorium/
+  favicon: media/icon.png
+  open-graph:
+    image: assets/journals.webp
+  search:
+    location: navbar
+    type: overlay
+  navbar:
+    logo: media/icon.png
+    logo-alt: ""
+    background: light
+    pinned: true
+    left:
+      - text: Demos
+        href: index.qmd#demos
+      - text: Agents
+        href: index.qmd#agents
+      - text: Journals
+        href: index.qmd#journals
+      - text: Documentation
+        href: guide/index.qmd
+    right:
+      - icon: github
+        text: GitHub
+        href: https://github.com/aakankschit/Scriptorium
+  sidebar:
+    - title: Documentation
+      style: docked
+      collapse-level: 2
+      contents:
+        - guide/index.qmd
+        - section: Getting started
+          contents:
+            - guide/install.qmd
+            - guide/app-papers.qmd
+            - guide/desktop.qmd
+        - section: Writing a paper
+          contents:
+            - guide/app-renders.qmd
+            - guide/app-python.qmd
+            - guide/references.qmd
+            - guide/app-reviews.qmd
+            - guide/history.qmd
+            - guide/journal-formats.qmd
+        - section: AI assistants
+          contents:
+            - guide/app-assistant.qmd
+            - guide/custom-agents.qmd
+        - section: Reference
+          contents:
+            - guide/command.qmd
+            - guide/plugin.qmd
+            - guide/development.qmd
+            - guide/toolchain-contract.qmd
+  page-navigation: true
+  page-footer:
+    left: "Scriptorium · [MIT license](https://github.com/aakankschit/Scriptorium/blob/main/LICENSE)"
+    right:
+      - text: Documentation
+        href: guide/index.qmd
+      - text: Releases
+        href: https://github.com/aakankschit/Scriptorium/releases
+      - text: Report an issue
+        href: https://github.com/aakankschit/Scriptorium/issues
+
+format:
+  html:
+    theme:
+      light: cosmo
+      dark: darkly
+    css: site.css
+    toc: true
+    toc-depth: 3
+    code-copy: true
+    code-overflow: wrap
+    html-math-method: mathml
+    smooth-scroll: true
+    fig-cap-location: bottom
+execute:
+  enabled: false
