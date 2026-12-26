@@ -68,7 +68,7 @@ website:
             - guide/toolchain-contract.qmd
   page-navigation: true
   page-footer:
-    left: "Scriptorium · [MIT license](https://github.com/aakankschit/Scriptorium/blob/main/LICENSE)"
+    left: "© 2026 Aakankschit Nandkeolyar · [MIT license](https://github.com/aakankschit/Scriptorium/blob/main/LICENSE)"
     right:
       - text: Documentation
         href: guide/index.qmd
