@@ -67,6 +67,12 @@ The installers are unsigned. If your computer shows a warning, see [first-launch
 
 [Desktop guide](app/README.md) · [Assistant setup](docs/install.md#assistants-in-the-window) · [Command line](docs/command.md) · [Optional Claude Code plugin](plugin/README.md) · [All guides](docs/README.md)
 
+## Copyright and license
+
+Copyright © 2026 Aakankschit Nandkeolyar.
+
+Scriptorium’s original code and documentation are available under the [MIT License](LICENSE). Bundled third-party components retain their own licenses. See the [third-party notices](app/resources/THIRD-PARTY-NOTICES) and the notices included with each installer.
+
 [mac]: https://github.com/aakankschit/Scriptorium/releases/download/v0.4.0/Scriptorium-0.4.0-arm64.dmg
 [win]: https://github.com/aakankschit/Scriptorium/releases/download/v0.4.0/Scriptorium-0.4.0-x64-Setup.exe
 [sums]: https://github.com/aakankschit/Scriptorium/releases/download/v0.4.0/SHA256SUMS.txt
