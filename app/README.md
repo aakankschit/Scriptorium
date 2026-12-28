@@ -2,7 +2,7 @@
 
 One window for a Quarto manuscript: its files, an editor, and a rendered preview that follows what you write. The `scriptorium` Python package is its backend.
 
-The Apple silicon installer includes the backend, Python, Quarto, TinyTeX, uv, Git and Git LFS. The bundled Windows x64 installer awaits native CI verification. [Download and install](../README.md#download-and-install)
+[Download Scriptorium for macOS or Windows](../README.md#download-and-install). Both installers include the backend, Python, Quarto, TinyTeX, uv, Git and Git LFS.
 
 ## Starting a paper
 
@@ -68,6 +68,8 @@ Details: [History and versions](../docs/history.md).
 Details: [Journal formats](../docs/journal-formats.md#in-the-desktop-app).
 
 ## The assistant
+
+In a [build from `main`](../docs/development.md#build-and-run), choose an **Agent** in the assistant pane to change how it works. Try **Manuscript Critic** for a read-only review, **Scientific Drafter** for proposed edits or **Coding Agent** for figure code. Open **Manage agents & rules…** to customize a role or save one with your paper. [Try the Methods Reviewer](../docs/custom-agents.md#try-the-methods-reviewer).
 
 - Open the right-edge assistant pane (**Assistant › Show or Hide Assistant** or the spark button) to chat with Claude, ChatGPT (Codex), Gemini (Antigravity), or a local Ollama model on your own sign-in.
 - Select prose or click **Edit** beside a Quarto code block and request changes in the same chat. Switch between writing and coding agents under the model picker. In **Ask first**, review and accept edits where they land.

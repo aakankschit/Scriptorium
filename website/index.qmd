@@ -1,0 +1,173 @@
+---
+pagetitle: "Scientific writing in Quarto"
+page-layout: full
+toc: false
+sidebar: false
+page-navigation: false
+body-classes: landing
+---
+
+```{=html}
+<div class="landing-page">
+  <section class="hero" aria-labelledby="headline">
+    <div class="wrap hero-grid">
+      <div class="intro">
+        <div class="eyebrow"><span></span> Open-source scientific writing</div>
+        <h1 id="headline">From first draft<br>to <em>submission.</em></h1>
+        <p>Write your paper in Quarto, review it with coauthors, and switch journal formats in one desktop app.</p>
+        <div class="actions">
+          <details class="download">
+            <summary class="cta"><i class="bi bi-download" aria-hidden="true"></i> Download <i class="bi bi-chevron-down" aria-hidden="true"></i></summary>
+            <div class="platforms">
+              <a href="@MAC@"><i class="bi bi-apple"></i><span>macOS<small>Apple silicon · macOS 13+</small></span><b>DMG</b></a>
+              <a href="@WIN@"><i class="bi bi-windows"></i><span>Windows<small>Windows 10 or 11 · x64</small></span><b>EXE</b></a>
+              <a href="guide/install.html">Installation help &amp; checksums <i class="bi bi-arrow-right"></i></a>
+            </div>
+          </details>
+          <button class="watch" type="button" data-film="journals"><i class="bi bi-play-circle"></i> Watch demo</button>
+        </div>
+        <div class="version">Free for macOS and Windows <span>·</span> <a href="https://github.com/aakankschit/Scriptorium/releases/latest">@VERSION@</a></div>
+      </div>
+      <div class="art" aria-hidden="true">
+        <svg class="waves" viewBox="0 0 970 560" fill="none"></svg>
+        <div class="paper-stack">
+          <div class="paper under"></div>
+          <div class="paper middle"></div>
+          <div class="paper front">
+            <div class="paper-top"><span>Research article</span><span>01</span></div>
+            <div class="paper-title">Resolving overlapping spectra</div>
+            <div class="byline">Ada Bell<sup>1</sup> &amp; Leo Silva<sup>1</sup></div>
+            <div class="paper-text"><strong>Abstract</strong> &nbsp; We simulate two absorption bands at three different separations to explore when two peaks look like one.</div>
+            <svg class="spectrum" viewBox="0 0 400 150">
+              <g stroke="#d8e0de" stroke-width=".8"><path d="M32 20H390 M32 46H390 M32 72H390 M32 98H390"/></g>
+              <g stroke="#657981" stroke-width="1" fill="none"><path d="M32 8V123H390 M90 123v4 M150 123v4 M210 123v4 M270 123v4 M330 123v4"/></g>
+              <g class="curves"></g>
+              <g font-size="9" fill="#4b5e68" font-family="sans-serif" text-anchor="middle">
+                <text transform="translate(9 68) rotate(-90)">Absorbance</text>
+                <text x="90" y="136">400</text><text x="150" y="136">425</text><text x="210" y="136">450</text><text x="270" y="136">475</text><text x="330" y="136">500</text>
+                <text x="210" y="149">Wavelength (nm)</text>
+              </g>
+            </svg>
+            <div class="caption"><strong>Fig. 1.</strong> Simulated absorption spectra.</div>
+            <div class="print-cols">
+              <div><b>Peak separation</b>We model each band as a Gaussian with a standard deviation of 18 nm. The first band stays at 450 nm. The second moves from 470 to 510 nm in steps of 20 nm.</div>
+              <div><b>Methods</b>We sample each curve at 1 nm intervals and add the two contributions at each wavelength.<div class="formula">A(λ) = ∑<sub>i</sub> a<sub>i</sub> e<sup>−(λ−μᵢ)² / 2σ²</sup></div></div>
+            </div>
+          </div>
+          <div class="note">Label peaks?
+            <svg viewBox="0 0 145 80" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M133 4C131 58 73 76 9 57m11-6L6 56l11 11"/>
+            </svg>
+          </div>
+          <svg class="clip" viewBox="0 0 38 100" fill="none" stroke-linecap="round">
+            <path d="M34 69V18A15 15 0 0 0 4 18V81A11 11 0 0 0 26 81V25A7 7 0 0 0 12 25V64" stroke="#af8146" stroke-width="4"/>
+            <path d="M34 69V18A15 15 0 0 0 4 18V81A11 11 0 0 0 26 81V25A7 7 0 0 0 12 25V64" stroke="#f8cf84" stroke-width="1.8"/>
+          </svg>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tours band" id="demos" aria-labelledby="tour-title">
+    <div class="wrap">
+      <div class="row-title">
+        <h2 id="tour-title">See Scriptorium in action</h2>
+        <a class="more" href="guide/index.html">Explore the guides <i class="bi bi-arrow-right"></i></a>
+      </div>
+      <div class="tour-grid">
+        <article>
+          <button class="cover edit-cover" data-film="editing" aria-label="Play live preview demo, 11 seconds">
+            <img src="assets/editing.webp" alt=""><span class="play"><i class="bi bi-play-fill"></i></span><time>0:11</time>
+          </button>
+          <h3><a href="guide/app-renders.html">Write with a live preview</a></h3>
+          <p>Edit a heading in your source and see it change in the paper beside it.</p>
+        </article>
+        <article>
+          <button class="cover journal-cover" data-film="journals" aria-label="Play journal formatting demo, 18 seconds">
+            <img src="assets/journals.webp" alt=""><span class="play"><i class="bi bi-play-fill"></i></span><time>0:18</time>
+          </button>
+          <h3><a href="guide/journal-formats.html">Switch journal layouts</a></h3>
+          <p>Turn one Quarto file into a preprint and three journal PDFs.</p>
+        </article>
+        <article>
+          <button class="cover agent-cover" data-film="agents" aria-label="Play custom agents demo, 17 seconds">
+            <img src="assets/agents.webp" alt=""><span class="play"><i class="bi bi-play-fill"></i></span><time>0:17</time>
+          </button>
+          <h3><a href="guide/custom-agents.html">Choose a custom agent</a></h3>
+          <p>Inspect a read-only Methods Reviewer in the development build.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band agents" id="agents" aria-labelledby="roles-title">
+   <div class="wrap split">
+    <div>
+      <div class="eyebrow"><span></span> Development preview</div>
+      <h2 id="roles-title">A role for each draft</h2>
+      <p>Choose a task, then choose who runs it. Use Claude Code, ChatGPT through Codex, Gemini through Antigravity or a local Ollama model.</p>
+      <div class="roles" role="group" aria-label="Explore built-in agents">
+        <button type="button" data-role="critic" aria-pressed="true">Manuscript Critic</button>
+        <button type="button" data-role="drafter" aria-pressed="false">Scientific Drafter</button>
+        <button type="button" data-role="coder" aria-pressed="false">Coding Agent</button>
+        <button type="button" data-role="reviewer" aria-pressed="false">Review Responder</button>
+        <button type="button" data-role="section" aria-pressed="false">Section Pipeline</button>
+        <button type="button" data-role="general" aria-pressed="false">General Assistant</button>
+      </div>
+      <p class="fine">Custom agents require a <a href="guide/development.html#build-and-run">build from main</a>. The @VERSION@ installers predate this feature.</p>
+      <a class="more" href="guide/custom-agents.html">Build your own agent <i class="bi bi-arrow-right"></i></a>
+    </div>
+    <article class="role-card" aria-live="polite">
+      <div class="role-meta"><i class="bi bi-person-workspace"></i> <span id="guard">Read-only</span></div>
+      <h3 id="role-name">Manuscript Critic</h3>
+      <p id="role-summary">Checks the argument against the evidence and flags unsupported claims with line references.</p>
+      <blockquote id="prompt">Which claims in my conclusion go beyond the results in Figure 1?</blockquote>
+      <button id="copy-prompt"><i class="bi bi-copy"></i> <span>Copy prompt</span></button>
+    </article>
+   </div>
+  </section>
+
+  <section class="band journals" id="journals" aria-labelledby="journal-title">
+    <div class="wrap split">
+      <div class="sheet-view"><a href="assets/papers/dd-journal.pdf" class="paper-link" aria-label="Open the displayed PDF"><img id="paper-image" src="assets/papers/dd-journal.webp" loading="lazy" alt="Digital Discovery layout, page one"></a></div>
+      <div>
+        <div class="eyebrow"><span></span> Journal gallery</div>
+        <h2 id="journal-title">One paper,<br>four layouts</h2>
+        <p>Compare the same study in four formats. The manuscript, data and figure stay the same.</p>
+        <div class="formats" role="group" aria-label="Select a PDF format">
+         <button data-format="preprint" aria-pressed="false">Preprint</button>
+         <button data-format="dd-journal" aria-pressed="true">Digital Discovery</button>
+         <button data-format="jcim-journal" aria-pressed="false">JCIM</button>
+         <button data-format="jctc-submission" aria-pressed="false">JCTC</button>
+        </div>
+        <p id="layout-note" aria-live="polite">Digital Discovery · Two columns with numbered sections, in Scriptorium’s RSC-style layout.</p>
+        <div class="row-links">
+          <a class="more paper-link" href="assets/papers/dd-journal.pdf">Open PDF <i class="bi bi-arrow-up-right"></i></a>
+          <a class="more" href="media/spectra.zip" download>Sample paper <i class="bi bi-download"></i></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band reads" aria-label="Guides">
+   <div class="wrap">
+    <div class="row-title"><h2>Start with the guides</h2><a class="more" href="guide/index.html">All documentation <i class="bi bi-arrow-right"></i></a></div>
+    <div class="reading">
+     <a href="guide/install.html"><i class="bi bi-download"></i> Installation <i class="bi bi-arrow-right"></i></a>
+     <a href="guide/app-papers.html"><i class="bi bi-file-earmark-text"></i> Your first paper <i class="bi bi-arrow-right"></i></a>
+     <a href="guide/app-python.html"><i class="bi bi-graph-up"></i> Python figures <i class="bi bi-arrow-right"></i></a>
+     <a href="guide/references.html"><i class="bi bi-book"></i> Zotero citations <i class="bi bi-arrow-right"></i></a>
+     <a href="guide/app-reviews.html"><i class="bi bi-chat-left-text"></i> Coauthor reviews <i class="bi bi-arrow-right"></i></a>
+     <a href="guide/journal-formats.html#exporting-a-submission-bundle"><i class="bi bi-box-seam"></i> Submission files <i class="bi bi-arrow-right"></i></a>
+    </div>
+   </div>
+  </section>
+
+  <dialog id="cinema" aria-labelledby="film-title">
+    <div><h2 id="film-title"></h2><button aria-label="Close video" class="close-film"><i class="bi bi-x-lg"></i></button></div>
+    <video playsinline controls preload="none"></video>
+    <div><a id="film-guide">Read the guide <i class="bi bi-arrow-right"></i></a><a id="film-file" download>Download MP4 <i class="bi bi-download"></i></a></div>
+  </dialog>
+</div>
+<script src="site.js"></script>
+```

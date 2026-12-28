@@ -1,8 +1,6 @@
 # Installing Scriptorium
 
-Download a bundled release, open its installer and start Scriptorium. See the platform and first-launch notes in [Download and install](../README.md#download-and-install).
-
-The macOS download is about 521 MB and the Windows installer about 675 MB. Allow about 2 GB once installed (the app plus its unpacked LaTeX), plus space for your papers and their environments.
+[Download the installer for your computer](../README.md#download-and-install) and follow the instructions for macOS or Windows. Allow about 2 GB for the app and LaTeX, plus space for your papers and their environments.
 
 ## What comes with the app
 
@@ -52,6 +50,8 @@ Open **Scriptorium › Setup…** on macOS or **Help › Setup…** on Windows. 
 <a id="4-assistants-in-the-window-agentic-clis"></a>
 
 ## Assistants in the window
+
+Writing, rendering and exporting work without an assistant. Choose any of the four options below to add chat. If you want to [create custom agents](custom-agents.md) or run parallel reviews, use a [build from `main`](development.md#build-and-run). The v0.4.0 installers predate those features.
 
 Each assistant in Scriptorium's assistant pane runs through its maker's own command-line agent on your own sign-in. After setup, click **Check again** in the assistant picker or in *Sign-in and keys…*.
 

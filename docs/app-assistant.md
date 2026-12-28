@@ -4,9 +4,19 @@ The pane at the window's right edge is a chat about the open paper with the assi
 
 Use **Assistant › Show or Hide Assistant** or the spark button to open the pane.
 
+## Choose an assistant and an agent
+
+The **assistant** is the program you connect to Scriptorium. The **agent** is a reusable set of instructions for a task. For example, the same read-only Methods Reviewer can run with ChatGPT through Codex or with Claude Code.
+
+1. [Set up an assistant](install.md#assistants-in-the-window), then click the provider name or logo to choose a model and effort level.
+2. Click the current agent’s name below the model picker to switch between writing, coding and review. An agent with a preferred assistant selects it automatically. You can change that choice.
+3. Choose **Manage agents & rules…** to customize instructions, preview the context or add a writing ruleset. [Follow the custom agent guide](custom-agents.md).
+
+The agent picker, parallel chats and independent reviews described here require a [build from `main`](development.md#build-and-run). The v0.4.0 installers support [choosing an assistant](#choosing-an-assistant).
+
 ## Asking questions and editing in place
 
-Click the provider name or logo to choose a model and effort level. Use the agent button below it to switch between writing, coding and review. A new conversation offers shortcuts such as **Tighten the writing** or **Explain this block**. Each adds an editable request to the message box and keeps any draft you’ve started. Press Enter or click the up arrow to send.
+A new conversation offers shortcuts such as **Tighten the writing** or **Explain this block**. Each adds an editable request to the message box and keeps any draft you’ve started. Press Enter or click the up arrow to send.
 
 Ask questions and request changes in the same conversation. Switching agents on the same assistant keeps the transcript and your unsent message. The new role starts with its own permissions and up to 40 recent messages (32,000 characters). Choosing another provider, including through an agent’s default, starts a fresh conversation.
 
@@ -18,7 +28,7 @@ In **Ask first**, inspect changes to prose or code in the editor and chat. Red m
 
 If the latest reply contains a Python, R or Julia snippet, select the lines to replace or place the cursor in a matching Quarto block. Choose **Review selection replacement** or **Review block replacement** below the snippet. Check the diff, then choose **Replace selection** or **Replace block**. This changes the open editor buffer and keeps the block’s fences and options. Save or undo the change in the editor. It does not run the code.
 
-Each assistant is its maker's own command-line agent, started in the paper's folder and signed in by you in that program, so it runs on the plan you already pay for. The app starts the program and listens; it never sees or keeps the sign-in.
+The app starts the selected assistant in the paper’s folder. Each assistant uses its own sign-in or local setup. [Connection details](#choosing-an-assistant) vary by assistant.
 
 ## Running up to four chats
 
@@ -122,7 +132,7 @@ Choose a mode under the message box. The paper chat saves your preference for ea
 ## Working from a comment card
 
 - **Ask …** starts a message about that comment.
-- **Fix with …** hands the comment over to be resolved: Claude through the review-walk skill, the others by being told the steps. Edits wait for you like any other.
+- **Fix with …** asks the active agent to read the comment, propose a change and record the agreed response. With **General Assistant** and Claude Code, this uses the plugin’s review-walk skill. Other combinations receive the steps directly.
 
 ## Differences between assistants
 

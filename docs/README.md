@@ -1,36 +1,38 @@
 # Scriptorium documentation
 
-A tool for the lead author of a scientific paper written in Quarto. It covers three jobs:
+[Download Scriptorium](../README.md#download-and-install) · [Open the sample paper](demo/spectra.zip?raw=1) · [See the journal demo](../README.md#one-manuscript-three-journals)
 
-- **Figures next to the prose.** Each figure is a code cell in its section partial (`sections/_results.qmd`), drawn from a small summary table, sized to the journal's columns and exported for submission.
-- **Versions sent to coauthors.** Every copy you send is rendered with its commit stamped on each page, kept with its `.tex`, tagged and recorded. Each coauthor's diff, manuscript and SI, is built against exactly the version they last read.
-  `scriptorium status` shows who has which version and whose comments are back.
-- **Their comments, worked through.** An annotated PDF becomes a ledger of numbered comments (`JS3.08`), each anchored to the source line it is about. You record a status and a reply for each one, and `scriptorium respond` gives the reply package:
-  a table of every comment and your response (markdown and Word), a diff PDF with comment IDs in the margin, and their PDF with your replies threaded in. `scriptorium publish` puts the table in a Google Doc, updated in place each time.
+Start with a Quarto manuscript and use the desktop app to write, run figure cells, collect feedback and prepare a submission. The writing and rendering tools work without an AI account.
 
-It comes in three parts:
+## Work with an assistant
 
-- **The desktop app** runs on macOS 13 or later on Apple silicon and Windows 10/11 (x64). The window brings together the paper's files, editor, preview, figure cells, review comments and replies, version history, journal exports and assistants. [Desktop app guide](../app/README.md)
-- **The `scriptorium` command** is the Python backend. Run it yourself in Terminal on macOS or PowerShell on Windows. [Command guide](command.md)
-- **The Claude Code plugin** in [`plugin/`](../plugin/README.md): skills and agents for the judgment-heavy steps (triage, drafting replies, porting figures), a thin layer over the command.
+[Choose an assistant](app-assistant.md#choosing-an-assistant) for the conversation. In a [build from `main`](development.md#build-and-run), you can also choose a **custom agent** for the task. The v0.4.0 installers predate custom agents.
 
-Scriptorium grew out of the `manuscript-kit` Claude Code plugin. See [plan.md](plan.md) for the design and the roadmap.
+| I want to… | Start here |
+| --- | --- |
+| Connect Claude Code, ChatGPT through Codex, Gemini through Antigravity or a local Ollama model | [Assistant setup](install.md#assistants-in-the-window) |
+| Choose a drafter, critic, review responder or coding agent | [Six built-in roles](custom-agents.md#choose-a-role) |
+| See how a custom agent works on a real paper folder | [Try the Methods Reviewer](custom-agents.md#try-the-methods-reviewer) |
+| Give coauthors the same instructions and writing rules | [Create a custom agent](custom-agents.md#create-your-own-agent) |
+| Compare independent critiques or review proposed edits | [Parallel reviews](app-assistant.md#running-parallel-reviews) · [Approval modes](app-assistant.md#approval-modes) |
+| Use the role with a different AI tool | [Copy or print the instructions](custom-agents.md#use-the-instructions-outside-scriptorium) |
 
-## Pages
+## Write and submit a paper
 
-| Page | What is in it |
-|---|---|
-| [Installing](install.md) | Bundled tools, first launch, tool overrides, assistant setup and source builds |
-| [The app](../app/README.md) | Overview of the desktop app and keyboard shortcuts |
-| [Starting a paper](app-papers.md) | New Paper window, templates, fields, and working in an existing folder |
-| [How renders work](app-renders.md) | Preview, scroll sync, PDF tab, and the shadow render cache |
-| [Python and figure cells](app-python.md) | The paper's Python environment, missing packages, and running figure cells |
-| [Review comments and replies](app-reviews.md) | Importing reviews, comment cards, the Reply tab, Google Docs, and diffs |
-| [The assistant](app-assistant.md) | Claude, ChatGPT, Gemini, and local Ollama models in the window |
-| [The `scriptorium` command](command.md) | Starting a paper, sending versions, taking comments in, responding, publishing to Google Docs |
-| [References from Zotero](references.md) | Citing from the editor, the citation palette, linking a library and Refresh |
-| [History and versions](history.md) | Versions, checkpoints, undoable assistant turns, change bars, and per-comment layers |
-| [Journal formats](journal-formats.md) | The PDF as a journal sets it, the bundle a journal is sent, journals of your own |
-| [The Claude Code plugin](../plugin/README.md) | Skills, agents and the `/comments` pane |
-| [Developing](development.md) | Backend and desktop app tests, building and running the app, paper template, cutting a release |
-| [Design and roadmap](plan.md) | Why it is built this way, and what is next |
+| Guide | What you can do |
+| --- | --- |
+| [Installation](install.md) · [Desktop guide](../app/README.md) | Set up the app, find its tools and learn the shortcuts. |
+| [Starting a paper](app-papers.md) | Create a paper from a template or open an existing folder. |
+| [Preview and PDF](app-renders.md) | Follow edits in the preview and understand where generated files go. |
+| [Python and figures](app-python.md) | Choose a Python environment and run one figure cell at a time. |
+| [Zotero and citations](references.md) | Insert citations, link a library and find missing references. |
+| [Reviews and replies](app-reviews.md) | Send drafts, import PDF, Word or Google Docs feedback and export responses. |
+| [History and versions](history.md) | Compare versions, inspect changes and undo assistant edits. |
+| [Journal formats](journal-formats.md) | Compare layouts, add journals and build a submission bundle. |
+
+## Other ways to use Scriptorium
+
+- [Command line](command.md) for running paper workflows, inspecting agent instructions and checking files.
+- [Optional Claude Code plugin](../plugin/README.md) for review skills and the `/comments` pane inside Claude Code.
+- [Development guide](development.md) for building, testing and releasing Scriptorium.
+- [Design history](plan.md) for the original goals and roadmap.
