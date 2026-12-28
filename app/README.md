@@ -21,6 +21,7 @@ Details: [Starting a paper in the desktop app](../docs/app-papers.md).
 - **Editor.** CodeMirror with Markdown, YAML front matter, Python cells, and maths highlighting. External file changes reload automatically, or ask which version to keep if you were editing.
 - **Preview and scroll sync.** Every save renders HTML in place (keeping the last good preview on error) and follows your cursor; double-click a sentence in the preview to jump to its source line.
 - **PDF.** **Render › Render PDF** builds the PDF with the paper's own settings in the PDF tab. Renders run in a cache shadow so Quarto never writes generated files into the paper folder.
+- **Changes.** Select an earlier version or assistant edit and choose **Build diff** to see a PDF with additions in blue and deletions in red brackets. You can also choose **PDF diff** on a completed edit.
 
 Details: [How renders work](../docs/app-renders.md).
 
@@ -68,11 +69,13 @@ Details: [Journal formats](../docs/journal-formats.md#in-the-desktop-app).
 
 ## The assistant
 
-In a [build from `main`](../docs/development.md#build-and-run), choose an **Agent** in the assistant pane to change how it works. Try **Manuscript Critic** for a read-only review, **Scientific Drafter** for proposed edits or **Coding Agent** for figure code. Open **Agents…** to customize a role or save one with your paper. [Try the Methods Reviewer](../docs/custom-agents.md#try-the-methods-reviewer).
+In a [build from `main`](../docs/development.md#build-and-run), choose an **Agent** in the assistant pane to change how it works. Try **Manuscript Critic** for a read-only review, **Scientific Drafter** for proposed edits or **Coding Agent** for figure code. Open **Manage agents & rules…** to customize a role or save one with your paper. [Try the Methods Reviewer](../docs/custom-agents.md#try-the-methods-reviewer).
 
 - Open the right-edge assistant pane (**Assistant › Show or Hide Assistant** or the spark button) to chat with Claude, ChatGPT (Codex), Gemini (Antigravity), or a local Ollama model on your own sign-in.
-- Messages automatically carry the current file, cursor line, selection, and active review comment; **Ask …**, **Fix with …**, and **Draft with …** connect comment cards and Reply rows to the assistant.
-- Choose **New chat** to work in up to four conversations together. Reopen the same paper to resume all four, including unsent messages and unapplied edits. Extra chats use private copies. Review and apply their changes file by file.
+- Select prose or click **Edit** beside a Quarto code block and request changes in the same chat. Switch between writing and coding agents under the model picker. In **Ask first**, review and accept edits where they land.
+- Open **Reviews** to get a read-only second opinion while you work. **Use in chat** turns the findings into an editable request.
+- Messages carry the file, cursor line, selection and active review comment. **Ask …**, **Fix with …** and **Draft with …** connect comment cards and Reply rows to the assistant.
+- Choose **New chat** to stack two conversations beside the editor and preview. **Expand** opens the wide view. Three or four chats use the preview space and keep the source editor available. **Show preview** brings the paper back without stopping the chats. Reopen the same paper to resume all four, including unsent messages and unapplied edits. Extra chats use private copies. Review and apply their changes file by file.
 - Choose **Ask first**, **Accept edits**, or **Auto** per assistant. Gemini Auto handles routine reads and inspection commands and asks before edits.
 
 Details: [The assistant in the window](../docs/app-assistant.md).

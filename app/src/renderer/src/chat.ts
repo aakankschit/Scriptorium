@@ -5,7 +5,7 @@ import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, Ch
 import { notify, openFile, requestRender, saveAll, setLayout } from './actions'
 import { editor } from './editor/controller'
 import { agentAccessLabel, currentAgent } from './lib/agents'
-import { extractActiveQmdCell } from './lib/qmdCells'
+import { qmdContext } from './lib/qmdCells'
 import { currentAssistant, currentEffort, currentRow, draftMessage, fixMessage, modelRows, usable } from './lib/assistants'
 import { diffLines } from './lib/diff'
 import { addUser, answered, applyEvent, contextLabel, EMPTY_CHAT, withContext, withPast, type ChatContext, type ChatState } from './lib/transcript'
@@ -43,15 +43,25 @@ export async function loadAgents(): Promise<void> {
   }
 }
 
-/** Switch the active Scriptorium agent. Ends any open chat so the new prompt, harness, and guardrails take effect. */
+/** Change roles in the same conversation. The provider process must still restart
+ * with the new instructions and permissions. Never send history to another provider. */
 export async function chooseAgent(key: string): Promise<void> {
-  if ((get().assist?.agent ?? 'general') === key && !get().workflow) return
-  endProposal()
+  const { chat, chatQueue, workflow, assist: previous } = get()
+  if ((previous?.agent ?? 'general') === key && !workflow) return
+  if (chat.phase === 'running' || chatQueue.length || workflow?.status === 'running' ||
+      chat.items.some((i) => i.kind === 'ask' && i.state === 'waiting')) {
+    return notify('Finish or stop the current request before changing agents.', 'info')
+  }
   try {
-    const prevAssistant = get().assist?.current
     const assist = await api.chatChooseAgent(key, true)
-    set({ assist, chat: EMPTY_CHAT, chatQueue: [], turnChecks: {}, workflow: null })
-    if (assist.current !== prevAssistant) void api.chatLook([assist.current]).catch(() => {})
+    const switched = previous?.current !== assist.current
+    const keep = !switched && chat.items.some((i) => i.kind === 'user')
+    const name = currentAgent(get().agents, key)?.name ?? key
+    // Tool and approval IDs start from zero in each new process.
+    const next = keep ? applyEvent({ ...recoverChat(get().chat, '').chat, sessionId: null, costUsd: 0, turnUsd: null },
+      { type: 'note', text: 'Switched to ' + name + '.' }) : EMPTY_CHAT
+    set({ assist, chat: next, chatQueue: [], ...(!keep && { turnChecks: {} }), workflow: null, runsOpen: false })
+    if (switched) void api.chatLook([assist.current]).catch(() => {})
     warmChat()
   } catch (e) {
     notify('The agent could not be changed: ' + message(e))
@@ -433,23 +443,24 @@ function onEvent(event: ChatEvent): void {
 
 /** What the author has in front of them: the file and line, a selection, the comment in hand,
  * and (when the cursor is inside a `.qmd` code block) the active code cell + setup cell. */
-export function currentContext(): ChatContext {
+export function currentContext(agentKey = get().assist?.agent): ChatContext {
   const s = get()
-  const at = editor.cursor()
-  const selection = editor.selection()
+  const at = editor.proposing ? null : editor.cursor()
+  const selection = editor.proposing ? null : editor.selection()
   const file = at?.path ?? s.active
   const line = at?.line ?? null
-  let extracted: ReturnType<typeof extractActiveQmdCell> = null
-  if (file && line && file.endsWith('.qmd')) {
-    const text = editor.text(file) ?? s.texts[file] ?? ''
-    if (text) extracted = extractActiveQmdCell(text, line)
-  }
+  const codeOnly = currentAgent(s.agents, agentKey)?.qmd_code_only
+  const qmd = file && /\.qmd$/i.test(file) ? qmdContext(editor.text(file) ?? s.texts[file] ?? '', line ?? 0) : null
+  // A selection can end inside code but start in prose, or span several cells.
+  const include = selection && (!qmd || !codeOnly || (qmd.cell &&
+    selection.fromLine >= qmd.cell.startLine && selection.toLine <= qmd.cell.endLine))
   return {
-    file,
-    line,
-    selection: selection?.text.trim() || null,
+    file, line,
+    selection: include ? selection.text : null,
+    ...(include && { range: selection }),
     comment: s.chatComment ?? s.selectedComment,
-    ...(extracted ? { cell: extracted.cell, setupCell: extracted.setupCell } : {}),
+    ...qmd,
+    codeOnly,
   }
 }
 
@@ -496,8 +507,9 @@ let turnComment: string | null = null
 
 async function deliver(full: string, about: ChatAbout): Promise<void> {
   turnComment = about.comment
-  await saveAll() // the assistant reads the files: what is on screen should be what is on disk
   try {
+    if (Object.values(get().conflicts).some(Boolean)) throw new Error('Resolve the files that changed on disk before sending.')
+    if (!(await saveAll())) throw new Error('Save your edits before sending this message.')
     await api.chatSend(full, about)
   } catch (e) {
     chat((c) => applyEvent(c, { type: 'phase', phase: 'off', error: message(e) }))
@@ -570,12 +582,35 @@ export async function removeKey(): Promise<void> {
 /** Bring the assistant's pane into view. It sits beside the paper and the reply, so neither is covered. */
 export function showChat(): void {
   if (commentDisplay(get(), window.innerWidth) === 'drawer') set({ commentReveal: false })
-  set({ runsOpen: false, chatView: 'paper' })
+  // Keep a visible pair together when opening a diff or asking about the editor.
+  set((s) => ({ runsOpen: false, expandPair: false, chatView: s.chatView === 'all' && s.draftChats.length === 1 ? 'all' : 'paper' }))
   if (!get().layout.chatOpen) setLayout({ chatOpen: true })
 }
 
 function focusBox(): void {
   requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat-box textarea')?.focus())
+}
+
+/** Suggestions are drafts. Preserve any message the author has already started. */
+export function addToChatDraft(text: string): void {
+  set((s) => ({ runsOpen: false, chatDraft: [s.chatDraft, text].filter(Boolean).join('\n\n') }))
+  focusBox()
+}
+
+/** A click on a cell is a target choice, never permission to send or apply an edit. */
+export async function editCodeCell(line: number): Promise<void> {
+  showChat()
+  const { cell, range } = currentContext()
+  if (!cell || cell.startLine !== line || !range || range.fromLine <= line || range.toLine >= cell.endLine) {
+    editor.goto(line, false)
+  }
+  set({ chatWithContext: true, chatComment: null })
+  const { agents, assist } = get()
+  const active = currentAgent(agents, assist?.agent)
+  if ((!active?.qmd_code_only || active.access === 'read-only') && agents?.agents.some((a) => a.key === 'coder' && !a.problem)) {
+    await chooseAgent('coder')
+  }
+  focusBox()
 }
 
 /** Show the assistant's pane, ready to type in, or put it away. */
@@ -616,14 +651,14 @@ async function runTool(name: AppToolName, args: Record<string, unknown>): Promis
   const s = get()
   switch (name) {
     case 'editor_state': {
-      const at = editor.cursor()
-      const selection = editor.selection()
+      const { file, line, cell, codeOnly, selection, range } = currentContext()
+      const scoped = codeOnly && file && /\.qmd$/i.test(file)
+      const inside = line && cell && line >= cell.startLine && line <= cell.endLine
       return {
         paper: s.info?.name ?? null,
-        file: at?.path ?? s.active,
-        line: at?.line ?? null,
-        line_text: at?.lineText ?? null,
-        selection: selection ? { text: selection.text, from_line: selection.fromLine, to_line: selection.toLine } : null,
+        file, line,
+        line_text: line && (!scoped || inside) ? editor.cursor()?.lineText ?? null : null,
+        selection: range ? { text: selection, from_line: range.fromLine, to_line: range.toLine } : null,
         open_files: s.tabs,
         unsaved_files: Object.keys(s.dirty).filter((path) => s.dirty[path]),
         selected_comment: s.selectedComment,

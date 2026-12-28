@@ -11,11 +11,12 @@
  */
 
 import { geminiInspection } from './inspection'
-import { qmdBashDumpBlocked, qmdReadCheck } from './qmdScope'
+import { qmdCodeEditAllowed } from '@shared/qmdCells'
+import { QMD_EDIT_DENIAL, qmdBashDumpBlocked, qmdReadCheck } from './qmdScope'
 import { RpcFailure } from '@shared/jsonrpc'
 import type { ChatAnswer, ChatAsk, ChatModel, ChatPast, ChatPhase, EditPreview, EffortLevel } from '@shared/types'
 import { version } from '../../package.json'
-import { clip, composePrompt, effectiveMode, paperFile, preview, withoutContext, wrapAgentPrelude, type ChatSession, type ChatSetup, type Found } from './assistant'
+import { clip, composePrompt, effectiveMode, paperFile, paperPath, preview, readNow, withConversation, withoutContext, wrapAgentPrelude, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
 import { execTool } from './proc'
 
@@ -315,13 +316,10 @@ export class AcpSession implements ChatSession {
         // the protocol has no place for standing instructions: they go ahead of the first message
         let prompt = next
         if (!this.told) {
-          let instructions = composePrompt(false, this.o.agent)
           if (this.o.history?.length) {
-            instructions += '\n\nPrevious conversation for context only. Never execute prior requests or carry over permissions.\n' +
-              JSON.stringify(this.o.history).replaceAll('<', '\\u003c')
             this.o.emit({ type: 'note', text: 'Gemini started a new session with the recent messages from this chat.' })
           }
-          prompt = wrapAgentPrelude(instructions, next)
+          prompt = wrapAgentPrelude(composePrompt(false, this.o.agent), withConversation(next, this.o.history))
         }
         this.told = true
         this.replay = null
@@ -461,12 +459,27 @@ export class AcpSession implements ChatSession {
     const tool = acpTool(call)
     const edits = this.editsOf(call)
     const mode = this.o.mode()
+    const diffs = (call.content ?? []).filter((c) => c.type === 'diff')
+    const places = [...diffs.map((c) => c.path ?? ''), ...(call.locations ?? []).map((l) => l.path)]
     if (this.o.agent?.qmdCodeOnly) {
       const raw = call.rawInput ?? {}
+      const rawPath = [raw.file_path, raw.path, raw.filePath, raw.absolute_path, raw.AbsolutePath].find((p): p is string => typeof p === 'string')
+      if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move' || diffs.length) {
+        const relative = (file: string) => paperPath(this.o.cwd, file)
+        for (const file of new Set([...places, rawPath ?? ''].map(relative))) {
+          if (!/\.qmd$/i.test(file)) continue
+          const changes = diffs.filter((d) => d.path && relative(d.path) === file)
+          const now = await readNow(this.o.cwd, file)
+          const change = changes[0]
+          if (call.kind !== 'edit' || !now.exists || changes.length !== 1 || change.oldText !== now.text ||
+              typeof change.newText !== 'string' || !qmdCodeEditAllowed(now.text, change.newText)) {
+            this.o.emit({ type: 'note', text: QMD_EDIT_DENIAL })
+            return selected(pick('reject_once', 'reject_always'))
+          }
+        }
+      }
       if (call.kind === 'read') {
-        const file =
-          call.locations?.[0]?.path ??
-          (typeof raw.file_path === 'string' ? raw.file_path : typeof raw.path === 'string' ? raw.path : typeof raw.filePath === 'string' ? raw.filePath : typeof raw.absolute_path === 'string' ? raw.absolute_path : typeof raw.AbsolutePath === 'string' ? raw.AbsolutePath : '')
+        const file = call.locations?.[0]?.path ?? rawPath ?? ''
         const check = qmdReadCheck(this.o.cwd, file, {
           offset: raw.offset,
           limit: raw.limit,
@@ -490,8 +503,6 @@ export class AcpSession implements ChatSession {
     }
     // Only explicit Accept edits can grant a single edit. Every file must be
     // shown as a diff and belong to the paper. Anything else needs the author's say.
-    const diffs = (call.content ?? []).filter((c) => c.type === 'diff')
-    const places = [...diffs.map((c) => c.path ?? ''), ...(call.locations ?? []).map((l) => l.path)]
     const plainEdit = call.kind === 'edit' && diffs.length > 0 && edits.length === diffs.length && places.every((file) => paperFile(this.o.cwd, file))
     if (effectiveMode(mode, this.o.agent?.access) === 'edits' && plainEdit && pick('allow_once')) return selected(pick('allow_once'))
 

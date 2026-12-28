@@ -28,11 +28,12 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import { inspectionCommand } from './inspection'
-import { qmdBashDumpBlocked, qmdReadCheck } from './qmdScope'
+import { qmdCodeEditAllowed } from '@shared/qmdCells'
+import { QMD_EDIT_DENIAL, qmdBashDumpBlocked, qmdReadCheck } from './qmdScope'
 import { MODE_TITLES } from '@shared/modes'
 import type { AppToolName, ChatAnswer, ChatAsk, ChatBlock, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
 import { version } from '../../package.json'
-import { clip, composePrompt, effectiveMode, preview, READ_ONLY_DENIAL, readNow, withoutContext, type ChatSession, type ChatSetup } from './assistant'
+import { clip, composePrompt, effectiveMode, preview, READ_ONLY_DENIAL, readNow, withConversation, withoutContext, type ChatSession, type ChatSetup } from './assistant'
 
 /** The parts of the SDK used here. A test gives its own `query`. */
 export type Sdk = Pick<typeof import('@anthropic-ai/claude-agent-sdk'), 'query' | 'createSdkMcpServer' | 'tool' | 'getSessionMessages'>
@@ -149,16 +150,16 @@ export function questionsOf(input: Record<string, unknown>): ChatQuestion[] {
 export async function editPreview(cwd: string, tool: string, input: Record<string, unknown>): Promise<EditPreview | null> {
   if ((tool !== 'Edit' && tool !== 'Write') || typeof input.file_path !== 'string') return null
   const now = await readNow(cwd, input.file_path)
-  const before = now.text
-  let after: string
-  if (tool === 'Write') after = typeof input.content === 'string' ? input.content : ''
-  else {
-    const from = typeof input.old_string === 'string' ? input.old_string : ''
-    const to = typeof input.new_string === 'string' ? input.new_string : ''
-    if (!from || !before.includes(from)) return null
-    after = input.replace_all === true ? before.split(from).join(to) : before.replace(from, () => to)
-  }
-  return preview(cwd, input.file_path, before, after, !now.exists)
+  const after = editedText(now.text, tool, input)
+  return after === null ? null : preview(cwd, input.file_path, now.text, after, !now.exists)
+}
+
+function editedText(before: string, tool: string, input: Record<string, unknown>): string | null {
+  if (tool === 'Write') return typeof input.content === 'string' ? input.content : null
+  const from = typeof input.old_string === 'string' ? input.old_string : ''
+  const to = typeof input.new_string === 'string' ? input.new_string : ''
+  if (!from || !before.includes(from)) return null
+  return input.replace_all === true ? before.split(from).join(to) : before.replace(from, () => to)
 }
 
 /** What an Edit call changes, from the call alone: the passage as it was and as it is to be.
@@ -256,7 +257,7 @@ export class ClaudeSession implements ChatSession {
         mcpServers: { app: this.appTools() },
       }),
       ...(readOnly ? { disallowedTools: ['Edit', 'Write', 'NotebookEdit'] } : {}),
-      ...(o.agent?.qmdCodeOnly ? { hooks: { PreToolUse: [{ matcher: 'Read|Bash', hooks: [this.qmdCodeOnlyHook] }] } } : {}),
+      ...(o.agent?.qmdCodeOnly ? { hooks: { PreToolUse: [{ matcher: 'Read|Bash|Edit|Write', hooks: [this.qmdCodeOnlyHook] }] } } : {}),
       includePartialMessages: true,
       systemPrompt: { type: 'preset', preset: 'claude_code', append: composePrompt(!o.review && !o.privateDraft, o.agent) },
       stderr: (data) => (this.stderrTail = (this.stderrTail + data).slice(-3000)),
@@ -342,6 +343,7 @@ export class ClaudeSession implements ChatSession {
       return
     }
     if (!this.sentMessage && this.sessionId) this.o.onSession(this.sessionId)
+    if (!this.sentMessage && !this.o.resume) text = withConversation(text, this.o.history)
     this.sentMessage = true
     this.inbox.push(text)
   }
@@ -516,36 +518,35 @@ export class ClaudeSession implements ChatSession {
     }
   }
 
-  /** Block full-file reads or shell dumps of `.qmd` manuscripts when `qmd_code_only` is active. */
+  /** The pre-tool hook also covers edits for which the SDK skips canUseTool. */
+  private async qmdProblem(tool: string, args: Record<string, unknown>): Promise<string | null> {
+    const file = typeof args.file_path === 'string' ? args.file_path : ''
+    if (tool === 'Read') {
+      const check = qmdReadCheck(this.o.cwd, file, { offset: args.offset, limit: args.limit })
+      if (!check.allowed) return check.reason
+    }
+    if (tool === 'Bash' && typeof args.command === 'string') return qmdBashDumpBlocked(args.command)
+    if ((tool === 'Edit' || tool === 'Write') && /\.qmd$/i.test(file)) {
+      const now = await readNow(this.o.cwd, file)
+      const after = editedText(now.text, tool, args)
+      if (!now.exists || after === null || !qmdCodeEditAllowed(now.text, after)) return QMD_EDIT_DENIAL
+    }
+    return null
+  }
+
   private qmdCodeOnlyHook: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {}
     const args = (input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {}) as Record<string, unknown>
-    if (input.tool_name === 'Read') {
-      const file = typeof args.file_path === 'string' ? args.file_path : ''
-      const check = qmdReadCheck(this.o.cwd, file, { offset: args.offset, limit: args.limit })
-      if (!check.allowed) {
-        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: check.reason } }
-      }
-    } else if (input.tool_name === 'Bash' && typeof args.command === 'string') {
-      const blocked = qmdBashDumpBlocked(args.command)
-      if (blocked) {
-        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: blocked } }
-      }
-    }
-    return {}
+    const reason = await this.qmdProblem(input.tool_name, args)
+    if (!reason) return {}
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }
   }
 
   /** Put a tool call, or Claude's questions, to the author and wait for their say. */
   private ask: CanUseTool = async (tool, input, options): Promise<PermissionResult> => {
     if (this.o.agent?.qmdCodeOnly) {
-      if (tool === 'Read' && typeof input.file_path === 'string') {
-        const check = qmdReadCheck(this.o.cwd, input.file_path, { offset: input.offset, limit: input.limit })
-        if (!check.allowed) return { behavior: 'deny', message: check.reason }
-      }
-      if (tool === 'Bash' && typeof input.command === 'string') {
-        const blocked = qmdBashDumpBlocked(input.command)
-        if (blocked) return { behavior: 'deny', message: blocked }
-      }
+      const reason = await this.qmdProblem(tool, input)
+      if (reason) return { behavior: 'deny', message: reason }
     }
     if (this.o.agent?.access === 'read-only') {
       const mutatesFile = tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit'

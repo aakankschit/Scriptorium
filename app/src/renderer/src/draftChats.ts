@@ -37,7 +37,7 @@ export function openDraftChat(): void {
   if (!info || !assist) return
   if (!get().layout.chatOpen) setLayout({ chatOpen: true })
   if (draftChats.length >= CHAT_LIMIT - 1) {
-    set({ chatView: 'all', runsOpen: false })
+    set({ chatView: 'all', expandPair: false, runsOpen: false })
     return notify('All four chats are open. Close a private chat to start another.', 'info')
   }
   const a = currentAssistant(assist)
@@ -51,7 +51,7 @@ export function openDraftChat(): void {
     chat: EMPTY_CHAT, problem: null, scanning: false,
   }
   const trigger = document.activeElement
-  set({ draftChats: [...draftChats, row].sort((a, b) => a.number - b.number), chatView: 'all', runsOpen: false })
+  set({ draftChats: [...draftChats, row].sort((a, b) => a.number - b.number), chatView: 'all', expandPair: false, runsOpen: false })
   requestAnimationFrame(() => {
     // Never redirect typing if the author has already chosen a different box.
     if (document.activeElement !== trigger && document.activeElement !== document.body) return
@@ -60,7 +60,7 @@ export function openDraftChat(): void {
 }
 
 export function focusChat(view: string): void {
-  set({ chatView: view, runsOpen: false })
+  set({ chatView: view, expandPair: false, runsOpen: false })
   if (!get().layout.chatOpen) setLayout({ chatOpen: true })
   if (view === 'all') set((s) => ({ draftChats: s.draftChats.map((r) => ({ ...r, unread: false })) }))
   else if (view !== 'paper') updateDraft(view, () => ({ unread: false }))
@@ -68,7 +68,7 @@ export function focusChat(view: string): void {
 
 export async function closeDraftChat(id: string): Promise<void> {
   const next = get().draftChats.filter((row) => row.config.id !== id)
-  set({ draftChats: next, chatView: !next.length || get().chatView === id ? 'paper' : get().chatView })
+  set({ draftChats: next, expandPair: false, chatView: !next.length || get().chatView === id ? 'paper' : get().chatView })
   try { await window.api.draftClose(id) } catch (e) { notify(errorText(e)) }
 }
 
@@ -87,7 +87,7 @@ export async function refreshDraft(id: string): Promise<void> {
 export function draftEvent(id: string, event: ChatEvent): void {
   const finished = event.type === 'result' || (event.type === 'phase' && event.phase === 'off')
   const s = get()
-  const hidden = s.runsOpen || !s.layout.chatOpen || (s.chatView !== id && s.chatView !== 'all')
+  const hidden = !s.layout.chatOpen || (s.chatView !== id && s.chatView !== 'all')
   updateDraft(id, (r) => ({
     chat: applyEvent(r.chat, event),
     ...(finished ? { busy: false } : {}),
@@ -100,7 +100,7 @@ export async function sendDraft(id: string): Promise<void> {
   const row = get().draftChats.find((r) => r.config.id === id)
   const text = row?.input.trim()
   if (!row || row.busy || row.scanning || !text) return
-  const context = row.context ? currentContext() : null
+  const context = row.context ? currentContext(row.config.agent) : null
   updateDraft(id, (r) => ({
     input: '', started: true, busy: true, problem: null, unread: false,
     chat: addUser(r.chat, text, context && contextLabel(context), false),

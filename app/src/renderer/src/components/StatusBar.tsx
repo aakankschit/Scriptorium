@@ -35,6 +35,13 @@ function RenderStatus() {
     return job ? s.renders[renderKey(job)] : undefined
   })
   const logOpen = useStore((s) => s.layout.logOpen)
+  const comparison = useStore((s) => s.showPdfDiff && s.layout.dockTab === 'paper' ? s.pdfDiff?.status ?? 'idle' : null)
+  if (comparison) {
+    const titles = { idle: 'PDF changes', building: 'Building PDF diff…', ready: 'PDF diff ready', same: 'No text changes', failed: 'PDF diff failed' }
+    return <span className="status-item status-render" data-status={comparison === 'building' ? 'rendering' : comparison}>
+      <span className="status-dot" />{titles[comparison]}
+    </span>
+  }
   const what = format === 'html' ? 'Preview' : 'PDF'
   const status = state?.status ?? 'idle'
   const text =

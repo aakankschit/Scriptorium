@@ -149,6 +149,8 @@ export function query({ prompt, options }) {
         gave(id, say_.message, true)
         await say(`Not run. ${say_.message}`)
       }
+    } else if (said === 'Show a scatter plot instead') {
+      await say('Use a scatter plot for separate observations.\n\n```python\nax.scatter([1, 2, 3], [2, 4, 8])\n```')
     } else if (word === 'ask') {
       const input = {
         questions: [

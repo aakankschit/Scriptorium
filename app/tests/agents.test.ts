@@ -258,6 +258,17 @@ describe('ClaudeSession agent enforcement', () => {
     const okPyRead = await hook({ ...base, tool_name: 'Read', tool_input: { file_path: 'code/figlib.py' } }, 'u3', { signal: ac.signal })
     expect(okPyRead).toEqual({})
 
+    // The SDK can skip approval in Auto, so the hook itself must check writes.
+    expect(preHooks![0].matcher).toMatch(/Edit/)
+    const file_path = 'sections/_results.qmd'
+    const edit = (old_string: string, new_string: string) => hook({
+      ...base, tool_name: 'Edit', tool_input: { file_path, old_string, new_string },
+    }, 'u4', { signal: ac.signal })
+    expect(await edit('x = 1', 'x = 2')).toEqual({})
+    expect(await edit('paragraph one', 'replaced')).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+    expect(await hook({ ...base, tool_name: 'Write', tool_input: { file_path, content: 'gone' } }, 'u5', { signal: ac.signal }))
+      .toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+
     // Dumping .qmd via cat is blocked, while `scriptorium fig show` is allowed
     const blockedCat = await hook({ ...base, tool_name: 'Bash', tool_input: { command: 'cat sections/_results.qmd' } }, 'u4', { signal: ac.signal })
     expect((blockedCat as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision).toBe('deny')
@@ -580,6 +591,38 @@ describe('qmd_code_only token-saving guardrails and active code cell context', (
   it('serializes qmd_code_only in custom agent Markdown when enabled', () => {
     const md = buildAgentMarkdown({ ...draftFromAgent(null), name: 'Fast Coder', qmd_code_only: true })
     expect(md).toContain('qmd_code_only: true')
+  })
+
+  it.each(['codex', 'acp'])('applies a %s patch inside a cell and blocks one in surrounding prose', async (provider) => {
+    const { paper } = tempPaper()
+    const file = path.join(paper, 'sections/_results.qmd')
+    writeFileSync(file, sampleQmd)
+    const events: ChatEvent[] = []
+    const setup = {
+      cwd: paper, env: process.env, model: null, effort: null,
+      agent: { key: 'coder', name: 'Coding Agent', access: 'edit' as const, qmdCodeOnly: true, instructions: '' },
+      emit: (event: ChatEvent) => events.push(event), callWindow: async () => ({}),
+      onSession: () => {}, onFound: () => {},
+    }
+    const session = provider === 'codex'
+      ? new CodexSession({ ...setup, command: FAKE_CODEX, mode: () => 'auto' })
+      : new AcpSession({ ...setup, command: FAKE_ACP, engine: 'Antigravity', mode: () => 'edits' })
+    const send = async (edit: string) => {
+      events.length = 0
+      await session.send('edit sections/_results.qmd: ' + edit)
+      await expect.poll(() => events.some((e) => e.type === 'result')).toBe(true)
+      expect(events.some((e) => e.type === 'ask')).toBe(false)
+    }
+    try {
+      await send('summary => processed')
+      const after = sampleQmd.replace('summary', 'processed')
+      expect(readFileSync(file, 'utf8')).toBe(after)
+      await send('Manuscript => Unexpected')
+      expect(events.some((e) => e.type === 'note' && e.text.includes('Quarto blocks'))).toBe(true)
+      expect(readFileSync(file, 'utf8')).toBe(after)
+    } finally {
+      session.close()
+    }
   })
 
   it('auto-declines full .qmd shell dumps in Codex and ACP without prompting when qmdCodeOnly is true', async () => {

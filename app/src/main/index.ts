@@ -1030,7 +1030,13 @@ function registerIpc(): void {
     if (next !== activeAgentKey(event.sender) || switchedAssistant) {
       settings.update({ agent: next, ...(switchedAssistant ? { assistant: nextAssistant } : {}) })
       selectPaperChat(event.sender.id, { ...s, agent: next, assistant: nextAssistant })
+      const saved = archives.get(event.sender.id)?.workspace
       endChat(event.sender.id)
+      // A role switch needs fresh permissions, but the paper conversation stays.
+      // Workflow stages have their own explicit handoff. Never cross providers.
+      if (applyHarness && !switchedAssistant && saved?.paper.provider === nextAssistant && saved.chat.items.some((i) => i.kind === 'user')) {
+        restoredPaper.set(event.sender.id, { ...saved.chat, sessionId: null })
+      }
       pushStatus()
       if (switchedAssistant) {
         const cwd = sessions.get(event.sender.id)?.repo ?? os.homedir()

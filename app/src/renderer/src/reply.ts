@@ -3,10 +3,10 @@
  * reading and answering the comments people make in it. */
 
 import type { GoogleStatus, ReplyAccess, ReplyRound, ReplyState, ReplyThread, ShareRole, TroubleKind } from '@shared/types'
-import { notify, saveAll, setLayout } from './actions'
+import { notify, saveAll, showDock } from './actions'
 import { plain } from './lib/replyStatus'
 import { SyncQueue } from './lib/syncQueue'
-import { dockTab, get, set, type AppState, type ReplyShow, type ReplySync, type ReplyThreads, type ReplyView } from './store'
+import { dockTab, dockVisible, get, set, type AppState, type ReplyShow, type ReplySync, type ReplyThreads, type ReplyView } from './store'
 
 const api = window.api
 /** How long after the last change to an answer the Doc is updated: a run of edits is one upload. */
@@ -53,7 +53,7 @@ function failed(prefix: string, message: string, kind: TroubleKind | null): void
 /** The Reply pane is on screen, showing this round. */
 function showing(prefix: string): boolean {
   const s = get()
-  return s.layout.dockOpen && dockTab(s) === 'reply' && s.replyRound === prefix
+  return dockVisible(s) && dockTab(s) === 'reply' && s.replyRound === prefix
 }
 
 /** The round the pane shows: the one it showed, else the one the comments are filtered to, else one with work left. */
@@ -230,7 +230,7 @@ export function showRow(id: string): void {
 
 export function showReply(prefix?: string | null): void {
   if (prefix && roundOf(prefix)) set({ replyRound: prefix })
-  setLayout({ dockOpen: true, dockTab: 'reply' })
+  showDock('reply')
 }
 
 export function setReplyRound(prefix: string): void {

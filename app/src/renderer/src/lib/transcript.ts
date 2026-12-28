@@ -4,6 +4,7 @@
 
 import type { ChatEvent, ChatPast, EditPreview } from '@shared/types'
 import type { ChatItem, ChatState } from '@shared/chatWorkspace'
+import type { QmdCellSpan } from '@shared/qmdCells'
 import type { ActiveCodeCell } from './qmdCells'
 export type { ChatItem, ChatState } from '@shared/chatWorkspace'
 
@@ -174,6 +175,9 @@ export interface ChatContext {
   line: number | null
   selection: string | null
   comment: string | null
+  range?: { fromLine: number; fromColumn: number; toLine: number; toColumn: number }
+  cells?: QmdCellSpan[]
+  codeOnly?: boolean
   /** Active executable code block when the cursor is inside a `.qmd` cell or figure div. */
   cell?: ActiveCodeCell | null
   /** File-level setup cell (e.g. `from figlib import ...`) when distinct from `cell`. */
@@ -188,7 +192,7 @@ export function contextLabel(c: ChatContext): string | null {
     const tag = c.cell ? ` (${c.cell.label ?? `${c.cell.lang} cell`})` : ''
     parts.push(base + tag)
   }
-  if (c.selection) parts.push('selection')
+  if (c.selection) parts.push(c.range ? `selection L${c.range.fromLine}${c.range.toLine === c.range.fromLine ? '' : '–' + c.range.toLine}` : 'selection')
   if (c.comment) parts.push(c.comment)
   return parts.length ? parts.join(' · ') : null
 }
@@ -199,8 +203,19 @@ export function withContext(text: string, c: ChatContext | null): string {
   const lines: string[] = []
   if (c.file) lines.push('file: ' + c.file)
   if (c.line) lines.push('line: ' + c.line)
+  if (c.selection && c.range) {
+    const { fromLine, fromColumn, toLine, toColumn } = c.range
+    lines.push(`selection_range: ${fromLine}:${fromColumn}–${toLine}:${toColumn} (1-based, end exclusive)`)
+  }
   if (c.selection) lines.push('selection: ' + JSON.stringify(c.selection.length > 2000 ? c.selection.slice(0, 2000) + '…' : c.selection))
   if (c.comment) lines.push('comment: ' + c.comment)
+  if (c.codeOnly && !c.cell && c.cells?.length) {
+    lines.push('Available code blocks (no active block):')
+    for (const cell of c.cells.slice(0, 40)) {
+      lines.push(`- ${cell.label ?? '(unlabelled)'} [${cell.lang}] lines ${cell.start}-${cell.end}`)
+    }
+    if (c.cells.length > 40) lines.push(`…and ${c.cells.length - 40} more`)
+  }
   if (c.setupCell) {
     lines.push(`setup_cell: lines ${c.setupCell.startLine}-${c.setupCell.endLine} [${c.setupCell.lang}]`)
     lines.push('<setup_cell>\n' + c.setupCell.numbered + '\n</setup_cell>')

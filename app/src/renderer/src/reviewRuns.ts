@@ -1,4 +1,4 @@
-import { REVIEW_LIMIT, type AgentInfo, type ChatEvent } from '@shared/types'
+import { REVIEW_LIMIT, type AgentInfo, type AssistantId, type ChatEvent } from '@shared/types'
 import { notify, saveAll, setLayout } from './actions'
 import { currentContext } from './chat'
 import { currentAssistant, usable } from './lib/assistants'
@@ -10,6 +10,7 @@ export interface ReviewRun {
   id: string
   agent: string
   name: string
+  providerId: AssistantId
   provider: string
   priced: boolean
   prompt: string
@@ -24,7 +25,7 @@ export function live(run: ReviewRun): boolean {
 }
 
 export function showRuns(): void {
-  set({ runsOpen: true })
+  set({ runsOpen: true, chatView: 'paper' })
   if (!get().layout.chatOpen) setLayout({ chatOpen: true })
 }
 
@@ -46,10 +47,10 @@ export async function startReview(agent: AgentInfo, prompt: string, includeConte
   const { assist, info, reviewRuns } = get()
   const assistant = currentAssistant(assist)
   if (!info || !assist || !assistant || !usable(assist, assistant) || !prompt.trim() || reviewRuns.filter(live).length >= REVIEW_LIMIT) return
-  const context = includeContext && get().active ? currentContext() : null
+  const context = includeContext && get().active ? currentContext(agent.key) : null
   const id = crypto.randomUUID()
   const run: ReviewRun = {
-    id, agent: agent.key, name: agent.name, provider: assistant.name, prompt, context: context && contextLabel(context),
+    id, agent: agent.key, name: agent.name, providerId: assistant.id, provider: assistant.name, prompt, context: context && contextLabel(context),
     priced: assistant.id === 'claude' && assist.claudeAuth === 'key',
     status: 'Saving', chat: EMPTY_CHAT, unread: false,
   }

@@ -1,5 +1,6 @@
+import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -213,6 +214,13 @@ test.describe('Versions: saved when asked, named, pushed, compared and restored'
     await entry.getByRole('button', { name: 'Changes as PDF' }).click()
     await expect(entry.getByRole('button', { name: 'Building the PDF…' })).toBeVisible()
     await expect(entry.getByRole('button', { name: 'Changes as PDF' })).toBeVisible({ timeout: 420_000 })
+    const panel = page.getByRole('region', { name: 'PDF changes' })
+    await expect(panel.locator('webview')).toBeVisible()
+    await expect(panel.locator('webview')).toHaveAttribute('src', /diff-since-.*\.pdf\?v=/)
+    await expect(panel.getByText('Added')).toBeVisible()
+    await expect(panel.getByText('[Deleted]')).toBeVisible()
+    expect(await running.app.evaluate(() => (globalThis as { scriptoriumOpened?: string }).scriptoriumOpened)).toBeFalsy()
+    await panel.getByRole('button', { name: 'Open externally' }).click()
     const opened = await running.app.evaluate(() => (globalThis as { scriptoriumOpened?: string }).scriptoriumOpened ?? '')
     expect(opened).toMatch(/diff-since-.*\.pdf$/)
     expect(readFileSync(opened).subarray(0, 4).toString()).toBe('%PDF')
@@ -266,4 +274,70 @@ test.describe('Versions: saved when asked, named, pushed, compared and restored'
     await expect(page.locator('.cm-content')).toContainText('held on all six libraries in the panel')
     expect(results(paper)).toContain('each of the libraries') // not saved yet
   })
+})
+
+test('Changes compares the paper with a previous assistant edit and flags later edits', async () => {
+  test.skip(!hasLatexdiff(), 'needs latexdiff')
+  test.setTimeout(480_000)
+  const paper = paperWithIdentity()
+  // Keep the changed paragraph on the first page of the real PDF.
+  const intro = path.join(paper, 'sections/_introduction.qmd')
+  writeFileSync(intro, readFileSync(intro, 'utf8').split('Filler sentence')[0])
+  git(paper, 'commit', '-qam', 'Short introduction')
+  const running = await launch(paper, undefined, { claude: { plan: 'Claude Max' }, mode: 'ask' })
+  try {
+    const { page } = running
+    const changes = page.getByRole('radio', { name: 'Changes', exact: true })
+    const panel = page.getByRole('region', { name: 'PDF changes' })
+    await changes.click()
+    await panel.getByRole('button', { name: 'Build diff' }).click()
+    await expect(panel).toContainText('No text changes since this version.')
+    await page.getByRole('radio', { name: 'Preview', exact: true }).click()
+    const box = page.locator('.chat-box textarea')
+    await page.locator('.file-row', { hasText: '_results.qmd' }).click()
+    await box.fill('edit sections/_results.qmd: every library => all six libraries')
+    await box.press('Enter')
+    await page.locator('.banner.proposal').getByText('Accept').click()
+    const turn = page.locator('.turn-card')
+    await expect(turn).toContainText('Changed 1 file')
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    await expect(page.locator('.preview-slot')).toBeHidden()
+    await turn.getByRole('button', { name: 'PDF diff' }).click()
+    await expect(changes).toHaveAttribute('aria-checked', 'true')
+    await expect(panel).toContainText('Building the comparison')
+    await expect(panel.getByLabel('Compare with')).toHaveValue(/^\d{8}T\d{6}-/)
+    await expect(panel.getByRole('button', { name: 'Building…' })).toBeDisabled()
+    await page.getByRole('radio', { name: 'Preview', exact: true }).click()
+    await expect(page.locator('.preview-slot webview:visible')).toHaveCount(1)
+    await changes.click()
+    await expect(panel.getByText('Building the comparison PDF…')).toHaveCount(0, { timeout: 420_000 })
+    await expect(panel.locator('webview')).toBeVisible()
+    await expect(panel.locator('.banner.warn')).toHaveCount(0)
+    const source = await panel.locator('webview').getAttribute('src')
+    expect(source).toMatch(/diff-since-.*\.pdf\?v=/)
+    const pdf = fileURLToPath(source!)
+    expect(readFileSync(pdf).subarray(0, 5).toString()).toBe('%PDF-')
+    const check = 'import sys,pypdf;print(" ".join(p.extract_text() for p in pypdf.PdfReader(sys.argv[1]).pages))'
+    const text = execFileSync('uv', ['run', '--project', REPO_DIR, 'python', '-c', check, pdf], { encoding: 'utf8' })
+    // The PDF extractor can place the margin line number between words.
+    expect(text).toMatch(/\[every\d*\s+library\s*\]/)
+    expect(text).toContain('all six libraries')
+    if (process.env.SCRIPTORIUM_SHOTS) {
+      mkdirSync(process.env.SCRIPTORIUM_SHOTS, { recursive: true })
+      copyFileSync(pdf, path.join(process.env.SCRIPTORIUM_SHOTS, 'marked-up.pdf'))
+      await page.waitForTimeout(1400)
+      await shot(running, 'preview-latexdiff')
+    }
+    await page.getByRole('radio', { name: 'PDF', exact: true }).click()
+    await expect(panel).toHaveCount(0)
+    await changes.click()
+    await expect(panel.locator('webview')).toHaveAttribute('src', source!)
+    await page.locator('.cm-content').click()
+    await page.keyboard.type('An additional edit. ')
+    await expect(panel.locator('.banner.warn')).toContainText('Rebuild')
+    await expect(panel.getByRole('button', { name: 'Save and build' })).toBeVisible()
+    expect(results(paper)).not.toContain('An additional edit.')
+    expect(readFileSync(path.join(paper, 'manuscript.tex'), 'utf8')).toContain('preview must not touch it')
+  } finally { await quit(running) }
 })

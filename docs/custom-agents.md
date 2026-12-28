@@ -8,7 +8,7 @@ An **assistant** runs the conversation. An **agent** gives it a job, instruction
 
 1. Unzip the [sample paper](demo/spectra.zip?raw=1). Choose **Open Paper…** and select the `spectra` folder.
 2. Open **Assistant › Show or Hide Assistant**. [Connect an assistant](install.md#assistants-in-the-window) and choose it at the top of the pane.
-3. In the **Agent** menu, select **Methods Reviewer**. Look for the **Read-only** badge. To inspect the instructions first, open **Agents…** and choose **Preview** beside the role.
+3. Click the current agent’s name below the model picker and select **Methods Reviewer**. Look for the **Read-only** badge. To inspect the instructions first, open **Manage agents & rules…** and choose **Preview** beside the role.
 4. Ask a question about the figure.
 
 > Could another researcher reproduce Figure 1 from the Methods section? What would they need to ask me?
@@ -32,7 +32,7 @@ Use the **paper chat** for the Section Pipeline or for work that needs the revie
 
 ## Create your own agent
 
-In the assistant pane, click **Agents…** to open **Writing agents & rules**. You can start with **New agent…** or choose **Customize…** beside a built-in role.
+In the assistant pane, click the sliders beside the current agent to open **Writing agents & rules**. You can start with **New agent…** or choose **Customize…** beside a built-in role.
 
 To reproduce the [Methods Reviewer definition](examples/methods-reviewer.md) in your own paper, start with **Customize…** beside **Manuscript Critic**.
 
@@ -67,11 +67,11 @@ After an agent changes a `.qmd` or `.py` file in the paper chat, Scriptorium run
 
 Paper agents are Markdown files in `agents/` by default. Share the file with the paper, along with any custom rulesets from `rules/`. For a key such as `methods-reviewer`, Scriptorium looks in the paper first, then your personal collection, then the built-in roles.
 
-To reuse a lab convention across roles, open **Agents… › Writing rulesets › New ruleset…**. Save it, then select it under **Writing rulesets** in each agent’s editor. If you already have a style guide, set `style_guide = "style.md"` at the top level of `scriptorium.toml` and enable **Include paper style_guide**.
+To reuse a lab convention across roles, open **Manage agents & rules… › Writing rulesets › New ruleset…**. Save it, then select it under **Writing rulesets** in each agent’s editor. If you already have a style guide, set `style_guide = "style.md"` at the top level of `scriptorium.toml` and enable **Include paper style_guide**.
 
 ## Use the instructions outside Scriptorium
 
-Open **Agents… › Preview** for the role. Choose **Cloud** or **Local (compact)**, review the text for manuscript details you want to keep private, then click **Copy**. Paste it into another assistant with the passage you want reviewed.
+Open **Manage agents & rules… › Preview** for the role. Choose **Cloud** or **Local (compact)**, review the text for manuscript details you want to keep private, then click **Copy**. Paste it into another assistant with the passage you want reviewed.
 
 <p align="center">
   <img src="images/agent-preview.webp" width="592" alt="The Methods Reviewer preview shows its instructions and scientific writing rules, with Cloud, Local (compact) and Copy controls.">

@@ -2,7 +2,7 @@
  * code, quotes, tables. The marks inside a line are left for the renderer. */
 
 export type Block =
-  | { kind: 'code'; text: string; lang: string }
+  | { kind: 'code'; text: string; lang: string; incomplete?: boolean }
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'list'; ordered: boolean; items: string[] }
   | { kind: 'quote'; text: string }
@@ -25,13 +25,13 @@ export function blocks(text: string): Block[] {
   const isItem = (line: string): RegExpExecArray | null => /^\s{0,3}([-*+]|\d{1,3}[.)])\s+(.*)$/.exec(line)
   while (i < lines.length) {
     const line = lines[i]
-    const fence = /^\s{0,3}(`{3,}|~{3,})\s*([\w+-]*)/.exec(line)
+    const fence = /^\s{0,3}(`{3,}|~{3,})\s*\{?([\w+-]*)/.exec(line)
     if (fence) {
       const body: string[] = []
       i++
       while (i < lines.length && !new RegExp('^\\s{0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$').test(lines[i])) body.push(lines[i++])
       i++ // the closing fence; a reply still streaming has none yet
-      out.push({ kind: 'code', text: body.join('\n'), lang: fence[2] })
+      out.push({ kind: 'code', text: body.join('\n'), lang: fence[2], ...(i > lines.length && fence[2] && { incomplete: true }) })
     } else if (!line.trim()) {
       i++
     } else if (/^\s{0,3}#{1,6}\s/.test(line)) {

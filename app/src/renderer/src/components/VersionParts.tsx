@@ -440,7 +440,7 @@ function EntryDiff({ e, path, close }: { e: TimelineEntry; path: string; close: 
 
 function EntryRow({ e, open, toggle }: { e: TimelineEntry; open: boolean; toggle: () => void }) {
   const active = useStore((s) => s.active)
-  const diffing = useStore((s) => s.diffing)
+  const diffing = useStore((s) => s.pdfDiff?.status === 'building' ? s.pdfDiff.rev : null)
   const [naming, setNaming] = useState<string | null>(null)
   const head = useStore((s) => e.kind === 'version' && s.history?.head?.sha === e.rev)
   const [view, setView] = useState<string | null>(null)
@@ -502,7 +502,7 @@ function EntryRow({ e, open, toggle }: { e: TimelineEntry; open: boolean; toggle
               <button
                 className="chip-button"
                 disabled={!!diffing}
-                title={`A PDF of the paper with every change since ${label} marked: added text blue, deleted text red. It takes a few minutes the first time.`}
+                title="Save open edits and preview the changes since this point in a marked-up PDF"
                 onClick={() => void diffSince(e.kind === 'turn' && e.before ? e.before : e.rev, e.kind === 'turn' ? `before the assistant’s turn of ${when(e.time)}` : label)}
               >
                 {diffing === (e.kind === 'turn' && e.before ? e.before : e.rev) ? 'Building the PDF…' : 'Changes as PDF'}

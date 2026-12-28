@@ -19,7 +19,7 @@ export function restoreWorkspace(workspace: ChatWorkspace | null, assist: ChatSt
   const first = workspace ? recoverChat(workspace.chat, workspace.input) : { chat: EMPTY_CHAT, input: '' }
   const draftChats = workspace?.drafts.map(restoreDraft) ?? []
   set({
-    assist, draftChats, chatSaveProblem: problem, chatView: workspace?.view ?? 'paper', applyingDraft: null,
+    assist, draftChats, chatSaveProblem: problem, chatView: workspace?.view ?? 'paper', expandPair: false, applyingDraft: null,
     reviewRuns: [], runsOpen: false, chat: first.chat, chatQueue: [], chatDraft: first.input, chatWithContext: workspace?.context ?? true, chatComment: null,
     chatSettingsOpen: false, agentsDialogOpen: false, proposal: null, turnChecks: {}, workflow: null,
   })

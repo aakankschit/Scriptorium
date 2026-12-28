@@ -1,8 +1,4 @@
-/** Extract the active executable code cell (and setup cell) from a `.qmd` buffer at the cursor line.
- *
- * Used to attach ONLY the relevant code block to `<scriptorium-context>` so coding agents
- * can inspect and edit a Quarto code block without wasting tokens reading manuscript prose.
- */
+import { qmdCodeEditAllowed, scanQmdCells, type QmdCellSpan } from '@shared/qmdCells'
 
 export interface ActiveCodeCell {
   startLine: number // 1-based inclusive opening fence line
@@ -14,102 +10,74 @@ export interface ActiveCodeCell {
   numbered: string
 }
 
-interface ParsedCell extends ActiveCodeCell {
-  divStart: number | null
-  divEnd: number | null
+function numberedExcerpt(lines: string[], cell: QmdCellSpan, cursor: number, limit: number): string {
+  const rows = lines.slice(cell.start - 1, cell.end).map((s, i) => `L${cell.start + i}: ${s}`)
+  const text = rows.join('\n')
+  if (text.length <= limit) return text
+  // Keep the original leading excerpt unless it would cut off the cursor line.
+  const at = cursor >= cell.start && cursor <= cell.end ? cursor - cell.start : 0
+  if (at === 0 || rows.slice(0, at + 1).join('\n').length <= limit) return text.slice(0, limit) + '\n…'
+  let first = at
+  let length = rows[at].length
+  while (first > 0 && length + 1 + rows[first - 1].length <= limit / 2) {
+    first--
+    length += 1 + rows[first].length
+  }
+  return '…\n' + rows.slice(first).join('\n').slice(0, limit)
 }
 
-const FENCE_OPEN = /^(`{3,})\s*\{(python|r|julia)[^}]*\}\s*$/
-const DIV_OPEN = /^(:{3,})\s*\{([^}]*)\}\s*$/
-const DIV_CLOSE = /^(:{3,})\s*$/
-const OPTION = /^#\|\s*([\w-]+)\s*:\s*(.*?)\s*$/
-
-function clipNumbered(text: string, limit: number): string {
-  return text.length <= limit ? text : text.slice(0, limit) + '\n…'
-}
-
-/** Find the executable code block containing `line` (or inside the enclosing `::: {#fig-...}` div),
- * together with the file's setup cell when distinct. Returns null if the cursor is in prose. */
+/** Find the executable cell at the cursor and include its setup separately, without any prose. */
 export function extractActiveQmdCell(
   text: string,
   line: number,
   maxCellChars = 6000,
   maxSetupChars = 1500,
 ): { cell: ActiveCodeCell; setupCell: ActiveCodeCell | null } | null {
-  if (!text || line < 1) return null
+  if (!text || !Number.isInteger(line) || line < 1) return null
+  const { cell, setupCell } = qmdContext(text, line, maxCellChars, maxSetupChars)
+  return cell ? { cell, setupCell } : null
+}
+
+/** The picker and the prompt must agree even for duplicate labels and unsaved edits. */
+export function qmdContext(text: string, line: number, maxCellChars = 6000, maxSetupChars = 1500) {
   const lines = text.split(/\r?\n/)
-  const cells: ParsedCell[] = []
-  const divStack: { start: number; id: string | null; cellIndices: number[] }[] = []
+  const { cells, active } = scanQmdCells(lines, line)
+  if (!active) return { cells, cell: null, setupCell: null }
 
-  let i = 0
-  while (i < lines.length) {
-    const cur = lines[i]
-    const fm = FENCE_OPEN.exec(cur)
-    if (fm) {
-      const fence = fm[1]
-      const lang = fm[2]
-      const closeRe = new RegExp(`^${fence}\\s*$`)
-      let j = i + 1
-      while (j < lines.length && !closeRe.test(lines[j])) j++
-      const endIdx = Math.min(j, lines.length - 1)
-      const opts: Record<string, string> = {}
-      const codeLines: string[] = []
-      for (let k = i + 1; k < Math.min(j, lines.length); k++) {
-        const om = OPTION.exec(lines[k])
-        if (om && codeLines.length === 0) opts[om[1]] = om[2].replace(/^['"]|['"]$/g, '')
-        else codeLines.push(lines[k])
-      }
-      const enclosing = [...divStack].reverse().find((d) => d.id) ?? null
-      const source = codeLines.join('\n')
-      const isSetup = source.includes('from figlib import') || (opts.label ?? '').startsWith('setup')
-      const label = isSetup ? 'setup' : (opts.label ?? enclosing?.id ?? null)
-      const startLine = i + 1
-      const endLine = endIdx + 1
-      const numbered = lines
-        .slice(i, endIdx + 1)
-        .map((ln, idx) => `L${startLine + idx}: ${ln}`)
-        .join('\n')
-      const idx = cells.length
-      cells.push({
-        startLine,
-        endLine,
-        lang,
-        label,
-        isSetup,
-        numbered,
-        divStart: enclosing ? enclosing.start : null,
-        divEnd: null,
-      })
-      if (enclosing) enclosing.cellIndices.push(idx)
-      i = j + 1
-      continue
-    }
-    const dm = DIV_OPEN.exec(cur)
-    if (dm) {
-      const idm = /#((?:fig|tbl)-[\w-]+)/.exec(dm[2])
-      divStack.push({ start: i + 1, id: idm ? idm[1] : null, cellIndices: [] })
-    } else if (DIV_CLOSE.test(cur) && divStack.length) {
-      const popped = divStack.pop()!
-      for (const idx of popped.cellIndices) cells[idx].divEnd = i + 1
-    }
-    i++
-  }
-
-  const direct = cells.find((c) => line >= c.startLine && line <= c.endLine)
-  const inDiv = direct ?? cells.find((c) => c.divStart !== null && line >= c.divStart && line <= (c.divEnd ?? c.endLine))
-  if (!inDiv) return null
-
-  const setup = cells.find((c) => c.isSetup && c !== inDiv) ?? null
-  const toPublic = (c: ParsedCell, limit: number): ActiveCodeCell => ({
-    startLine: c.startLine,
-    endLine: c.endLine,
+  const setup = cells.find((c) => c.isSetup && c !== active)
+  const excerpt = (c: QmdCellSpan, limit: number): ActiveCodeCell => ({
+    startLine: c.start,
+    endLine: c.end,
     lang: c.lang,
     label: c.label,
     isSetup: c.isSetup,
-    numbered: clipNumbered(c.numbered, limit),
+    numbered: numberedExcerpt(lines, c, line, limit),
   })
-  return {
-    cell: toPublic(inDiv, maxCellChars),
-    setupCell: setup ? toPublic(setup, maxSetupChars) : null,
-  }
+  return { cells, cell: excerpt(active, maxCellChars), setupCell: setup ? excerpt(setup, maxSetupChars) : null }
+}
+
+/** An explicit, local fallback when a model answers with code instead of using
+ * its edit tool. Work on the live CodeMirror buffer (LF), never a saved excerpt. */
+export function snippetChange(
+  text: string,
+  line: number,
+  selection: { from: number; to: number } | null,
+  snippet: { lang: string; text: string },
+) {
+  const lines = text.split('\n')
+  const { active } = scanQmdCells(lines, line)
+  if (!active || active.lang !== snippet.lang.toLowerCase()) return null
+  // The opening fence and the cell's own Quarto options stay in the paper.
+  let start = active.start
+  while (start < active.end - 1 && /^\s*#\|/.test(lines[start])) start++
+  const begin = lines.slice(0, start).join('\n').length + 1
+  const end = lines.slice(0, active.end - 1).join('\n').length + 1
+  const { from, to } = selection ?? { from: begin, to: end }
+  if (from < begin || to > end || from > to) return null
+  const code = snippet.text.replace(/^(?:[ \t]*#\|[^\n]*\n)*/, '')
+  if (!code.trim() || /^\s*#\|/m.test(code)) return null
+  const insert = code + (!selection || text[to - 1] === '\n' ? '\n' : '')
+  const after = text.slice(0, from) + insert + text.slice(to)
+  if (text === after || !qmdCodeEditAllowed(text, after)) return null
+  return { from, to, insert, after, startLine: active.start, label: active.label }
 }

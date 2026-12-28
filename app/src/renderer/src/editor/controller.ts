@@ -395,12 +395,17 @@ export class EditorController {
   }
 
   /** The text selected in the showing file, if any, with the lines it runs over. */
-  selection(): { text: string; fromLine: number; toLine: number } | null {
+  selection() {
     if (!this.view) return null
     const { from, to } = this.view.state.selection.main
     if (from === to) return null
     const doc = this.view.state.doc
-    return { text: doc.sliceString(from, to), fromLine: doc.lineAt(from).number, toLine: doc.lineAt(to).number }
+    const start = doc.lineAt(from)
+    const end = doc.lineAt(to)
+    return {
+      from, to, text: doc.sliceString(from, to), fromLine: start.number, toLine: end.number,
+      fromColumn: from - start.from + 1, toColumn: to - end.from + 1,
+    }
   }
 
   cursor(): CursorInfo | null {

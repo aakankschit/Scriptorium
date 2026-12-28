@@ -13,7 +13,7 @@ import { checkPaperSoon, environmentDescribed, loadEnvironment, lookOnReturn, op
 import { buildDiff, resetReply, showReply, updateNow } from './reply'
 import { listenToReferences, openCitePalette, openReferences, refreshFromZotero, reloadRefsSoon, resetReferences } from './references'
 import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate, toggleComments } from './reviews'
-import { allFiles, DEFAULT_LAYOUT, documentOf, get, previewJob, set } from './store'
+import { allFiles, chatsCoverPaper, DEFAULT_LAYOUT, dockVisible, documentOf, get, multiChatGrid, previewJob, set } from './store'
 import { unwrapped } from './lib/errors'
 
 const api = window.api
@@ -314,6 +314,7 @@ async function onChanges(changes: FileChange[]): Promise<void> {
     const tracked = change.path in get().texts || editor.has(change.path)
     if (!tracked) continue
     if (!change.exists) {
+      changed.push(change.path)
       set((s) => {
         const { [change.path]: _gone, ...texts } = s.texts
         return { texts }
@@ -382,6 +383,7 @@ function sourcesChanged(paths: string[]): void {
   scheduleRelocate(0)
   refreshHistorySoon()
   checkPaperSoon() // what doctor says of the paper may have changed with it
+  if (get().pdfDiff) set((s) => ({ pdfDiff: s.pdfDiff && { ...s.pdfDiff, stale: true } }))
   if (!docs.size) return
   set((s) => ({ savedAt: { ...s.savedAt, ...Object.fromEntries([...docs].map((d) => [d, now])) } }))
   if (previewDoc && docs.has(previewDoc)) requestRender('html')
@@ -401,13 +403,29 @@ export function setPreviewDoc(doc: string): void {
   remember()
 }
 
-export function setPreviewFormat(format: RenderFormat): void {
-  set({ previewFormat: format })
+export function setPreviewFormat(format: RenderFormat | 'changes'): void {
+  if (format === 'changes') set({ showPdfDiff: true })
+  else set({ previewFormat: format, showPdfDiff: false })
 }
 
 // ---------------------------------------------------------------------------
 // Layout and memory
 // ---------------------------------------------------------------------------
+
+/** Make room for the paper or reply without closing any conversation. */
+export function showDock(tab?: Layout['dockTab']): void {
+  const s = get()
+  if (multiChatGrid(s)) set({ chatView: 'paper' })
+  if (chatsCoverPaper(s)) set({ expandPair: false })
+  if (!s.layout.dockOpen || (tab && tab !== s.layout.dockTab)) {
+    setLayout({ dockOpen: true, dockTab: tab ?? s.layout.dockTab })
+  }
+}
+
+export function toggleDock(): void {
+  if (dockVisible(get())) setLayout({ dockOpen: false })
+  else showDock()
+}
 
 export function setLayout(change: Partial<Layout>, persist = true): void {
   set((s) => ({ layout: { ...s.layout, ...change } }))
@@ -473,7 +491,7 @@ async function onMenu(action: MenuAction): Promise<void> {
       setLayout({ sidebarOpen: !layout.sidebarOpen })
       break
     case 'toggle-dock':
-      setLayout({ dockOpen: !layout.dockOpen })
+      toggleDock()
       break
     case 'toggle-margin':
       toggleComments()
@@ -539,6 +557,7 @@ async function onMenu(action: MenuAction): Promise<void> {
     case 'render-html':
       await saveAll()
       setPreviewFormat('html')
+      showDock('paper')
       requestRender('html')
       break
     case 'render-pdf':
@@ -574,7 +593,7 @@ async function onMenu(action: MenuAction): Promise<void> {
 export async function renderPdf(): Promise<void> {
   await saveAll()
   setPreviewFormat('pdf')
-  if (!get().layout.dockOpen) setLayout({ dockOpen: true })
+  showDock('paper')
   requestRender('pdf')
 }
 

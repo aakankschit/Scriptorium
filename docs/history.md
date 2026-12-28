@@ -20,6 +20,10 @@ History needs the paper's folder to be the top of a git repository, and git-lfs 
 - **Copy text** copies the file in front as it was then. **Name…** labels a version. **Restore the paper…** lists what would change and takes a checkpoint before restoring files.
 - **Under a turn in the chat**, whatever the assistant's mode (Ask first, Accept edits or Auto): the files the turn changed, with **Review** (the files compared with how they were before the turn) and **Undo**. Undo first says what will happen to each file. A file you have changed since the turn is left as it is. The review ledger is never rolled back.
 
+## Seeing changes in the PDF
+
+In **Git history**, choose **Changes as PDF** on a version or assistant edit. The preview opens **Changes** and builds a marked-up PDF of the current paper. You can also start from **PDF diff** in a comparison banner or on a completed assistant turn. [Comparing earlier drafts in the preview](app-renders.md#comparing-earlier-drafts-in-the-preview) describes the comparison points, colors and rebuild controls.
+
 ## What was changed for each comment
 
 A comment in the ledger can carry `changes`: the words taken out and the words put in for it. They are recorded

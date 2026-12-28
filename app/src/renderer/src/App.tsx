@@ -1,7 +1,7 @@
 import { TemplateDialog } from './components/TemplateDialog'
 import { Setup } from "./components/Setup"
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { boot, openPaper, pickPaper, setLayout } from './actions'
+import { boot, openPaper, pickPaper, setLayout, toggleDock } from './actions'
 import logo from './assets/icon.png'
 import { toggleChat } from './chat'
 import { AssistantPane } from './components/ChatPane'
@@ -21,7 +21,7 @@ import { QuickOpen } from './components/QuickOpen'
 import { Sidebar } from './components/Sidebar'
 import { LogDrawer, StatusBar } from './components/StatusBar'
 import { openNewPaper } from './newPaper'
-import { set, useStore } from './store'
+import { chatsCoverPaper, dockVisible, multiChatGrid, set, useStore } from './store'
 import { commentDisplay, toggleComments } from './reviews'
 import { reservedWidth, type commentMode } from './lib/commentRail'
 
@@ -29,9 +29,9 @@ const SIDEBAR = { min: 160, max: 420 }
 const DOCK = { min: 300, max: 1100 }
 const MARGIN = { min: 240, max: 480 }
 const CHAT = { min: 280, max: 760 }
-type Side = 'sidebar' | 'margin' | 'dock' | 'chat'
-const LIMITS = { sidebar: SIDEBAR, margin: MARGIN, dock: DOCK, chat: CHAT }
-const WIDTH = { sidebar: 'sidebarWidth', margin: 'marginWidth', dock: 'dockWidth', chat: 'chatWidth' } as const
+type Side = 'sidebar' | 'margin' | 'dock' | 'chat' | 'grid'
+const LIMITS = { sidebar: SIDEBAR, margin: MARGIN, dock: DOCK, chat: CHAT, grid: { min: 480, max: 1300 } }
+const WIDTH = { sidebar: 'sidebarWidth', margin: 'marginWidth', dock: 'dockWidth', chat: 'chatWidth', grid: 'chatGridWidth' } as const
 const NONE: string[] = []
 
 /** A bar between two panes; dragging it resizes the one beside it. */
@@ -40,7 +40,7 @@ function Splitter({ side }: { side: Side }) {
   const onDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     // from the width the pane is drawn at: in a crowded window that is less than the width it was given
     const pane = side === 'sidebar' ? e.currentTarget.previousElementSibling : e.currentTarget.nextElementSibling
-    start.current = { x: e.clientX, width: (pane as HTMLElement | null)?.offsetWidth || useStore.getState().layout[WIDTH[side]] }
+    start.current = { x: e.clientX, width: (pane as HTMLElement | null)?.offsetWidth || useStore.getState().layout[WIDTH[side]] || LIMITS[side].min }
     e.currentTarget.setPointerCapture(e.pointerId)
     document.body.classList.add('resizing')
   }
@@ -79,8 +79,9 @@ function Splitter({ side }: { side: Side }) {
 
 function TitleBar({ mode }: { mode: ReturnType<typeof commentMode> }) {
   const openCount = useStore((s) => s.rounds.reduce((n, r) => n + r.open, 0))
-  const grid = useStore((s) => s.chatView === 'all' && !s.runsOpen && s.layout.chatOpen)
-  const markersVisible = !grid && mode !== 'hidden'
+  const covered = useStore(chatsCoverPaper)
+  const previewVisible = useStore(dockVisible)
+  const markersVisible = !covered && mode !== 'hidden'
   const info = useStore((s) => s.info)
   const platform = useStore((s) => s.platform)
   const layout = useStore((s) => s.layout)
@@ -117,10 +118,10 @@ function TitleBar({ mode }: { mode: ReturnType<typeof commentMode> }) {
       )}
       {info && (
         <button
-          className={'icon-button' + (layout.dockOpen ? ' on' : '')}
+          className={'icon-button' + (previewVisible ? ' on' : '')}
           title={`Show or hide the preview${hasRounds ? ' and the reply' : ''} (${shortcut('preview', platform)})`}
-          aria-pressed={layout.dockOpen}
-          onClick={() => setLayout({ dockOpen: !layout.dockOpen })}
+          aria-pressed={previewVisible}
+          onClick={toggleDock}
         >
           <DockIcon />
         </button>
@@ -186,6 +187,7 @@ function Welcome() {
 export function App() {
   const phase = useStore((s) => s.phase)
   const layout = useStore((s) => s.layout)
+  const grid = useStore(multiChatGrid)
   const quickOpen = useStore((s) => s.quickOpen)
   const citing = useStore((s) => s.cite !== null)
   const hasRounds = useStore((s) => s.rounds.length > 0)
@@ -233,15 +235,18 @@ export function App() {
             )}
             {layout.dockOpen && (
               <>
-                <Splitter side="dock" />
-                <div className="pane preview-slot" style={{ width: layout.dockWidth }}>
+                {!grid && <Splitter side="dock" />}
+                <div className="pane preview-slot" style={{ width: layout.dockWidth, display: grid ? 'none' : undefined }}>
                   <Dock />
                 </div>
               </>
             )}
             {/* the assistant's pane stays loaded while put away: what it is in the middle of goes on */}
-            {layout.chatOpen && <Splitter side="chat" />}
-            <div className="pane chat-slot" style={{ width: layout.chatWidth, display: layout.chatOpen ? undefined : 'none' }}>
+            {layout.chatOpen && <Splitter side={grid ? 'grid' : 'chat'} />}
+            <div className="pane chat-slot" style={{
+              width: grid ? layout.chatGridWidth ?? Math.max(620, layout.chatWidth + layout.dockWidth) : layout.chatWidth,
+              display: layout.chatOpen ? undefined : 'none',
+            }}>
               <AssistantPane />
             </div>
           </main>

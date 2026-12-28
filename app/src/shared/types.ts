@@ -1309,6 +1309,8 @@ export interface Layout {
   marginWidth: number
   /** The assistant's pane, at the window's right edge. */
   chatWidth: number
+  /** Independent width for three or four chats next to the editor. */
+  chatGridWidth?: number
   sidebarOpen: boolean
   dockOpen: boolean
   /** Show review markers. Opening an individual comment is temporary. */
