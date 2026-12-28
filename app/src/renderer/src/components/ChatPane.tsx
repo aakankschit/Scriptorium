@@ -1,8 +1,9 @@
 import { TouchedWarning, TurnCard } from './HistoryParts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { MODE_TITLES } from '@shared/modes'
-import type { AssistantInfo, ChatAsk, ChatQuestion, ChatStatus } from '@shared/types'
+import type { AgentInfo, AssistantInfo, ChatAsk, ChatQuestion, ChatStatus } from '@shared/types'
 import {
+  addToChatDraft,
   answerAsk,
   chooseAgent,
   chooseAssistant,
@@ -32,18 +33,21 @@ import { agentAccessLabel, agentAccessNote, assistantHarnessLabel, currentAgent,
 import { currentAssistant, currentEffort, currentRow, effortName, effortNote, modelRows, modesOf, pickerLabel, setupGuide, standing, usable } from '../lib/assistants'
 import { ChatBoard, useDraftScope, useDraftAnswer, useTranscriptScroll } from './DraftChats'
 import { focusChat } from '../draftChats'
-import { AgentRunsPane } from './AgentRunsPane'
+import { BackgroundReviews } from './BackgroundReviews'
+import { editor } from '../editor/controller'
 import { live, showRuns } from '../reviewRuns'
 import { AgentsDialog } from './AgentsDialog'
 import { CopyButton } from './CopyButton'
 import { EditDiff } from './EditDiff'
+import { SnippetReview } from './SnippetReview'
 import { Markdown } from '../lib/markdown'
 import { isMac, shortcut, terminalName, thisMachine } from '../lib/platform'
 import { when } from '../lib/replyStatus'
 import { appliedEdits, contextLabel, money, toolName, toolSummary, type ChatItem } from '../lib/transcript'
-import { setLayout } from '../actions'
-import { set, useStore } from '../store'
-import { ChevronIcon, CloseIcon, GearIcon } from './icons'
+import { setLayout, showDock } from '../actions'
+import { chatsCoverPaper, set, useStore } from '../store'
+import { AssistantIcon, CheckIcon, ChevronIcon, CloseIcon, CodeIcon, DocumentIcon, DownIcon, GearIcon, InsertPromptIcon, NewChatIcon, PenIcon, ReviewIcon, SendIcon, SlidersIcon } from './icons'
+import { ProviderLogo } from './ProviderLogo'
 
 /** What the assistant in use is called: "Claude", "ChatGPT". */
 function useName(): string {
@@ -223,8 +227,11 @@ function ToolLine({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }) {
   )
 }
 
-function Item({ item }: { item: ChatItem }) {
-  const name = useName()
+function Item({ item, offerEdit = false }: { item: ChatItem; offerEdit?: boolean }) {
+  const paper = useStore((s) => currentAssistant(s.assist))
+  const draft = useDraftScope()
+  const author = draft?.row.config.provider ?? paper?.id
+  const name = draft?.name ?? paper?.name ?? 'Assistant'
   switch (item.kind) {
     case 'user':
       return (
@@ -238,7 +245,8 @@ function Item({ item }: { item: ChatItem }) {
     case 'assistant':
       return (
         <div className={'said claude' + (item.streaming ? ' streaming' : '')}>
-          <Markdown text={item.text} />
+          {author && <div className="reply-author"><ProviderLogo id={author} size={16} />{name}</div>}
+          <Markdown text={item.text} codeAction={offerEdit ? (snippet) => <SnippetReview snippet={snippet} /> : undefined} />
         </div>
       )
     case 'tool':
@@ -266,36 +274,65 @@ function Item({ item }: { item: ChatItem }) {
   }
 }
 
+function AgentIcon({ agent }: { agent: AgentInfo | null }) {
+  if (agent?.qmd_code_only) return <CodeIcon />
+  if (agent?.access === 'read-only') return <ReviewIcon />
+  if (agent?.access === 'propose-only') return <PenIcon />
+  return <AssistantIcon />
+}
+
+function StarterPrompts({ agent }: { agent: AgentInfo | null }) {
+  const reviewsOpen = useStore((s) => s.runsOpen)
+  if (!agent || agent.workflow?.length || reviewsOpen) return null
+  const prompts = agent.qmd_code_only ? [
+    { Icon: CodeIcon, label: 'Explain this block', text: 'Explain what this code block does and which inputs it needs.' },
+    { Icon: ReviewIcon, label: 'Look for bugs', text: 'Check this code for bugs and point out the lines most likely to cause a problem.' },
+    { Icon: PenIcon, edits: true, label: 'Simplify the code', text: 'Simplify this code in place while preserving its behavior and outputs.' },
+  ] : [
+    { Icon: PenIcon, edits: true, label: 'Tighten the writing', text: 'Tighten the wording of this passage while keeping the meaning, citations and numbers intact.' },
+    { Icon: ReviewIcon, label: 'Check the argument', text: 'Check the argument in this section. Which claims need stronger evidence?' },
+    { Icon: DocumentIcon, label: 'Summarize this section', text: 'Summarize the main findings and limitations of this section in three sentences.' },
+  ]
+  return (
+    <div className="starter-prompts" role="group" aria-label="Suggested prompts">
+      {prompts.map(({ Icon, label, text, edits }) => agent.access === 'read-only' && edits ? null : (
+        <button key={label} onClick={() => addToChatDraft(text)} title={text}>
+          <Icon />{label}<span className="spacer" /><InsertPromptIcon />
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function Transcript() {
   const items = useStore((s) => s.chat.items)
   const phase = useStore((s) => s.chat.phase)
   const assistant = useStore((s) => currentAssistant(s.assist))
   const name = assistant?.name ?? 'Claude'
   const last = assistant?.last ?? null
-  const mode = useMemo(() => modesOf(assistant)?.mode ?? 'ask', [assistant])
+  const agent = useStore((s) => currentAgent(s.agents, s.assist?.agent))
+  const mode = agent?.access === 'propose-only' ? 'ask' : modesOf(assistant)?.mode ?? 'ask'
   const scroll = useTranscriptScroll(items)
   const waiting = items.length > 0 && phase === 'running' && items[items.length - 1].kind === 'user'
   return (
     <div className="chat-items" {...scroll}>
       {items.length === 0 && (
-        <div className="empty chat-empty">
-          <p className="reply-start-title">Ask {name} about the paper.</p>
-          <p>
-            It works in the paper’s folder{assistant?.id === 'claude' ? ' with your skills and the scriptorium plugin' : ''}. It sees what you have
-            open,{' '}
-            {mode === 'ask'
-              ? 'and every edit it proposes waits here for you to accept or reject.'
-              : mode === 'edits'
-                ? 'and its edits to the paper are made at once and shown here. Commands that change something wait for your say.'
-                : assistant?.id === 'gemini'
-                  ? 'and it reads files and runs inspection commands automatically. Edits and other commands need your approval.'
-                  : 'and it makes routine edits and runs routine commands without asking, showing each edit here.'}{' '}
-            The button under the message box changes that.
+        <div className="empty chat-empty paper-welcome">
+          {assistant && <ProviderLogo id={assistant.id} size={38} />}
+          <p className="reply-start-title">
+            {agent?.access === 'read-only' ? 'Review your paper' : agent?.qmd_code_only ? 'Work on your code' : 'Work on your paper'}
           </p>
-          <p>
-            On a comment card, <b>Ask {name}</b> starts a message about that comment and <b>Fix with {name}</b> hands it the comment to
-            resolve{assistant?.id === 'claude' ? ', through the review-walk skill' : ''}.
-          </p>
+          <p>{agent?.access === 'read-only'
+            ? `${agent.name} can review your work and suggest changes.`
+            : agent?.qmd_code_only
+              ? 'Choose a block, select a few lines or name a script to get started.'
+              : 'Select a passage or a code block, or ask a question about your paper.'}</p>
+          <StarterPrompts agent={agent} />
+          {agent?.access !== 'read-only' && (
+            <p className="approval-hint">{mode === 'ask' || (mode === 'auto' && assistant?.id === 'gemini')
+              ? 'You’ll review edits before they’re applied.'
+              : `${name} can edit files directly. You can undo changes here.`}</p>
+          )}
           {last && (
             <button className="button" onClick={() => void resumeChat()}>
               Go on with the last chat ({when(last.at)})
@@ -304,7 +341,8 @@ function Transcript() {
         </div>
       )}
       {items.map((item) => (
-        <Item key={item.id} item={item} />
+        <Item key={item.id} item={item}
+          offerEdit={item === items.at(-1) && phase === 'idle' && !!agent && agent.access !== 'read-only'} />
       ))}
       {(waiting || phase === 'starting') && <div className="chat-note info">{phase === 'starting' ? `Starting ${name}…` : `${name} is thinking…`}</div>}
     </div>
@@ -392,12 +430,15 @@ function Composer() {
   const active = useStore((s) => s.active)
   const comment = useStore((s) => s.chatComment ?? s.selectedComment)
   const withContext = useStore((s) => s.chatWithContext)
-  const context = useMemo(() => currentContext(), [cursor, active, comment, draft]) // eslint-disable-line react-hooks/exhaustive-deps
+  const agent = useStore((s) => currentAgent(s.agents, s.assist?.agent))
+  const proposal = useStore((s) => s.proposal)
+  const context = useMemo(() => currentContext(), [cursor, active, comment, agent, proposal]) // eslint-disable-line react-hooks/exhaustive-deps
   const label = contextLabel(context)
+  const cells = proposal ? undefined : context.cells
   const busy = phase === 'running' || phase === 'starting'
   const send = (): void => {
     if (!draft.trim()) return
-    void sendChat(draft, withContext ? context : null)
+    void sendChat(draft, withContext ? currentContext() : null)
     set({ chatDraft: '', chatWithContext: true })
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -409,17 +450,42 @@ function Composer() {
   return (
     <div className="chat-box">
       {label && withContext && (
-        <div className="chat-context" title="Sent along with your message, so “this” and “here” mean something">
-          <span>{label}</span>
-          <button aria-label="Send without this context" onClick={() => set({ chatWithContext: false })}>
-            <CloseIcon />
-          </button>
+        <div className="chat-context" title={label}>
+          <div className="context-file">
+            <DocumentIcon />
+            <span>{cells?.length ? contextLabel({ ...context, cell: null }) : label}</span>
+            <button aria-label="Send without this context" onClick={() => set({ chatWithContext: false })}>
+              <CloseIcon />
+            </button>
+          </div>
+          {!!cells?.length && (
+            <div className="chat-target">
+              <CodeIcon />
+              <select aria-label="Code block" value={context.cell?.startLine ?? ''}
+                title="Go to a code block and include it with your message"
+                onChange={(e) => {
+                  editor.goto(Number(e.target.value), false)
+                  e.currentTarget.closest('.chat-box')?.querySelector('textarea')?.focus()
+                }}>
+                <option value="" disabled>Code block ({cells.length})</option>
+                {cells.map((c) => <option key={c.start} value={c.start}>
+                  {c.label ? c.label + ' · ' : ''}{c.lang} · L{c.start}–{c.end}
+                </option>)}
+              </select>
+              <DownIcon />
+            </div>
+          )}
         </div>
       )}
       <textarea
         value={draft}
         rows={Math.min(8, Math.max(2, draft.split('\n').length))}
-        placeholder={busy ? `${name} is at work. A message sent now waits its turn.` : `Message ${name} (Enter to send, Shift+Enter for a new line)`}
+        aria-label={`Message ${name}`}
+        placeholder={busy ? `${name} is at work. A message sent now waits its turn.`
+          : agent?.access === 'read-only' ? 'Ask a question or request a review…'
+          : withContext && context.selection ? 'What should change in the selection?'
+          : withContext && context.cell ? 'What should change in this code block?'
+          : 'Ask a question or describe an edit…'}
         onChange={(e) => set({ chatDraft: e.target.value })}
         onFocus={warmChat}
         onKeyDown={onKey}
@@ -433,8 +499,8 @@ function Composer() {
             Stop
           </button>
         )}
-        <button className="chip-button primary" disabled={!draft.trim()} onClick={send}>
-          Send
+        <button className="send-message" disabled={!draft.trim()} onClick={send} title="Send (Enter)" aria-label="Send">
+          <SendIcon />
         </button>
       </div>
     </div>
@@ -452,7 +518,7 @@ function AssistantRow({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
   const ready = usable(status, a) && a.state !== 'unknown'
   return (
     <button className={'pick-row' + (on ? ' on' : '')} role="radio" aria-checked={on} data-assistant={a.id} onClick={() => void chooseAssistant(a.id)}>
-      <span className="pick-mark" aria-hidden />
+      <ProviderLogo id={a.id} size={22} />
       <span className="pick-text">
         <span className="pick-title">
           {a.name}
@@ -462,13 +528,13 @@ function AssistantRow({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
         </span>
         <span className="pick-note">{standing(status, a, true, platform)}</span>
       </span>
+      {on && <CheckIcon />}
     </button>
   )
 }
 
 /** The panel behind the picker's button: three choices, each said in a sentence. */
 function PickerPanel({ status, close }: { status: ChatStatus; close: () => void }) {
-  const platform = useStore((s) => s.platform)
   const a = currentAssistant(status)
   const [older, setOlder] = useState(false)
   const rows = useMemo(() => modelRows(a?.models ?? []), [a?.models])
@@ -482,8 +548,7 @@ function PickerPanel({ status, close }: { status: ChatStatus; close: () => void 
   return (
     <div className="picker-panel" role="dialog" aria-label="Assistant, model and effort" onKeyDown={(e) => e.key === 'Escape' && close()}>
       <section>
-        <h4>Assistant</h4>
-        <p className="pick-about">Each runs through its maker’s own program on {thisMachine(platform)}, on the plan you are signed in to there.</p>
+        <h4>Provider</h4>
         <div role="radiogroup" aria-label="Assistant">
           {status.assistants.map((x) => (
             <AssistantRow key={x.id} status={status} a={x} />
@@ -530,7 +595,7 @@ function PickerPanel({ status, close }: { status: ChatStatus; close: () => void 
       {row && row.efforts.length > 0 && (
         <section>
           <h4>Effort</h4>
-          <p className="pick-about">How long it thinks before it answers. More is slower and uses more of your plan.</p>
+          <p className="pick-about">Higher effort can take longer and use more of your plan.</p>
           <div className="effort" role="radiogroup" aria-label="Effort">
             {/* with no known default, "Auto" is the model's own choice */}
             {!row.defaultEffort && (
@@ -572,11 +637,15 @@ function Picker() {
   if (!status) return <span className="dock-status">Assistant</span>
   return (
     <div className="picker" ref={box}>
-      <button className="picker-button" aria-haspopup="dialog" aria-expanded={open} title="Choose the assistant, its model, and how hard it thinks" onClick={() => setOpen(!open)}>
-        <span className="picker-who">{label.who}</span>
-        {label.model && <span className="picker-what">{label.model}</span>}
-        {label.effort && <span className="picker-what">{label.effort} effort</span>}
-        <ChevronIcon open={open} />
+      <button className="picker-button" aria-haspopup="dialog" aria-expanded={open} title="Choose provider, model and effort" onClick={() => setOpen(!open)}>
+        <ProviderLogo id={status.current} size={25} />
+        <span className="provider-summary">
+          <span className="provider-name"><span className="picker-who assistant-name">{label.who}</span><DownIcon /></span>
+          {(label.model || label.effort) && <span className="provider-detail">
+            {label.model && <span className="picker-what">{label.model}</span>}
+            {label.effort && <span className="picker-what">{label.effort} effort</span>}
+          </span>}
+        </span>
       </button>
       {open && <PickerPanel status={status} close={() => setOpen(false)} />}
     </div>
@@ -616,7 +685,7 @@ export function ChatSettings() {
           </button>
         </header>
         <div className="dialog-body">
-          <h4 className="dialog-section">Claude</h4>
+          <h4 className="dialog-section"><ProviderLogo id="claude" size={17} />Claude</h4>
           <div role="radiogroup" aria-label="How Claude signs in">
             <button className={'pick-row' + (!byKey ? ' on' : '')} role="radio" aria-checked={!byKey} onClick={() => void setClaudeAuth('plan')}>
               <span className="pick-mark" aria-hidden />
@@ -676,16 +745,16 @@ export function ChatSettings() {
               )}
             </>
           )}
-          <h4 className="dialog-section">The others</h4>
+          <h4 className="dialog-section">Other providers</h4>
           <p className="dialog-text">
             ChatGPT, Gemini and local models sign in inside their own programs, in {terminal}, and Scriptorium only starts those programs:
           </p>
-          <ul className="dialog-list">
+          <ul className="dialog-list provider-list">
             {status?.assistants
               .filter((a) => a.id !== 'claude')
               .map((a) => (
                 <li key={a.id}>
-                  <b>{a.name}</b>: {standing(status, a, false, platform)}
+                  <ProviderLogo id={a.id} size={17} /><b>{a.name}</b> · {standing(status, a, false, platform)}
                   <AssistantSetup assistant={a} />
                 </li>
               ))}
@@ -737,6 +806,7 @@ function NotReady({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
   const needsKey = a.id === 'claude' && status.claudeAuth === 'key'
   return (
     <div className="empty start-card">
+      <ProviderLogo id={a.id} size={38} />
       <p className="reply-start-title">{needsKey ? 'Claude needs your Anthropic API key.' : `${a.name} is not set up on ${thisMachine(platform)} yet.`}</p>
       <p>{needsKey ? 'It runs in this window on your own key, charged to your Anthropic account for what it uses. The key stays on this computer.' : standing(status, a, false, platform)}</p>
       {needsKey ? (
@@ -762,8 +832,10 @@ function NotReady({ status, a }: { status: ChatStatus; a: AssistantInfo }) {
 
 /** The Scriptorium writing agent picker: choose role/rules independently of which model runs it. */
 function AgentPicker() {
+  const multiple = useStore((s) => s.draftChats.length > 0)
   const list = useStore((s) => s.agents)
   const workflow = useStore((s) => s.workflow)
+  const busy = useStore((s) => s.chat.phase === 'running' || !!s.chatQueue.length || s.workflow?.status === 'running')
   const assistAgent = useStore((s) => s.assist?.agent ?? 'general')
   const activeKey = workflow?.agentKey ?? assistAgent
   const [open, setOpen] = useState(false)
@@ -786,18 +858,18 @@ function AgentPicker() {
           className="agent-picker-button"
           aria-haspopup="dialog"
           aria-expanded={open}
-          title="Choose the Scriptorium writing or coding agent (works with Claude Code, Codex, Antigravity, or local models)"
+          title="Choose a writing or coding agent for this chat"
           onClick={() => setOpen(!open)}
         >
-          <span className="picker-label">Agent</span>
+          <AgentIcon agent={active} />
           <span className="picker-who">{active?.name ?? activeKey}</span>
-          <ChevronIcon open={open} />
+          <DownIcon />
         </button>
         {open && (
           <div className="picker-panel" role="dialog" aria-label="Writing agent" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
             <section>
               <h4>Scriptorium agent</h4>
-              <p className="pick-about">Runs on whichever harness you have chosen above, or connects to the agent’s default harness automatically.</p>
+              <p className="pick-about">{busy ? 'Finish or stop this request before switching agents.' : 'Change roles in this chat. An agent with a different default assistant starts a new conversation.'}</p>
               <div role="radiogroup" aria-label="Writing agent">
                 {list.agents.map((agent) => {
                   const on = agent.key === (active?.key ?? activeKey)
@@ -808,15 +880,15 @@ function AgentPicker() {
                       className={'pick-row' + (on ? ' on' : '')}
                       role="radio"
                       aria-checked={on}
-                      disabled={!!agent.problem}
+                      disabled={busy || !!agent.problem}
                       data-agent={agent.key}
                       onClick={() => (void chooseAgent(agent.key), setOpen(false))}
                     >
-                      <span className="pick-mark" aria-hidden />
+                      <AgentIcon agent={agent} />
                       <span className="pick-text">
                         <span className="pick-title">
                           {agent.name}
-                          {harness && <span className="pick-state ready">{harness}</span>}
+                          {agent.preferred_assistant && <span className="pick-state"><ProviderLogo id={agent.preferred_assistant} size={13} />{harness}</span>}
                           {agent.qmd_code_only && <span className="pick-state unknown">code blocks only</span>}
                           {agent.workflow?.length ? <span className="agent-badge workflow">{agent.workflow.length}-stage</span> : null}
                           {agent.access !== 'edit' && <span className={'agent-badge ' + agent.access}>{agentAccessLabel(agent.access)}</span>}
@@ -824,6 +896,7 @@ function AgentPicker() {
                         </span>
                         <span className={'pick-note' + (agent.problem ? ' wrong' : '')}>{agent.problem ?? agent.description}</span>
                       </span>
+                      {on && <CheckIcon />}
                     </button>
                   )
                 })}
@@ -842,15 +915,11 @@ function AgentPicker() {
           {agentAccessLabel(active.access)}
         </span>
       )}
-      {active?.qmd_code_only && (
-        <span className="pick-state unknown" title="Only reads executable code blocks in .qmd files to save tokens">
-          Code blocks only
-        </span>
-      )}
-      <span className="spacer" />
-      <button className="link agent-manage-link" onClick={openAgentsDialog}>
-        Agents…
+      <button className="icon-button agent-manage-link" aria-label="Manage agents and rules" title="Manage agents and rules" onClick={openAgentsDialog}>
+        <SlidersIcon />
       </button>
+      <span className="spacer" />
+      {!multiple && <ReviewToggle />}
     </div>
   )
 }
@@ -906,6 +975,7 @@ function WorkflowBar() {
 }
 
 export function ChatPane() {
+  const paper = useStore((s) => s.info?.repo)
   const status = useStore((s) => s.assist)
   const cost = useStore((s) => s.chat.costUsd)
   const turn = useStore((s) => s.chat.turnUsd)
@@ -924,8 +994,9 @@ export function ChatPane() {
   }, [shown, ready, status?.current, status?.claudeAuth, status?.agent])
   return (
     <section className="dock-page chat" aria-label={a?.name ?? 'Assistant'}>
-      <div className="dock-bar">
+      <div className={multiple ? 'dock-bar' : 'dock-bar assistant-head'}>
         <Picker />
+        {!multiple && <ChatActivity />}
         {priced && (
           <span
             className="dock-status chat-cost"
@@ -936,13 +1007,14 @@ export function ChatPane() {
         )}
         <span className="spacer" />
         {!multiple && (
-          <button className="chip-button" onClick={() => void newChat()}>
-            New chat
+          <button className="icon-button" title="New chat" aria-label="New chat" onClick={() => void newChat()}>
+            <NewChatIcon />
           </button>
         )}
         <button className="icon-button" title="Sign-in and keys" aria-label="Sign-in and keys" onClick={() => set({ chatSettingsOpen: true })}>
           <GearIcon />
         </button>
+        {!multiple && <HideAssistant />}
       </div>
       <AgentPicker />
       {status && a && !ready ? (
@@ -954,7 +1026,7 @@ export function ChatPane() {
         <>
           <Transcript />
           <WorkflowBar />
-          <Composer />
+          <BackgroundReviews key={paper}><Composer /></BackgroundReviews>
         </>
       )}
       {settingsOpen && <ChatSettings />}
@@ -963,40 +1035,72 @@ export function ChatPane() {
   )
 }
 
-/** The assistant's pane, beside the paper and the reply: who is being talked to, whether they are
- * at work or waiting for a say, and the chat. */
-export function AssistantPane() {
-  const who = useName()
-  const paper = useStore((s) => s.info?.repo)
-  const platform = useStore((s) => s.platform)
+function ChatActivity() {
   const asking = useStore((s) => s.chat.items.some((item) => item.kind === 'ask' && item.state === 'waiting'))
   const working = useStore((s) => s.chat.phase === 'running')
+  if (!working && !asking) return null
+  return <span className={'tab-dot' + (asking ? ' asking' : '')} role="status" aria-label={asking ? 'Needs input' : 'Working'} title={asking ? 'Waiting for your input' : 'Working'} />
+}
+
+function HideAssistant() {
+  const platform = useStore((s) => s.platform)
+  return (
+    <button className="icon-button" title={`Hide the assistant (${shortcut('assistant', platform)})`} aria-label="Hide the assistant" onClick={() => setLayout({ chatOpen: false })}>
+      <CloseIcon />
+    </button>
+  )
+}
+
+function ReviewToggle() {
   const runsOpen = useStore((s) => s.runsOpen)
-  const grid = useStore((s) => s.chatView === 'all' && !s.runsOpen && s.layout.chatOpen)
-  const extra = useStore((s) => s.draftChats.length)
-  const activity = useStore((s) => s.draftChats.filter((r) => r.busy || r.unread).length)
+  const status = useStore((s) => s.assist)
+  const a = currentAssistant(status)
   const running = useStore((s) => s.reviewRuns.filter(live).length)
   const unread = useStore((s) => s.reviewRuns.filter((r) => r.unread).length)
+  if (!status || !a || !usable(status, a)) return null
   return (
-    <aside className={'dock assistant' + (grid ? ' chat-grid' : '')} aria-label="Assistant">
-      <div className="assistant-head">
-        <button className="assistant-view" aria-pressed={!runsOpen} onClick={() => focusChat(extra ? 'all' : 'paper')} aria-label={extra ? 'Show all chats' : `Chat with ${who}`} title={`Chat with ${who}`}>
-          <span className="assistant-name">{extra ? 'Chats' : who}</span>
-          {activity > 0 && !grid && <span className="run-unread">{activity}</span>}
-          {(asking || working) && <span className={'tab-dot' + (asking ? ' asking' : '')} title={asking ? 'Waiting for your input' : 'Working'} />}
-          {asking && <span className="run-count">Needs input</span>}
-        </button>
-        <button className="assistant-view" aria-pressed={runsOpen} onClick={showRuns}>
-          Agent runs{running > 0 && <span className="run-count">{running} active</span>}
-          {unread > 0 && <span className="run-unread" title={`${unread} unread`}>{unread}</span>}
-        </button>
-        <span className="spacer" />
-        <button className="icon-button" title={`Hide the assistant (${shortcut('assistant', platform)})`} aria-label="Hide the assistant" onClick={() => setLayout({ chatOpen: false })}>
-          <CloseIcon />
-        </button>
-      </div>
-      <div className="dock-slot" style={{ display: runsOpen ? 'none' : undefined }}><ChatBoard Item={Item}><ChatPane /></ChatBoard></div>
-      <div className="dock-slot" style={{ display: runsOpen ? undefined : 'none' }}><AgentRunsPane key={paper} /></div>
+    <button className="review-toggle" aria-expanded={runsOpen} aria-controls="background-reviews"
+      title="Read-only reviews in the background" onClick={() => runsOpen ? set({ runsOpen: false }) : showRuns()}>
+      <ChevronIcon open={runsOpen} />Reviews{running > 0 && <span className="run-count">{running} active</span>}
+      {unread > 0 && <span className="run-unread" title={`${unread} unread`}>{unread}</span>}
+    </button>
+  )
+}
+
+export function AssistantPane() {
+  const grid = useStore((s) => s.chatView === 'all' && s.layout.chatOpen)
+  const wide = useStore(chatsCoverPaper)
+  const extra = useStore((s) => s.draftChats.length)
+  const stacked = grid && extra === 1 && !wide
+  const activity = useStore((s) => s.draftChats.filter((r) => r.busy || r.unread).length)
+  return (
+    <aside className={['dock assistant', grid && 'chat-grid', stacked && 'chat-stack', wide && 'chat-wide',
+      grid && extra > 1 && 'chat-multi'].filter(Boolean).join(' ')} aria-label="Assistant">
+      {extra > 0 && (
+        <div className="assistant-head">
+          {stacked && <strong>2 chats</strong>}
+          {grid && extra > 1 ? (
+            <button className="link" onClick={() => showDock('paper')}>Show preview</button>
+          ) : grid && extra === 1 ? (
+            <button className="link" aria-label={wide ? 'Dock both chats' : 'Expand both chats'}
+              onClick={() => set({ expandPair: !wide })}>
+              {wide ? 'Dock chats' : 'Expand'}
+            </button>
+          ) : (
+            <button className="link" onClick={() => focusChat('all')} aria-label="Show all chats">
+              Chats {activity > 0 && !grid && <span className="run-unread">{activity}</span>}
+            </button>
+          )}
+          <ChatActivity />
+          <span className="spacer" />
+          <ReviewToggle />
+          {stacked && (
+            <button className="icon-button" title="New chat" aria-label="New chat" onClick={newChat}><NewChatIcon /></button>
+          )}
+          <HideAssistant />
+        </div>
+      )}
+      <div className="dock-slot"><ChatBoard Item={Item}><ChatPane /></ChatBoard></div>
     </aside>
   )
 }

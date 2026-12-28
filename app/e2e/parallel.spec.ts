@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator } from '@playwright/test'
-import { launch, makePaper, menu, quit, shot, type Running } from './helpers'
+import { inPreview, launch, makePaper, menu, quit, shot, type Running } from './helpers'
 
 test.describe('Parallel conversations', () => {
   let running: Running
@@ -175,4 +175,138 @@ test.describe('Parallel conversations', () => {
     await expect(response(3)).toContainText('Follow up on the methods')
     await expect(tile(4)).not.toContainText('Follow up')
   })
+})
+
+test('two chats leave the rendered manuscript and a proposed section edit visible together', async () => {
+  const paper = makePaper({ reviews: true })
+  const running = await launch(paper, undefined, { claude: { plan: 'Claude Max' }, mode: 'ask' })
+  try {
+    const { page, app } = running
+    const file = path.join(paper, 'sections/_results.qmd')
+    const before = readFileSync(file, 'utf8')
+    const main = page.locator('[data-chat-id="paper"]')
+    const draft = page.locator('.private-chat .chat-box textarea')
+    const preview = page.locator('.preview-slot webview').first()
+    const previewToggle = page.locator('[title^="Show or hide the preview"]')
+    await expect(page.locator('.status-render')).toContainText('Preview rendered', { timeout: 60_000 })
+    const visiblePaper = async () => {
+      // An element can still be in the viewport underneath a full-window overlay.
+      await expect(previewToggle).toHaveAttribute('aria-pressed', 'true')
+      for (const selector of ['.preview-slot', '.editor-pane']) {
+        const area = page.locator(selector)
+        await expect(area).toBeInViewport()
+        expect(await area.evaluate((el) => {
+          const rect = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+        }), selector + ' should be reachable').toBe(true)
+      }
+      await expect(preview).toBeInViewport()
+    }
+    await visiblePaper()
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    await expect(draft).toBeFocused()
+    await visiblePaper()
+    await draft.fill('Check the discussion next')
+    await page.getByRole('button', { name: 'Expand both chats' }).click()
+    await expect(previewToggle).toHaveAttribute('aria-pressed', 'false')
+    await previewToggle.click()
+    await visiblePaper()
+    await page.getByRole('button', { name: 'Focus Chat 2' }).click()
+    await expect(main).toBeHidden()
+    await page.getByText('All chats (2)').click()
+    await expect(draft).toHaveValue('Check the discussion next')
+    await visiblePaper()
+    await page.locator('.file-row', { hasText: '_results.qmd' }).click()
+    await main.locator('.chat-box textarea').fill('edit sections/_results.qmd: every library => all six libraries')
+    await main.locator('.chat-box textarea').press('Enter')
+    await expect(page.locator('.banner.proposal')).toContainText('_results.qmd')
+    await expect(page.locator('.cm-deletedChunk')).toContainText('every library')
+    await expect(main.locator('.diff-line.add mark')).toHaveText(['all', 'six', 'libraries'])
+    if (process.env.SCRIPTORIUM_SHOTS) {
+      await inPreview(page, `document.querySelector('#sec-results')?.scrollIntoView()`)
+      await page.waitForTimeout(250)
+      await shot(running, 'two-chats-prose')
+    }
+    await visiblePaper()
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    await page.locator('.banner.proposal').getByText('Back to the file').click()
+    await main.locator('.diff-head .link').click()
+    await expect(draft).toBeVisible()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(880, 560))
+    await visiblePaper()
+    await expect(page.locator('.banner.proposal').getByText('Reject')).toBeInViewport({ ratio: 1 })
+    await shot(running, 'two-chats-small')
+    await page.locator('.banner.proposal').getByText('Reject').click()
+    await expect(page.locator('.banner.proposal')).toHaveCount(0)
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    await page.getByRole('button', { name: 'Expand both chats' }).click()
+    await page.getByRole('button', { name: 'Dock both chats' }).click()
+    await visiblePaper()
+    await expect(draft).toHaveValue('Check the discussion next')
+    for (const box of await page.locator('.chat-box textarea').all()) {
+      await expect(box).toBeInViewport({ ratio: 1 })
+    }
+    await menu(app, 'toggle-dock')
+    await expect(preview).toHaveCount(0)
+    await menu(app, 'toggle-dock')
+    await visiblePaper()
+  } finally {
+    await quit(running)
+  }
+})
+
+test('three and four chats use the preview space and keep the editor reachable', async () => {
+  const running = await launch(makePaper(), undefined, { claude: { plan: 'Claude Max' } })
+  try {
+    const { page, app } = running
+    const preview = page.locator('.preview-slot')
+    const toggle = page.locator('[title^="Show or hide the preview"]')
+    const boxes = page.locator('.chat-tile .chat-box textarea')
+    const add = () => page.getByRole('button', { name: 'New chat', exact: true }).click()
+    const visibleEditor = async () => {
+      await page.locator('.cm-content').click({ position: { x: 5, y: 5 } })
+      await expect(page.locator('.cm-content')).toBeFocused()
+    }
+    await expect(preview).toBeVisible()
+    await add()
+    await expect(preview).toBeVisible()
+    await boxes.nth(1).fill('Keep the second draft')
+    await add()
+    await expect(preview).toBeHidden()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.chat-tile:visible')).toHaveCount(3)
+    await visibleEditor()
+    await boxes.nth(2).fill('Keep the third draft')
+    await add()
+    await expect(preview).toBeHidden()
+    await expect(page.locator('.chat-tile:visible')).toHaveCount(4)
+    await visibleEditor()
+    await boxes.nth(3).fill('Keep the fourth draft')
+    await page.getByRole('button', { name: 'Show preview', exact: true }).click()
+    await expect(preview).toBeVisible()
+    await expect(page.locator('.chat-tile:visible')).toHaveCount(1)
+    await page.getByText('All chats (4)').click()
+    await expect(preview).toBeHidden()
+    for (const [n, word] of ['second', 'third', 'fourth'].entries()) {
+      await expect(boxes.nth(n + 1)).toHaveValue('Keep the ' + word + ' draft')
+    }
+    await menu(app, 'toggle-dock')
+    await expect(preview).toBeVisible()
+    await page.getByText('All chats (4)').click()
+    for (const n of [4, 3]) {
+      await page.getByLabel('Close Chat ' + n).click()
+      await page.getByRole('button', { name: 'Close chat', exact: true }).click()
+      await expect(boxes).toHaveCount(n - 1)
+    }
+    await expect(preview).toBeVisible()
+    await expect(boxes.nth(1)).toHaveValue('Keep the second draft')
+    await toggle.click()
+    await add()
+    await page.getByLabel('Focus Chat 3').click()
+    await expect(preview).toBeHidden()
+    await toggle.click()
+    await expect(preview).toBeVisible()
+  } finally {
+    await quit(running)
+  }
 })

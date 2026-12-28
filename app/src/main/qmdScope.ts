@@ -8,62 +8,12 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { parseQmdCodeCells } from '@shared/qmdCells'
 import { paperPath } from './assistant'
 
-export interface QmdCellSpan {
-  start: number // 1-based inclusive opening fence line
-  end: number // 1-based inclusive closing fence line
-  lang: string
-  label: string | null
-  isSetup: boolean
-}
+export { parseQmdCodeCells, type QmdCellSpan } from '@shared/qmdCells'
 
-const FENCE_OPEN = /^(`{3,})\s*\{(python|r|julia)[^}]*\}\s*$/
-const DIV_OPEN = /^(:{3,})\s*\{([^}]*)\}\s*$/
-const DIV_CLOSE = /^(:{3,})\s*$/
-const OPTION = /^#\|\s*([\w-]+)\s*:\s*(.*?)\s*$/
-
-/** Parse executable `{python}` / `{r}` / `{julia}` cells in a `.qmd` file (1-based line ranges). */
-export function parseQmdCodeCells(text: string): QmdCellSpan[] {
-  const lines = text.split(/\r?\n/)
-  const out: QmdCellSpan[] = []
-  const divs: { len: number; id: string | null }[] = []
-  let i = 0
-  while (i < lines.length) {
-    const line = lines[i]
-    const fm = FENCE_OPEN.exec(line)
-    if (fm) {
-      const fence = fm[1]
-      const lang = fm[2]
-      const closeRe = new RegExp(`^${fence}\\s*$`)
-      let j = i + 1
-      while (j < lines.length && !closeRe.test(lines[j])) j++
-      const opts: Record<string, string> = {}
-      const code: string[] = []
-      for (let k = i + 1; k < Math.min(j, lines.length); k++) {
-        const om = OPTION.exec(lines[k])
-        if (om && code.length === 0) opts[om[1]] = om[2].replace(/^['"]|['"]$/g, '')
-        else code.push(lines[k])
-      }
-      const div = [...divs].reverse().find((d) => d.id)?.id ?? null
-      const source = code.join('\n')
-      const isSetup = source.includes('from figlib import') || (opts.label ?? '').startsWith('setup')
-      const label = isSetup ? 'setup' : (opts.label ?? div ?? null)
-      out.push({ start: i + 1, end: Math.min(j + 1, lines.length), lang, label, isSetup })
-      i = j + 1
-      continue
-    }
-    const dm = DIV_OPEN.exec(line)
-    if (dm) {
-      const idm = /#((?:fig|tbl)-[\w-]+)/.exec(dm[2])
-      divs.push({ len: dm[1].length, id: idm ? idm[1] : null })
-    } else if (DIV_CLOSE.test(line) && divs.length) {
-      divs.pop()
-    }
-    i++
-  }
-  return out
-}
+export const QMD_EDIT_DENIAL = 'This agent can only change code inside existing executable Quarto blocks. Check the cell lines and retry a focused edit, or use a writing agent to change prose.'
 
 function posInt(v: unknown): number | null {
   const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN

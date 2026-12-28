@@ -7,7 +7,7 @@ import { editor } from './editor/controller'
 import { commentsIn } from './lib/comments'
 import { commentMode } from './lib/commentRail'
 import { loadReply } from './reply'
-import { get, passesFilter, placeOf, set, type AppState, type CommentFilter } from './store'
+import { chatsCoverPaper, get, passesFilter, placeOf, set, type AppState, type CommentFilter } from './store'
 import { unwrapped } from './lib/errors'
 
 const api = window.api
@@ -104,7 +104,7 @@ export function minimizeComments(): void {
 export function toggleComments(): void {
   const s = get()
   if (!s.rounds.length) return
-  const grid = s.layout.chatOpen && s.chatView === 'all' && !s.runsOpen
+  const grid = chatsCoverPaper(s)
   set({ commentReveal: false, chatView: grid ? 'paper' : s.chatView })
   setLayout({ marginOpen: grid || !s.layout.marginOpen })
 }

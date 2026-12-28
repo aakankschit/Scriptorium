@@ -26,7 +26,7 @@ import { applyChosen, revealComment, updateComment } from '../reviews'
 import { allFiles, get, useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
 import { CompareOtherButton } from './VersionParts'
-import { openSave, showLayers } from '../versions'
+import { diffSince, openSave, showLayers } from '../versions'
 import { CloseIcon } from './icons'
 
 function count(n: number, noun: string): string {
@@ -124,6 +124,14 @@ function TurnChecks({ turnId }: { turnId: string }) {
   )
 }
 
+function PdfDiffButton({ rev, label }: { rev: string; label: string }) {
+  const busy = useStore((s) => s.pdfDiff?.status === 'building')
+  return (
+    <button className="chip-button" disabled={busy} title="Save open edits and preview changes in the rendered paper"
+      onClick={() => void diffSince(rev, label)}>PDF diff</button>
+  )
+}
+
 /** Under a turn of the assistant's that changed files: which, and the ways to look at it or take it back. */
 export function TurnCard({ turn, undone }: { turn: TurnDone; undone: string[] | null }) {
   const comparing = useStore((s) => s.compare?.rev === turn.before)
@@ -147,6 +155,7 @@ export function TurnCard({ turn, undone }: { turn: TurnDone; undone: string[] | 
             >
               {comparing ? 'Stop comparing' : 'Review'}
             </button>
+            <PdfDiffButton rev={turn.before} label={`Before the edit to ${turn.files[0]?.path ?? 'the paper'}`} />
             <button className="chip-button" title="Put the files back as they were before this turn" onClick={() => void planUndo(turn)}>
               Undo
             </button>
@@ -489,6 +498,7 @@ export function CompareBanner({ path }: { path: string }) {
           Restore this file…
         </button>
       )}
+      <PdfDiffButton rev={compare.rev} label={compare.label} />
       <CompareOtherButton />
       <button onClick={endCompare}>Stop comparing</button>
     </div>

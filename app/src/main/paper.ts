@@ -288,10 +288,10 @@ export class PaperSession {
   }
 
   /** Build the marked-up PDF of what changed since a version (a commit, tag, send or checkpoint), in
-   * the same copy of the paper a round's diff is built in. It takes minutes the first time. */
+   * a separate copy so preparing a reply diff cannot replace its inputs. */
   async versionDiff(rev: string, rebuild: boolean): Promise<{ pdf: string | null; label: string; same?: boolean }> {
     await this.waitTex?.()
-    const copy = this.shadow + '-diff'
+    const copy = this.shadow + '-version-diff'
     await syncShadow(
       this.repo,
       copy,

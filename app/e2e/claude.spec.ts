@@ -321,6 +321,8 @@ test.describe('Claude in the window', () => {
     await expect(page.locator('.chat-tile')).toHaveCount(2, { timeout: 30_000 })
     await expect(page.locator('.private-chat .chat-empty')).toBeVisible()
     await expect(page.locator('[data-chat-id="paper"] .said.user')).toContainText('remember the six libraries')
+    await expect(page.locator('.chat-stack')).toBeVisible()
+    await page.getByRole('button', { name: 'Expand both chats' }).click()
     await page.getByRole('button', { name: 'Back to paper' }).click()
     await page.locator('[data-chat-id="paper"] textarea').fill('and one more thing')
     await page.locator('[data-chat-id="paper"] textarea').press('Enter')

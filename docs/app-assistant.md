@@ -4,18 +4,29 @@ The pane at the window's right edge is a chat about the open paper with the assi
 
 Use **Assistant › Show or Hide Assistant** or the spark button to open the pane.
 
-The paper chat works on the same files you do.
+## Asking questions and editing in place
 
-- prose and figure cells in `.qmd` files (as edits that wait for you or apply at once, as you choose)
-- responses in the review ledger (**Draft with …** on a row of the reply asks it to propose one, recorded only when you agree)
+Click the provider name or logo to choose a model and effort level. Use the agent button below it to switch between writing, coding and review. A new conversation offers shortcuts such as **Tighten the writing** or **Explain this block**. Each adds an editable request to the message box and keeps any draft you’ve started. Press Enter or click the up arrow to send.
+
+Ask questions and request changes in the same conversation. Switching agents on the same assistant keeps the transcript and your unsent message. The new role starts with its own permissions and up to 40 recent messages (32,000 characters). Choosing another provider, including through an agent’s default, starts a fresh conversation.
+
+- **Prose.** Select a passage and ask the General Assistant or Scientific Drafter to revise it. The drafter always shows the proposed edit for approval.
+- **Code.** Click **Edit** beside a Quarto block to focus the Coding Agent, or pick a block by label, language and line numbers above the message box. Select a few lines for a smaller change. For example, ask “Add error bars to this plot and keep the axes unchanged.” You can also name a script in your request.
+- **Review replies.** Use **Draft with …** on a reply row to propose wording. The app records the response when you agree.
+
+In **Ask first**, inspect changes to prose or code in the editor and chat. Red marks deletions and green marks additions. The rendered preview keeps the saved wording until you **Accept** the change. Choose **Reject** to leave the file unchanged. Choose **PDF diff** on a completed turn to compare the rendered paper with its state just before that turn. This includes later edits. Use **Undo** to take the turn’s changes back.
+
+If the latest reply contains a Python, R or Julia snippet, select the lines to replace or place the cursor in a matching Quarto block. Choose **Review selection replacement** or **Review block replacement** below the snippet. Check the diff, then choose **Replace selection** or **Replace block**. This changes the open editor buffer and keeps the block’s fences and options. Save or undo the change in the editor. It does not run the code.
 
 Each assistant is its maker's own command-line agent, started in the paper's folder and signed in by you in that program, so it runs on the plan you already pay for. The app starts the program and listens; it never sees or keeps the sign-in.
 
 ## Running up to four chats
 
-Choose **New chat** in the pane or **Assistant › New Chat** in the menu. The paper chat stays open alongside up to three private chats. Pick an assistant, model and writing agent in each new chat before sending the first message. Each chat has its own conversation, unsent message, approval mode and **Stop** button. An answer or approval in one chat goes only to that chat.
+Click the pencil-in-a-square **New chat** button at the top of the pane or choose **Assistant › New Chat** in the menu. The paper chat stays open alongside up to three private chats. Pick an assistant, model and writing agent in each new chat before sending the first message. Each chat has its own conversation, unsent message, approval mode and **Stop** button. An answer or approval in one chat goes only to that chat.
 
-**Focus** puts one conversation beside the editor. **All chats** returns to the grid. **Back to paper** brings the original chat and editor into view while the other chats keep running. A status button at the bottom of the window reports pending requests and unread answers.
+Two chats stack in the assistant pane so you can still use the editor, manuscript preview and comments. Choose **Expand** to see the chats side by side across the window. **Dock chats** brings both back to the sidebar. **Focus** gives one chat the whole sidebar, and **All chats** brings the others back.
+
+Showing three or four chats hides the preview and puts the chat grid beside the source editor. **Show preview** or the preview button in the title bar brings the document back and focuses the paper chat. Your other chats keep running with their drafts intact. Choose **All chats** to return to the grid. Dropping back to two chats restores the previous preview setting. The status bar reports pending requests and unread answers.
 
 The paper chat can edit the paper directly. On the first message, each private chat gets a separate working folder with copies of the saved text sources. Save recent edits first. The copy excludes Git history, hidden files, linked files, binary files, the review ledger and files larger than 2 MiB. It stays at its own version during follow-ups. A working folder isolates ordinary edits, but it cannot confine a shell command. Review requests for access outside that folder carefully.
 
@@ -23,9 +34,9 @@ In a private chat, accepting an edit changes only its copy. Choose **Review … 
 
 ### Resuming your chats
 
-You can close the window or quit Scriptorium with all four chats open. Reopen the same paper in the same app profile to resume them. Each chat keeps its transcript, unsent text, assistant, writing agent and approval mode. The window restores the grid or the chat you were focused on. Private chats also keep their working copies and unapplied changes. Scriptorium checks for conflicting edits to the paper when you return.
+You can close the window or quit Scriptorium with all four chats open. Reopen the same paper in the same app profile to resume them. Each chat keeps its transcript, unsent text, assistant, writing agent and approval mode. The window restores all chats or the chat you were focused on. A pair reopens in the sidebar. Private chats also keep their working copies and unapplied changes. Scriptorium checks for conflicting edits to the paper when you return.
 
-Send a follow-up when you’re ready to continue. A restart leaves interrupted turns stopped, expires pending approvals and puts queued messages back in the message box for review. Separate review runs in **Agents** end when you close the window.
+Send a follow-up when you’re ready to continue. A restart leaves interrupted turns stopped, expires pending approvals and puts queued messages back in the message box for review. Background reviews end when you close the window.
 
 If Gemini can’t load its original session, Scriptorium includes up to 40 recent messages from that chat (32,000 characters total) with your next message. Each running chat uses the selected provider’s quota or API credit.
 
@@ -35,15 +46,15 @@ Scriptorium saves chat history and draft files under `chat-workspaces` in your l
 
 ## Running parallel reviews
 
-Choose **Agent runs** beside the main chat. Select a writing agent, describe what to check and choose **Run review**. The app saves edited files first. Uncheck **Include editor context** to leave the cursor, selection and current comment out of the prompt. The agent can still read the paper's files.
+Open **Reviews** in the chat and choose **New review…**. Select a reviewer, describe what to check and choose **Run review**. The app saves edited files first. Uncheck **Include editor context** to omit the cursor, selection and current comment. The reviewer can still read the paper’s files.
 
-Use **New review…** to start up to four reviews per window. Each runs separately on the selected assistant and uses that provider's quota or API credit. A review is a single read-only request. Keep edits and multi-stage workflows in the main chat. Its draft and pending approvals stay in place while you check reviews.
+Up to four read-only reviews can run in the background. Each uses the selected provider’s quota or API credit. The paper conversation and pending approvals stay visible. **Back to chat** restores your unsent chat message.
 
-Expand a run to read the answer or inspect tool calls. **Stop** ends only that run. **Reuse prompt** lets you revise a request before running it again. Copy any results you want to keep before closing the window or opening a different paper.
+Expand a review to read the findings or inspect tool calls. Choose **Use in chat** to add the suggestions to your draft, then revise the request and send it to an editing agent. **Stop** ends only that review. **Reuse prompt** lets you revise a request before running it again.
 
 ## Choosing an assistant
 
-The button at the top of the tab says who you are talking to, on which model, and how hard it thinks, and opens those three choices.
+Use the button at the top of the pane to choose the assistant, model and effort.
 
 | Assistant | Runs through | Signed in with |
 |---|---|---|
@@ -79,6 +90,10 @@ Anthropic and OpenAI both allow you to run their agent under your own plan on yo
 
 A message carries what you have in front of you: the file, the cursor's line, any selected text, and the review comment in hand. The chip above the message box shows it; its `✕` sends one message without it.
 
+Selections include their exact start and end positions. In a Python, R or Julia block, the message includes numbered code and a separate setup block when available. Outside a block the Coding Agent gets a list of up to 40 cell locations in the current Quarto file. It omits selected manuscript prose.
+
+Scriptorium checks the Coding Agent’s structured Quarto edits against the existing executable blocks. Use a writing agent to change surrounding prose or move blocks. The block check does not restrict what a shell command can do. Review command requests carefully.
+
 The paper chat saves edits before sending a message. Private chats use their own copies. Uncheck **Include editor context** to leave the current editor selection out of a private message.
 
 ## Approval modes
@@ -94,7 +109,7 @@ Choose a mode under the message box. The paper chat saves your preference for ea
 ### How Auto works per assistant
 
 - **Claude.** Claude Code's auto mode checks each action itself, goes ahead with routine edits and commands, and asks when unsure.
-- **ChatGPT and local models.** Codex goes ahead inside its sandbox (writing only in the paper's folder, off the network) and asks before stepping outside. It has no check for risk: it can delete a file of the paper without asking.
+- **ChatGPT and local models.** Codex goes ahead inside its sandbox (writing only in the paper's folder, off the network) and asks before stepping outside. It can delete a file of the paper without asking. With a code-only agent, Scriptorium asks Codex to submit patches for scope checks even in Auto, so some commands may still require approval.
 - **Gemini.** Scriptorium approves individual reads and searches within the working folder and recognized inspection commands such as `ls -la`, `cat manuscript.qmd`, `rg results sections`, `git status --short` and `head -n 20 manuscript.qmd | wc -l`. Edits, output redirection, commands that run project code and requests it cannot verify still need approval. Auto uses a single-use grant each time. It never chooses **Always in this chat** on your behalf.
 
 ### Defaults, fallbacks, and undo

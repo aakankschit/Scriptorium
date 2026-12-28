@@ -1,8 +1,9 @@
 import type { WebviewTag } from 'electron'
 import { useEffect, useRef, useState } from 'react'
 import { findSourceLine } from '@shared/textmatch'
-import { PREPRINT, renderKey, type RenderFormat, type RenderState } from '@shared/types'
+import { PREPRINT, renderKey, type CompareTarget, type RenderFormat, type RenderState } from '@shared/types'
 import { openFile, renderPdf, requestRender, setLayout, setPreviewDoc, setPreviewFormat } from '../actions'
+import { comparisonTargets, diffSince } from '../versions'
 import { editor } from '../editor/controller'
 import { choosePdfStyle } from '../formats'
 import { openJournals } from '../journals'
@@ -216,11 +217,99 @@ function FormatMenu() {
   )
 }
 
+/** The comparison is a single PDF for the whole paper. Keep the ordinary
+ * document viewers alive while it builds, even when switching between tabs. */
+function ChangesPreview() {
+  const result = useStore((s) => s.pdfDiff)
+  const comparison = useStore((s) => s.compare)
+  const head = useStore((s) => s.history?.head?.sha)
+  const history = useStore((s) => s.history?.ok)
+  const lastEdit = useStore((s) => s.chat.items.findLast((i) => i.kind === 'turn')?.id)
+  const why = useStore((s) => s.history?.why)
+  const dirty = useStore((s) => Object.values(s.dirty).some(Boolean))
+  const [targets, setTargets] = useState<CompareTarget[] | null>(null)
+  const [selected, select] = useState<string | null>(null)
+  const [problem, setProblem] = useState('')
+  useEffect(() => {
+    let active = true
+    setProblem('')
+    comparisonTargets(true).then((items) => {
+      if (active) setTargets(items)
+    }).catch((e) => {
+      if (active) setProblem(String(e))
+    })
+    return () => { active = false }
+  }, [head, history, lastEdit])
+
+  const options = new Map<string, string>()
+  if (comparison) options.set(comparison.rev, comparison.label)
+  for (const t of targets ?? []) {
+    const value = t.rev === 'HEAD' && head ? head : t.rev
+    if (!options.has(value)) options.set(value, t.label)
+  }
+  if (result && !options.has(result.rev)) options.set(result.rev, result.label)
+  const rev = selected && options.has(selected) ? selected : result?.rev ?? comparison?.rev ??
+    targets?.find((t) => t.kind === 'turn')?.rev ?? options.keys().next().value
+  const shown = result?.rev === rev ? result : null
+  const busy = result?.status === 'building'
+  const label = rev && options.get(rev)
+  const stale = !!shown && (shown.stale || dirty)
+  const pdf = shown?.pdf
+  return (
+    <section className="dock-body pdf-comparison" aria-label="PDF changes">
+      <div className="comparison-tools">
+        <label>Compare with
+          <select value={rev ?? ''} disabled={busy || !options.size} title={label}
+            onChange={(e) => select(e.target.value)}>
+            {!options.size && <option value="">{targets || problem ? 'No saved versions' : 'Looking for versions…'}</option>}
+            {[...options].map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+          </select>
+        </label>
+        <button className="chip-button primary" disabled={!label || busy}
+          onClick={() => rev && label && void diffSince(rev, label, !!shown)}>
+          {busy ? 'Building…' : dirty ? 'Save and build' : shown?.status === 'failed' ? 'Try again' : shown ? 'Rebuild' : 'Build diff'}
+        </button>
+      </div>
+      {shown?.status === 'ready' && pdf ? (
+        <>
+          <div className="comparison-legend">
+            <span className="added">Added</span><span className="removed">[Deleted]</span>
+            <span className="spacer" />
+            <button className="link" onClick={() => void window.api.openFile(pdf)}>Open externally</button>
+          </div>
+          {stale && <div className="banner warn" role="status">The paper has changed. Rebuild to include the latest edits.</div>}
+          <Viewer output={pdf} version={shown.version} format="pdf" hidden={false} />
+        </>
+      ) : (
+        <div className="empty" role="status">
+          {busy ? <>
+            <p className="reply-start-title">Building the comparison PDF…</p>
+            <p>You can keep working while LaTeX marks the changes.</p>
+          </> : shown?.status === 'failed' || problem ? <>
+            <p className="empty-title">Couldn’t prepare the comparison.</p>
+            <pre className="error-tail" role="alert">{shown?.error ?? problem}</pre>
+          </> : shown?.status === 'same' && !stale ? (
+            <p>No text changes since this version.</p>
+          ) : !rev ? (
+            <p>{why || (targets ? 'Save a version or apply an assistant edit to create a comparison point.' : 'Looking for versions…')}</p>
+          ) : <>
+            <p className="reply-start-title">Changes in the rendered paper</p>
+            <p>Compare the manuscript and supporting information with an earlier version. LaTeX marks
+              <span className="added"> additions in blue</span> and <span className="removed">[deletions in red]</span>.</p>
+            {dirty && <p>Building the PDF will save your open edits.</p>}
+          </>}
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function PreviewPane() {
   const info = useStore((s) => s.info)
   const platform = useStore((s) => s.platform)
   const doc = useStore((s) => s.previewDoc)
-  const format = useStore((s) => s.previewFormat)
+  const format = useStore((s) => s.showPdfDiff ? 'changes' : s.previewFormat)
+  const diffVersion = useStore((s) => s.pdfDiff?.version)
   const syncScroll = useStore((s) => s.syncScroll)
   const html = useStore((s) => (doc ? s.renders[renderKey({ doc, format: 'html' })] : undefined))
   const pdfStyle = useStore((s) => s.pdfStyle)
@@ -229,7 +318,7 @@ export function PreviewPane() {
     return job ? s.renders[renderKey(job)] : undefined
   })
   const savedAt = useStore((s) => (doc ? (s.savedAt[doc] ?? 0) : 0))
-  const state = format === 'html' ? html : pdf
+  const state = format === 'html' ? html : format === 'pdf' ? pdf : undefined
   const busy = state?.status === 'rendering' || state?.status === 'queued'
   const pdfBehind =
     format === 'pdf' && !!pdf?.output && !busy && (savedAt > (pdf.finishedAt ?? 0) || (html?.finishedAt ?? 0) > (pdf.finishedAt ?? 0) + 1000)
@@ -238,7 +327,7 @@ export function PreviewPane() {
   return (
     <section className="dock-page" aria-label="Preview">
       <div className="dock-bar">
-        {info.documents.length > 1 && (
+        {format !== 'changes' && info.documents.length > 1 && (
           <Segmented
             label="Document"
             value={doc}
@@ -252,6 +341,7 @@ export function PreviewPane() {
           options={[
             { value: 'html', label: 'Preview' },
             { value: 'pdf', label: 'PDF' },
+            { value: 'changes', label: 'Changes' },
           ]}
           onChange={setPreviewFormat}
         />
@@ -270,15 +360,16 @@ export function PreviewPane() {
             <LinkIcon />
           </button>
         )}
-        <button
+        {format !== 'changes' && <button
           className="icon-button"
           title={format === 'html' ? `Render the preview again (${shortcut('renderHtml', platform)})` : `Render the PDF (${shortcut('renderPdf', platform)})`}
           disabled={busy}
           onClick={() => (format === 'html' ? requestRender('html') : void renderPdf())}
         >
           <RefreshIcon />
-        </button>
+        </button>}
       </div>
+      {format === 'changes' && <ChangesPreview key={diffVersion} />}
 
       {state?.status === 'ok' && !!state.notes?.length && (
         <details key={state.output} className="render-notes">
@@ -299,7 +390,7 @@ export function PreviewPane() {
         </div>
       )}
 
-      <div className="dock-body">
+      <div className="dock-body" style={{ display: format === 'changes' ? 'none' : undefined }}>
         <Viewer key={'html:' + doc} output={html?.output} version={html?.outputVersion ?? 0} format="html" hidden={format !== 'html'} follow />
         <Viewer key={'pdf:' + doc + ':' + pdfStyle} output={pdf?.output} version={pdf?.outputVersion ?? 0} format="pdf" hidden={format !== 'pdf'} />
         {!state?.output && (

@@ -4,8 +4,9 @@ import { notify } from '../actions'
 import { answerDraft, applyDraft, closeDraftChat, focusChat, openDraftChat, providerDefaults, refreshDraft, sendDraft, updateDraft, type DraftChat } from '../draftChats'
 import { modesOf, usable } from '../lib/assistants'
 import type { ChatItem, ChatState } from '../lib/transcript'
-import { useStore } from '../store'
-import { CloseIcon } from './icons'
+import { chatsCoverPaper, useStore } from '../store'
+import { CloseIcon, SendIcon } from './icons'
+import { ProviderLogo } from './ProviderLogo'
 import { EditDiff } from './EditDiff'
 import { CopyButton } from './CopyButton'
 
@@ -71,7 +72,8 @@ function PrivateChat({ row, Item }: { row: DraftChat; Item: Message }) {
     <Scope.Provider value={{ name: provider?.name ?? 'Assistant', row }}>
       <div className="dock-page chat private-chat">
         <div className="private-options">
-          <select aria-label="Assistant" value={config.provider} disabled={row.started} onChange={(e) => {
+          <ProviderLogo id={config.provider} size={18} />
+          <select aria-label="Assistant" title={provider?.name} value={config.provider} disabled={row.started} onChange={(e) => {
             const picked = status?.assistants.find((a) => a.id === e.target.value)
             if (picked) {
               edit(providerDefaults(picked))
@@ -80,7 +82,7 @@ function PrivateChat({ row, Item }: { row: DraftChat; Item: Message }) {
           }}>
             {status?.assistants.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
-          <select aria-label="Writing agent" value={config.agent} disabled={row.started} onChange={(e) => {
+          <select className="draft-role" aria-label="Writing agent" title={agent?.name} value={config.agent} disabled={row.started} onChange={(e) => {
             const nextKey = e.target.value
             const nextAgent = agents?.agents.find((a) => a.key === nextKey)
             const preferred = nextAgent?.preferred_assistant
@@ -103,7 +105,7 @@ function PrivateChat({ row, Item }: { row: DraftChat; Item: Message }) {
         <div className="chat-items" {...scroll}>
           {!chat.items.length && <div className="empty chat-empty">
             <p className="reply-start-title">Private draft · Chat {number}</p>
-            <p>This chat uses a private copy of your saved sources. You can reopen the paper later and continue here.</p>
+            <p>Changes stay in this private copy until you apply them to the paper.</p>
             {!ready && <p>Set up {provider?.name} in the paper chat or choose a different assistant.</p>}
           </div>}
           {chat.items.map((item) => <Item key={item.id} item={item} />)}
@@ -131,7 +133,7 @@ function PrivateChat({ row, Item }: { row: DraftChat; Item: Message }) {
         </div>
         <div className="chat-box">
           {active && <label className="private-context"><input type="checkbox" checked={row.context}
-            onChange={(e) => updateDraft(id, () => ({ context: e.target.checked }))} />Include editor context · {active.split('/').pop()}</label>}
+            onChange={(e) => updateDraft(id, () => ({ context: e.target.checked }))} /><span title={active}>Include editor context · {active.split('/').pop()}</span></label>}
           <textarea aria-label={`Message chat ${number}`} rows={2} placeholder={`Message ${provider?.name ?? 'assistant'}…`} value={row.input}
             onChange={(e) => updateDraft(id, () => ({ input: e.target.value }))}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -147,7 +149,7 @@ function PrivateChat({ row, Item }: { row: DraftChat; Item: Message }) {
               </select>}
             <span className="spacer" />
             {busy && <button className="chip-button" onClick={() => void window.api.draftStop(id).catch(() => notify('Could not stop the chat.'))}>Stop</button>}
-            <button className="chip-button primary" disabled={!canSend} onClick={() => void sendDraft(id)}>Send</button>
+            <button className="send-message" disabled={!canSend} onClick={() => void sendDraft(id)} aria-label="Send" title="Send (Enter)"><SendIcon /></button>
           </div>
         </div>
       </div>
@@ -163,7 +165,7 @@ function ChatTile({ id, title, status, children }: { id: string; title: string; 
   return (
     <section className="chat-tile" data-chat-id={id} aria-label={title} hidden={view !== 'all' && view !== id}>
       {multiple && <div className="tile-title">
-        <strong>{title}</strong>
+        <strong>{title}{id !== 'paper' && <span className="draft-kind"> · Private</span>}</strong>
         <span className="tile-state" data-state={status} role="status">{status}</span>
         <span className="spacer" />
         {view === 'all' && <button className="link" aria-label={`Focus ${title}`} onClick={() => focusChat(id)}>Focus</button>}
@@ -184,11 +186,12 @@ export function ChatBoard({ children, Item }: { children: ReactNode; Item: Messa
   const view = useStore((s) => s.chatView)
   const main = useStore((s) => stateLabel(s.chat))
   const saveProblem = useStore((s) => s.chatSaveProblem)
+  const wide = useStore(chatsCoverPaper)
   const count = rows.length + 1
   return (
     <>
       {saveProblem && <div className="close-draft" role="alert">Chats aren’t being saved. {saveProblem}</div>}
-      {rows.length > 0 && <div className="board-tools">
+      {rows.length > 0 && (view !== 'all' || wide || count > 2) && <div className="board-tools">
         {view === 'all' ? <>
           <strong>{count} chats</strong><span className="private-legend">{!saveProblem && 'Saved locally · '}Only the paper chat edits the original directly.</span>
           <span className="spacer" />

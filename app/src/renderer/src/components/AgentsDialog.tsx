@@ -25,6 +25,7 @@ import {
   type AgentDraft,
   type RuleDraft,
 } from '../lib/agents'
+import { ProviderLogo } from './ProviderLogo'
 import { homePath } from '../lib/newPaper'
 import { useStore } from '../store'
 import { CopyButton } from './CopyButton'
@@ -210,14 +211,14 @@ function AgentEditor({
           ))}
           <label
             className="agent-check"
-            title="Block full-file reads of .qmd manuscripts so this agent only inspects executable code blocks (saves tokens)."
+            title="Limit Quarto context and file edits to executable blocks. Standalone scripts remain available."
           >
             <input
               type="checkbox"
               checked={draft.qmd_code_only}
               onChange={(e) => setDraft({ qmd_code_only: e.target.checked })}
             />
-            <span>Only read code blocks in <code>.qmd</code> files</span>
+            <span>Only read and edit code blocks in <code>.qmd</code> files</span>
           </label>
         </fieldset>
 
@@ -466,7 +467,7 @@ function AgentRow({
         <div className="journal-name">
           {agent.name}
           {active && <span className="pick-state ready">active</span>}
-          {harness && <span className="pick-state unknown">{harness}</span>}
+          {agent.preferred_assistant && <span className="pick-state unknown"><ProviderLogo id={agent.preferred_assistant} size={14} />{harness}</span>}
           {agent.qmd_code_only && <span className="pick-state unknown">code blocks only</span>}
           {agent.access !== 'edit' && <span className={'agent-badge ' + agent.access}>{agentAccessLabel(agent.access)}</span>}
         </div>

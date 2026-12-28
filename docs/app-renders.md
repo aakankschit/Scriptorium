@@ -8,7 +8,15 @@ The desktop app renders your manuscript without putting Quarto's build artifacts
 - **Scroll sync.** The preview scrolls to the sentence the cursor is on. Double-click a sentence in the preview to go to its source line. The link button in the preview's bar turns following off.
 - **PDF.** **Render › Render PDF** renders the PDF with the paper's own settings and shows it in the PDF tab.
 
-## Renders never write in the paper
+## Comparing earlier drafts in the preview
+
+Choose **Changes** beside **Preview** and **PDF**. Pick a comparison point in **Compare with**, then choose **Build diff**. When the editor has unsaved changes, **Save and build** saves them first. You can also choose **PDF diff** under a completed assistant edit or in the editor’s comparison banner. For an older version, open **Git history**, expand an entry and choose **Changes as PDF**.
+
+Scriptorium uses `latexdiff` to mark the current text against the selected version. A comparison from an assistant edit starts immediately before that edit and includes subsequent changes. Additions are blue. Deletions appear in red brackets. The PDF combines the manuscript and supporting information present in both versions. Use the source comparison for changes to code that the rendered paper doesn’t print.
+
+The first comparison can take a few minutes. Continue editing or return to the regular preview while it builds. **Rebuild** updates the comparison after further edits. **Open externally** opens the marked-up PDF in your system viewer. Scriptorium keeps this PDF in the paper’s output directory, separate from the clean PDF.
+
+## How Scriptorium protects the original render
 
 Quarto renders in a *shadow* of the paper:
 

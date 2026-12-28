@@ -54,6 +54,16 @@ export interface Cursor {
   column: number
 }
 
+export interface PdfComparison {
+  rev: string
+  label: string
+  status: 'building' | 'ready' | 'same' | 'failed'
+  version: number
+  stale: boolean
+  pdf?: string
+  error?: string
+}
+
 export interface AppState {
   phase: Phase
   platform: NodeJS.Platform
@@ -125,6 +135,8 @@ export interface AppState {
   agentsDialogOpen: boolean
   draftChats: DraftChat[]
   chatView: string
+  /** Temporary full-window view for a pair of conversations. */
+  expandPair: boolean
   chatSaveProblem: string | null
   applyingDraft: string | null
   reviewRuns: ReviewRun[]
@@ -224,8 +236,9 @@ export interface AppState {
   timelineScope: 'paper' | 'file'
   /** The History section of the sidebar is open: its list is kept up to date. */
   historyOpen: boolean
-  /** The version a marked-up PDF of the changes since is being built for. */
-  diffing: string | null
+  /** This whole-paper PDF is separate from the per-document HTML and PDF render jobs. */
+  showPdfDiff: boolean
+  pdfDiff: PdfComparison | null
   /** The Compare With dialog, while it is open: what the editor can be compared with. */
   picking: { targets: CompareTarget[]; loading: boolean } | null
   /** The whole paper is about to be put back as it was at a version: what would happen to each file. */
@@ -333,6 +346,7 @@ export const useStore = create<AppState>(() => ({
   agentsDialogOpen: false,
   draftChats: [],
   chatView: 'paper',
+  expandPair: false,
   chatSaveProblem: null,
   applyingDraft: null,
   reviewRuns: [],
@@ -389,7 +403,8 @@ export const useStore = create<AppState>(() => ({
   timelineLimit: 80,
   timelineScope: 'paper',
   historyOpen: false,
-  diffing: null,
+  showPdfDiff: false,
+  pdfDiff: null,
   picking: null,
   restoring: null,
   layers: null,
@@ -402,6 +417,20 @@ export const useStore = create<AppState>(() => ({
 
 export const get = useStore.getState
 export const set = useStore.setState
+
+/** Only explicitly expanding a pair covers the editor. */
+export function chatsCoverPaper(s: AppState): boolean {
+  return s.layout.chatOpen && s.chatView === 'all' && s.expandPair
+}
+
+/** A larger grid borrows the preview's space without changing its saved visibility. */
+export function multiChatGrid(s: AppState): boolean {
+  return s.layout.chatOpen && s.chatView === 'all' && s.draftChats.length > 1
+}
+
+export function dockVisible(s: AppState): boolean {
+  return s.layout.dockOpen && !multiChatGrid(s) && !chatsCoverPaper(s)
+}
 
 /** What the pane is showing, as a render job: the document, the format, and for a PDF the journal format it is set in. */
 export function previewJob(state: Pick<AppState, 'previewDoc' | 'previewFormat' | 'pdfStyle'>, format: RenderFormat = state.previewFormat): RenderJob | null {

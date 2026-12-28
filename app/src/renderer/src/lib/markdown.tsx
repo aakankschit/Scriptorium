@@ -1,7 +1,7 @@
 /** Markdown as Claude writes it, turned into React elements: no HTML is ever
  * taken from the text, so nothing in a reply can run or load anything. */
 
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { blocks } from './markdownBlocks'
 
 const SAFE_LINK = /^(https?:\/\/|mailto:)/i
@@ -31,7 +31,7 @@ export function inline(text: string, key = ''): ReactNode[] {
   return out
 }
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, codeAction }: { text: string; codeAction?: (block: { lang: string; text: string }) => ReactNode }) {
   return (
     <div className="md">
       {blocks(text).map((block, i): ReactNode => {
@@ -39,9 +39,10 @@ export function Markdown({ text }: { text: string }) {
         switch (block.kind) {
           case 'code':
             return (
-              <pre key={key} data-lang={block.lang || undefined}>
-                <code>{block.text}</code>
-              </pre>
+              <Fragment key={key}>
+                <pre data-lang={block.lang || undefined}><code>{block.text}</code></pre>
+                {block.lang && !block.incomplete && codeAction?.(block)}
+              </Fragment>
             )
           case 'heading': {
             const Tag = ('h' + Math.min(6, block.level + 2)) as 'h3' | 'h4' | 'h5' | 'h6'

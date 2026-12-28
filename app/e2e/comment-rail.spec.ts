@@ -231,18 +231,20 @@ test('a marker at the end of a file stays in view and minimizing leaves an unrel
   expect(readFileSync(path.join(paper, 'sections/_results.qmd'), 'utf8')).toContain('every library')
 })
 
-test('Comments in the title bar leaves the four-chat grid without closing or replacing any conversation', async () => {
+test('Comments remain accessible beside the four-chat grid without closing any conversation', async () => {
   const { page } = running
   await row('JS1.03').click()
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'New chat', exact: true }).click()
   const boxes = page.locator('.chat-tile .chat-box textarea')
   await expect(boxes.nth(3)).toBeFocused()
   for (let i = 0; i < 4; i++) await boxes.nth(i).fill('Keep this draft ' + i)
-  await page.getByRole('button', { name: /Show review comments/ }).click()
-  await expect(page.locator('.chat-grid')).toHaveCount(0)
+  await expect(page.locator('.chat-multi')).toBeVisible()
+  await expect(page.locator('.preview-slot')).toBeHidden()
+  await page.getByRole('button', { name: /Hide review comments/ }).click()
   await expect(panel()).toHaveCount(0)
+  await page.getByRole('button', { name: /Show review comments/ }).click()
   await bubble('JS1.03').click()
   await expect(card('JS1.03').locator('.card-response')).toBeInViewport()
-  await page.getByRole('button', { name: 'All chats (4)' }).click()
+  await expect(page.locator('.chat-tile:visible')).toHaveCount(4)
   for (let i = 0; i < 4; i++) await expect(boxes.nth(i)).toHaveValue('Keep this draft ' + i)
 })
