@@ -66,6 +66,8 @@ export async function commentOnSelection(): Promise<void> {
   if (editor.isDirty(selection.path) && !(await save(selection.path))) return
   if (!get().layout.marginOpen) set((s) => ({ layout: { ...s.layout, marginOpen: true } }))
   set({
+    issuesMinimized: false,
+    commentReveal: true,
     composer: { key: null, file: selection.path, ...passage, comment: '', suggesting: false, replacement: passage.quote, assignees: [], busy: false, error: null },
   })
 }
@@ -75,6 +77,8 @@ export function editDraft(key: string): void {
   const draft = get().commentDrafts.find((d) => d.key === key)
   if (!draft) return
   set({
+    issuesMinimized: false,
+    commentReveal: true,
     composer: {
       key,
       file: draft.file,
@@ -570,6 +574,7 @@ export function resetIssues(): void {
   asking = null
   set({
     commentDrafts: [],
+    issuesMinimized: false,
     composer: null,
     submitting: null,
     postAsk: null,

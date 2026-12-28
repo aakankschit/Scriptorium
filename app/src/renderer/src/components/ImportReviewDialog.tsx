@@ -7,7 +7,7 @@ import {
 } from '../intake'
 import { unwrapped } from '../lib/errors'
 import { signIn } from '../reply'
-import { loadReviews, revealComment } from '../reviews'
+import { loadReviews, navigateToComment } from '../reviews'
 import { get, set, useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
 import { CloseIcon } from './icons'
@@ -171,7 +171,7 @@ function Form({ open, importing, setImporting }: { open: boolean; importing: boo
       setLayout({ marginOpen: true })
       set({ commentFilter: { round: result.prefix, status: 'all' } })
       const first = get().comments.find((c) => c.round === result.prefix)
-      if (first) await revealComment(first.id)
+      if (first) await navigateToComment(first.id)
       notify(intakeNotice(result), 'info')
     } catch (e) {
       if (samePaper()) { setError(message(e)); notify(message(e)) }

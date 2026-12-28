@@ -21,7 +21,7 @@ const standIn = model('default', { resolved: 'claude-opus-5-5', auto: true })
 
 describe('the mode an assistant is in', () => {
   it('is the author’s choice, and otherwise that assistant’s usual', () => {
-    expect(DEFAULT_MODE).toEqual({ claude: 'auto', chatgpt: 'edits', gemini: 'edits', local: 'edits' })
+    expect(DEFAULT_MODE).toEqual({ claude: 'auto', chatgpt: 'edits', gemini: 'auto', local: 'edits' })
     expect(modeInForce('claude', null, opus)).toBe('auto')
     expect(modeInForce('claude', undefined, null)).toBe('auto') // a settings file from before there were modes
     expect(modeInForce('chatgpt', null, null)).toBe('edits')
@@ -34,11 +34,12 @@ describe('the mode an assistant is in', () => {
   it('is never one the assistant cannot do: Auto becomes Accept edits, and says why it is not offered', () => {
     expect(modeInForce('claude', 'auto', sonnet)).toBe('edits')
     expect(modeInForce('claude', null, sonnet)).toBe('edits')
-    expect(modeInForce('gemini', 'auto', null)).toBe('edits')
+    expect(modeInForce('gemini', 'auto', null)).toBe('auto')
     const claude = modeChoices('claude', sonnet)
     expect(claude.map((c) => [c.value, !!c.off])).toEqual([['ask', false], ['edits', false], ['auto', true]])
     expect(claude[2].note).toMatch(/does not offer its own check with this model/)
-    expect(modeChoices('gemini', null)[2].off).toMatch(/Antigravity has no check of its own/)
+    expect(modeChoices('gemini', null)[2].off).toBeNull()
+    expect(modeChoices('gemini', null)[2].note).toContain('Edits and other commands still ask.')
     // a model that does not say, or none known yet, is not ruled out: Claude Code is asked, and says if it will not
     expect(modeChoices('claude', model('opus'))[2].off).toBeNull()
     expect(modeChoices('claude', null)[2].off).toBeNull()

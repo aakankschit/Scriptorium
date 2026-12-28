@@ -3,6 +3,7 @@
 
 import type { FigRun } from '@shared/types'
 import { notify, save } from './actions'
+import { editCodeCell } from './chat'
 import { editor } from './editor/controller'
 import type { CellRunView, FigureThumb } from './editor/figures'
 import { cellAt, parseCells } from './lib/cells'
@@ -28,6 +29,7 @@ editor.setFigureSource((file) => ({
   thumb: (path) => thumbs.get(key(file, path)),
   hidden: (path) => hidden.has(key(file, path)),
   dirty: () => editor.isDirty(file),
+  onEdit: /\.qmd$/i.test(file) ? (line) => void editCodeCell(line) : undefined,
   onRun: (label) => void runCell(file, label),
   onDismiss: (label) => {
     const { [label]: _gone, ...rest } = runs.get(file) ?? {}

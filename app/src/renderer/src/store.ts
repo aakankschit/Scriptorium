@@ -1,17 +1,22 @@
 import { create } from 'zustand'
 import { EMPTY_CHAT, type ChatState } from './lib/transcript'
+import type { DraftChat } from './draftChats'
+import type { ReviewRun } from './reviewRuns'
+import type { WorkflowRun } from './lib/workflow'
 import type { ExportState } from './formats'
 import type { JournalsState } from './journals'
 import type { NewPaperState } from './newPaper'
 import type { CiteState, ReferencesState } from './references'
 import type { ConflictViewState, GetLatestState, OpenFromGitHubState, SyncCheckState } from './lib/sync'
 import type {
+  AgentList,
   BackendStatus,
   ChangeCandidate,
   ChangeState,
   ChatAbout,
   ChatStatus,
   CommentDraft,
+  CheckReport,
   CommentPlace,
   CompareTarget,
   DoctorReport,
@@ -116,6 +121,16 @@ export interface Cursor {
   column: number
 }
 
+export interface PdfComparison {
+  rev: string
+  label: string
+  status: 'building' | 'ready' | 'same' | 'failed'
+  version: number
+  stale: boolean
+  pdf?: string
+  error?: string
+}
+
 export interface AppState {
   phase: Phase
   platform: NodeJS.Platform
@@ -153,6 +168,10 @@ export interface AppState {
   /** Where each comment's sentence is now, following the editor's unsaved text. */
   places: Record<string, CommentPlace>
   selectedComment: string | null
+  /** True only while a comment the user opened is on display. */
+  commentReveal: boolean
+  issuesMinimized: boolean
+  responseDrafts: Record<string, string>
   commentFilter: CommentFilter
   /** Comments made here and not yet sent to GitHub, as the backend keeps them. */
   commentDrafts: CommentDraft[]
@@ -197,12 +216,29 @@ export interface AppState {
   shareOpen: boolean
   /** Who can be talked to, who is chosen, and how each is signed in; null until the main process has said. */
   assist: ChatStatus | null
+  /** Available Scriptorium writing agents and reusable rulesets for this paper. */
+  agents: AgentList | null
+  /** The Manage Agents & Writing Rules dialog is open. */
+  agentsDialogOpen: boolean
+  draftChats: DraftChat[]
+  chatView: string
+  /** Temporary full-window view for a pair of conversations. */
+  expandPair: boolean
+  chatSaveProblem: string | null
+  applyingDraft: string | null
+  reviewRuns: ReviewRun[]
+  runsOpen: boolean
+  /** Deterministic check findings keyed by `TurnDone.turn` id. */
+  turnChecks: Record<string, CheckReport>
+  /** Active multi-step writing workflow run, if any. */
+  workflow: WorkflowRun | null
   /** The chat with the assistant about this paper. */
   chat: ChatState
   /** Messages typed while Claude was at work, sent one by one as its turns end. */
   chatQueue: { text: string; about: ChatAbout }[]
   /** What is in the message box. */
   chatDraft: string
+  chatWithContext: boolean
   /** The review comment the next message is about, when a card's button asked for that. */
   chatComment: string | null
   chatSettingsOpen: boolean
@@ -291,11 +327,15 @@ export interface AppState {
   openFromGitHub: OpenFromGitHubState | null
   /** The paper's history, newest first, for the whole paper or the file in front. */
   timeline: TimelineEntry[]
+  timelineLoading: boolean
+  timelineError: string | null
+  timelineLimit: number
   timelineScope: 'paper' | 'file'
   /** The History section of the sidebar is open: its list is kept up to date. */
   historyOpen: boolean
-  /** The version a marked-up PDF of the changes since is being built for. */
-  diffing: string | null
+  /** This whole-paper PDF is separate from the per-document HTML and PDF render jobs. */
+  showPdfDiff: boolean
+  pdfDiff: PdfComparison | null
   /** The Compare With dialog, while it is open: what the editor can be compared with. */
   picking: { targets: CompareTarget[]; loading: boolean } | null
   /** The whole paper is about to be put back as it was at a version: what would happen to each file. */
@@ -346,7 +386,7 @@ export interface CommentFilter {
 export const DEFAULT_LAYOUT: Layout = {
   sidebarWidth: 220,
   dockWidth: 440,
-  marginWidth: 260,
+  marginWidth: 280,
   chatWidth: 340,
   sidebarOpen: true,
   dockOpen: true,
@@ -385,6 +425,9 @@ export const useStore = create<AppState>(() => ({
   comments: [],
   places: {},
   selectedComment: null,
+  commentReveal: false,
+  issuesMinimized: false,
+  responseDrafts: {},
   commentFilter: { round: null, status: 'open' },
   commentDrafts: [],
   composer: null,
@@ -410,9 +453,21 @@ export const useStore = create<AppState>(() => ({
   replyDiffErrors: {},
   shareOpen: false,
   assist: null,
+  agents: null,
+  agentsDialogOpen: false,
+  draftChats: [],
+  chatView: 'paper',
+  expandPair: false,
+  chatSaveProblem: null,
+  applyingDraft: null,
+  reviewRuns: [],
+  runsOpen: false,
+  turnChecks: {},
+  workflow: null,
   chat: EMPTY_CHAT,
   chatQueue: [],
   chatDraft: '',
+  chatWithContext: true,
   chatComment: null,
   chatSettingsOpen: false,
   env: null,
@@ -459,9 +514,13 @@ export const useStore = create<AppState>(() => ({
   syncCheck: { busy: false, at: null, why: null },
   openFromGitHub: null,
   timeline: [],
+  timelineLoading: false,
+  timelineError: null,
+  timelineLimit: 80,
   timelineScope: 'paper',
   historyOpen: false,
-  diffing: null,
+  showPdfDiff: false,
+  pdfDiff: null,
   picking: null,
   restoring: null,
   layers: null,
@@ -474,6 +533,20 @@ export const useStore = create<AppState>(() => ({
 
 export const get = useStore.getState
 export const set = useStore.setState
+
+/** Only explicitly expanding a pair covers the editor. */
+export function chatsCoverPaper(s: AppState): boolean {
+  return s.layout.chatOpen && s.chatView === 'all' && s.expandPair
+}
+
+/** A larger grid borrows the preview's space without changing its saved visibility. */
+export function multiChatGrid(s: AppState): boolean {
+  return s.layout.chatOpen && s.chatView === 'all' && s.draftChats.length > 1
+}
+
+export function dockVisible(s: AppState): boolean {
+  return s.layout.dockOpen && !multiChatGrid(s) && !chatsCoverPaper(s)
+}
 
 /** What the pane is showing, as a render job: the document, the format, and for a PDF the journal format it is set in. */
 export function previewJob(state: Pick<AppState, 'previewDoc' | 'previewFormat' | 'pdfStyle'>, format: RenderFormat = state.previewFormat): RenderJob | null {

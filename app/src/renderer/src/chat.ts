@@ -1,15 +1,22 @@
 /** The assistant in the window: choosing who it is, sending it messages, answering
  * what it asks, and doing for it what its `app` tools ask of the window. */
 
-import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, ChatEvent, ChatMode, ClaudeAuth, EditPreview } from '@shared/types'
+import type { AppToolName, AssistantId, AssistantInfo, ChatAbout, ChatAnswer, ChatEvent, ChatMode, ChatStatus, CheckReport, ClaudeAuth, CompiledAgent, EditPreview, TurnDone } from '@shared/types'
 import { notify, openFile, requestRender, saveAll, setLayout } from './actions'
 import { editor } from './editor/controller'
-import { currentAssistant, currentEffort, currentRow, messageFor, modelRows, usable } from './lib/assistants'
 import { assistantMayRead, contextComment, NOT_FOR_ASSISTANTS } from './lib/issues'
+import { agentAccessLabel, currentAgent } from './lib/agents'
+import { qmdContext } from './lib/qmdCells'
+import { currentAssistant, currentEffort, currentRow, messageFor, modelRows, usable } from './lib/assistants'
 import { diffLines } from './lib/diff'
 import { addUser, answered, applyEvent, contextLabel, EMPTY_CHAT, withContext, withPast, type ChatContext, type ChatState } from './lib/transcript'
+import { fixChecksPrompt, stagePrompt, startWorkflowRun, type WorkflowRun } from './lib/workflow'
 import { checkTouched, checkTurnTouched, refreshHistory } from './history'
-import { loadReviews, revealComment } from './reviews'
+import { draftEvent, openDraftChat } from './draftChats'
+import { recoverChat } from './lib/chatRecovery'
+import { watchWorkspace } from './chatWorkspace'
+import { updateRun } from './reviewRuns'
+import { commentDisplay, loadReviews, navigateToComment } from './reviews'
 import { allFiles, get, set } from './store'
 import { unwrapped } from './lib/errors'
 
@@ -28,13 +35,94 @@ function chat(change: (chat: ChatState) => ChatState): void {
 // Starting up, and who to talk to
 // ---------------------------------------------------------------------------
 
-/** A paper was opened: no chat yet, and what the main process knows (who can be talked to, a chat to go back to). */
-export async function loadChat(): Promise<void> {
-  set({ chat: EMPTY_CHAT, chatQueue: [], chatDraft: '', chatComment: null, chatSettingsOpen: false, proposal: null })
+/** Load the writing agents and rulesets available for the open paper. */
+export async function loadAgents(): Promise<void> {
   try {
-    set({ assist: await api.chatStatus() })
+    set({ agents: await api.agentList() })
   } catch {
-    set({ assist: null })
+    // older or mock backends without agent.list keep null cleanly
+  }
+}
+
+/** Change roles in the same conversation. The provider process must still restart
+ * with the new instructions and permissions. Never send history to another provider. */
+export async function chooseAgent(key: string): Promise<void> {
+  const { chat, chatQueue, workflow, assist: previous } = get()
+  if ((previous?.agent ?? 'general') === key && !workflow) return
+  if (chat.phase === 'running' || chatQueue.length || workflow?.status === 'running' ||
+      chat.items.some((i) => i.kind === 'ask' && i.state === 'waiting')) {
+    return notify('Finish or stop the current request before changing agents.', 'info')
+  }
+  try {
+    const assist = await api.chatChooseAgent(key, true)
+    const switched = previous?.current !== assist.current
+    const keep = !switched && chat.items.some((i) => i.kind === 'user')
+    const name = currentAgent(get().agents, key)?.name ?? key
+    // Tool and approval IDs start from zero in each new process.
+    const next = keep ? applyEvent({ ...recoverChat(get().chat, '').chat, sessionId: null, costUsd: 0, turnUsd: null },
+      { type: 'note', text: 'Switched to ' + name + '.' }) : EMPTY_CHAT
+    set({ assist, chat: next, chatQueue: [], ...(!keep && { turnChecks: {} }), workflow: null, runsOpen: false })
+    if (switched) void api.chatLook([assist.current]).catch(() => {})
+    warmChat()
+  } catch (e) {
+    notify('The agent could not be changed: ' + message(e))
+  }
+}
+
+export function openAgentsDialog(): void {
+  set({ agentsDialogOpen: true })
+  void loadAgents()
+}
+
+export function closeAgentsDialog(): void {
+  set({ agentsDialogOpen: false })
+}
+
+export async function saveCustomAgent(params: { key: string; scope: 'personal' | 'paper'; from_key?: string; content?: string; replace?: boolean }): Promise<string | null> {
+  try {
+    await api.agentSave(params)
+    await loadAgents()
+    return null
+  } catch (e) {
+    return message(e)
+  }
+}
+
+export async function removeCustomAgent(key: string, scope: 'personal' | 'paper'): Promise<string | null> {
+  try {
+    await api.agentRemove(key, scope)
+    await loadAgents()
+    return null
+  } catch (e) {
+    return message(e)
+  }
+}
+
+export async function saveCustomRule(params: { key: string; scope: 'personal' | 'paper'; content?: string; replace?: boolean }): Promise<string | null> {
+  try {
+    await api.agentRuleSave(params)
+    await loadAgents()
+    return null
+  } catch (e) {
+    return message(e)
+  }
+}
+
+export async function removeCustomRule(key: string, scope: 'personal' | 'paper'): Promise<string | null> {
+  try {
+    await api.agentRuleRemove(key, scope)
+    await loadAgents()
+    return null
+  } catch (e) {
+    return message(e)
+  }
+}
+
+export async function previewCompiledAgent(key: string, compact = false): Promise<{ compiled?: CompiledAgent; error?: string }> {
+  try {
+    return { compiled: await api.agentCompile(key, compact) }
+  } catch (e) {
+    return { error: message(e) }
   }
 }
 
@@ -53,7 +141,16 @@ function canChat(): boolean {
 /** Listen to the main process for the chat's events and for the assistant's calls on the window. */
 export function listenToChat(): (() => void)[] {
   return [
+    watchWorkspace(),
+    api.onWorkspaceError((repo, problem) => {
+      if (get().info?.repo === repo) set({ chatSaveProblem: problem })
+    }),
     api.onChatEvent(onEvent),
+    api.onDraftEvent((id, event) => {
+      draftEvent(id, event)
+      if (event.type === 'turn') afterPaperChange(event.turn)
+    }),
+    api.onReviewEvent(updateRun),
     // who is signed in, which models there are: learned as assistants are looked at and started
     api.onChatStatus((assist) => set({ assist })),
     api.onChatTool((id, name, args) => void onTool(id, name, args)),
@@ -68,6 +165,8 @@ export function listenToChat(): (() => void)[] {
  * and which models there are. Nothing is sent to anyone by this. */
 export function warmChat(): void {
   if (get().chat.phase !== 'off' || !canChat()) return
+  // Opening the paper restores local history. Reconnect on the next message.
+  if (get().chat.items.some((item) => item.kind === 'user')) return
   // one that already failed to start is not tried again behind the author's back: "Check again" does that
   if (get().chat.items.some((item) => item.kind === 'note' && item.tone === 'error')) return
   api.chatStart().catch((e) => chat((c) => applyEvent(c, { type: 'phase', phase: 'off', error: message(e) })))
@@ -77,7 +176,7 @@ export function warmChat(): void {
 export async function chooseAssistant(id: AssistantId): Promise<void> {
   if (get().assist?.current === id) return
   endProposal()
-  set({ assist: await api.chatChoose(id), chat: EMPTY_CHAT, chatQueue: [] })
+  set({ assist: await api.chatChoose(id), chat: EMPTY_CHAT, chatQueue: [], turnChecks: {}, workflow: null })
   void api.chatLook([id]).catch(() => {})
   warmChat()
 }
@@ -96,9 +195,18 @@ export function lookAround(): void {
   warmChat()
 }
 
+function signedIn(assist: ChatStatus): void {
+  if (assist.current !== 'claude') return set({ assist })
+  const { chat, chatDraft } = get()
+  const restored = chat.items.some((i) => i.kind === 'user')
+    ? recoverChat(chat, chatDraft)
+    : { chat: EMPTY_CHAT, input: chatDraft }
+  set({ assist, chat: restored.chat, chatDraft: restored.input, chatQueue: [] })
+}
+
 export async function setClaudeAuth(auth: ClaudeAuth): Promise<void> {
   if (get().assist?.claudeAuth === auth) return
-  set({ assist: await api.chatClaudeAuth(auth), chat: EMPTY_CHAT, chatQueue: [] })
+  signedIn(await api.chatClaudeAuth(auth))
   warmChat()
 }
 
@@ -159,7 +267,10 @@ function endProposal(askId?: string): void {
 export function reviewProposal(askId: string, index = 0): void {
   const item = get().chat.items.find((x) => x.kind === 'ask' && x.id === askId)
   const edit = item?.kind === 'ask' && item.state === 'waiting' && item.ask.kind === 'tool' ? item.ask.edits[index] : undefined
-  if (edit) void showProposal(askId, edit)
+  if (edit && item?.kind === 'ask' && item.ask.kind === 'tool' && item.ask.canOnce !== false) {
+    showChat()
+    void showProposal(askId, edit)
+  }
 }
 
 export function hideProposal(): void {
@@ -168,20 +279,161 @@ export function hideProposal(): void {
 
 /** Show a file the assistant changed without asking, if it is one of the paper's sources. */
 export function openEdited(edit: EditPreview): void {
-  if (allFiles(get().info).includes(edit.path)) void openFile(edit.path)
+  if (allFiles(get().info).includes(edit.path)) {
+    showChat()
+    void openFile(edit.path)
+  }
+}
+
+async function runTurnChecks(turn: TurnDone): Promise<void> {
+  const s = get()
+  const activeKey = s.assist?.agent ?? 'general'
+  const agent = currentAgent(s.agents, activeKey)
+  if (!agent?.checks.length) return
+  const checkFiles = turn.files
+    .filter((f) => f.state !== 'deleted' && (f.path.endsWith('.qmd') || f.path.endsWith('.py')))
+    .map((f) => f.path)
+  if (!checkFiles.length) return
+  try {
+    const report = await api.backendCall<CheckReport>('check.run', { files: checkFiles, checks: agent.checks, agent: agent.key })
+    set((prev) => ({ turnChecks: { ...prev.turnChecks, [turn.turn]: report } }))
+  } catch {
+    // older or mock backends without check.run skip quietly
+  }
+}
+
+export function askToFixChecks(report: CheckReport): void {
+  if (report.findings.length === 0) return
+  void sendChat(fixChecksPrompt(report), null, null)
+}
+
+function lastAssistantReply(): string {
+  const items = get().chat.items
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item.kind === 'assistant' && item.text.trim()) return item.text.trim()
+  }
+  return ''
+}
+
+let workflowSwitching = false
+
+async function dispatchWorkflowStage(run: WorkflowRun, context: ChatContext | null): Promise<void> {
+  const stage = run.stages[run.index]
+  if (!stage) return
+  let nextRun = run
+  if (stage.checks?.length) {
+    try {
+      const files = run.editedFiles.length ? run.editedFiles : undefined
+      const report = await api.backendCall<CheckReport>('check.run', {
+        ...(files ? { files } : {}),
+        checks: stage.checks,
+        agent: stage.agent ?? run.agentKey,
+      })
+      nextRun = { ...run, checkReport: report }
+    } catch {
+      // checks unavailable; proceed with stage prompt
+    }
+  }
+  set({ workflow: nextRun })
+
+  const stageAgentKey = stage.agent ?? run.agentKey
+  const stageAgent = currentAgent(get().agents, stageAgentKey)
+  workflowSwitching = true
+  try {
+    const status = await api.chatChooseAgent(stageAgentKey, false)
+    set({ assist: status })
+  } finally {
+    workflowSwitching = false
+  }
+
+  const badge = stageAgent ? `${stageAgent.name}${stageAgent.access !== 'edit' ? ` · ${agentAccessLabel(stageAgent.access)}` : ''}` : stageAgentKey
+  chat((c) => applyEvent(c, { type: 'note', text: `Stage ${nextRun.index + 1}/${nextRun.stages.length}: ${stage.title} (${badge})` }))
+  const prompt = stagePrompt(nextRun)
+  const full = withContext(prompt, context)
+  await deliver(full, { comment: null, prompt: `${stage.title}: ${nextRun.goal}` })
+}
+
+export async function continueWorkflow(): Promise<void> {
+  const wf = get().workflow
+  if (!wf || wf.status !== 'waiting') return
+  const nextIndex = wf.index + 1
+  if (nextIndex >= wf.stages.length) {
+    set({ workflow: { ...wf, status: 'done' } })
+    return
+  }
+  const nextRun: WorkflowRun = { ...wf, index: nextIndex, status: 'running', checkReport: null }
+  set({ workflow: nextRun })
+  await dispatchWorkflowStage(nextRun, currentContext())
+}
+
+export async function stopWorkflow(): Promise<void> {
+  const wf = get().workflow
+  if (!wf) return
+  stopChat()
+  set({ workflow: { ...wf, status: 'stopped' } })
+  try {
+    set({ assist: await api.chatChooseAgent(wf.agentKey, false) })
+  } catch {
+    // ignore restore errors
+  }
+}
+
+export function clearWorkflow(): void {
+  const wf = get().workflow
+  set({ workflow: null })
+  if (wf && (get().assist?.agent ?? 'general') !== wf.agentKey) {
+    void api.chatChooseAgent(wf.agentKey, false).then((assist) => set({ assist })).catch(() => {})
+  }
+}
+
+function afterPaperChange(turn: TurnDone): void {
+  void loadReviews()
+  void refreshHistory()
+  void checkTurnTouched(turn)
+  void runTurnChecks(turn)
 }
 
 function onEvent(event: ChatEvent): void {
+  // Closing a previous stage's session between workflow stages emits phase: 'off'; keep the workflow moving cleanly.
+  if (workflowSwitching && event.type === 'phase' && event.phase === 'off') return
   chat((c) => applyEvent(c, event))
   if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.edits.length) void checkTouched('ask' + event.id, event.ask.edits, turnComment)
   if (event.type === 'turn') {
-    void loadReviews() // what the turn changed for its comment is in the ledger now
-    void refreshHistory()
-    void checkTurnTouched(event.turn)
+    afterPaperChange(event.turn)
+    const wf = get().workflow
+    if (wf && wf.status === 'running') {
+      const qmds = event.turn.files.filter((f) => f.state !== 'deleted' && f.path.endsWith('.qmd')).map((f) => f.path)
+      if (qmds.length) {
+        const merged = Array.from(new Set([...wf.editedFiles, ...qmds]))
+        set({ workflow: { ...wf, editedFiles: merged } })
+      }
+    }
   }
-  if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.edits[0]) void showProposal('ask' + event.id, event.ask.edits[0])
+  if (event.type === 'ask' && event.ask.kind === 'tool' && event.ask.canOnce !== false && event.ask.edits[0]) void showProposal('ask' + event.id, event.ask.edits[0])
   if (event.type === 'ask-closed') endProposal('ask' + event.id)
   if (event.type === 'result' || (event.type === 'phase' && event.phase === 'off')) endProposal()
+  if (event.type === 'result') {
+    const wf = get().workflow
+    if (wf && wf.status === 'running') {
+      const stage = wf.stages[wf.index]
+      const summary = lastAssistantReply()
+      const stageSummaries = stage && summary ? { ...wf.stageSummaries, [stage.id]: summary } : wf.stageSummaries
+      const hasMore = wf.index + 1 < wf.stages.length
+      if (!event.ok || (stage?.gate === 'approve' && hasMore)) {
+        set({ workflow: { ...wf, status: 'waiting', stageSummaries } })
+      } else if (hasMore) {
+        const nextRun: WorkflowRun = { ...wf, index: wf.index + 1, status: 'running', stageSummaries, checkReport: null }
+        set({ workflow: nextRun })
+        void dispatchWorkflowStage(nextRun, currentContext())
+      } else {
+        set({ workflow: { ...wf, status: 'done', stageSummaries } })
+        if ((get().assist?.agent ?? 'general') !== wf.agentKey) {
+          void api.chatChooseAgent(wf.agentKey, false).then((assist) => set({ assist })).catch(() => {})
+        }
+      }
+    }
+  }
   if (event.type === 'result' || (event.type === 'phase' && event.phase === 'idle')) void sendNext()
   if (event.type === 'phase' && event.phase === 'off' && event.error) dropQueue()
 }
@@ -190,17 +442,26 @@ function onEvent(event: ChatEvent): void {
 // Messages
 // ---------------------------------------------------------------------------
 
-/** What the author has in front of them: the file and line, a selection, the comment in hand. */
-export function currentContext(): ChatContext {
+/** What the author has in front of them: the file and line, a selection, the comment in hand,
+ * and (when the cursor is inside a `.qmd` code block) the active code cell + setup cell. */
+export function currentContext(agentKey = get().assist?.agent): ChatContext {
   const s = get()
-  const at = editor.cursor()
-  const selection = editor.selection()
+  const at = editor.proposing ? null : editor.cursor()
+  const selection = editor.proposing ? null : editor.selection()
+  const file = at?.path ?? s.active
+  const line = at?.line ?? null
+  const codeOnly = currentAgent(s.agents, agentKey)?.qmd_code_only
+  const qmd = file && /\.qmd$/i.test(file) ? qmdContext(editor.text(file) ?? s.texts[file] ?? '', line ?? 0) : null
+  // A selection can end inside code but start in prose, or span several cells.
+  const include = selection && (!qmd || !codeOnly || (qmd.cell &&
+    selection.fromLine >= qmd.cell.startLine && selection.toLine <= qmd.cell.endLine))
   return {
-    file: at?.path ?? s.active,
-    line: at?.line ?? null,
-    selection: selection?.text.trim() || null,
-    // the comment that is merely selected is attached by itself: one from someone who is not a coauthor is left out
+    file, line,
+    selection: include ? selection.text : null,
+    ...(include && { range: selection }),
     comment: contextComment(s.chatComment ?? s.selectedComment, s.comments),
+    ...qmd,
+    codeOnly,
   }
 }
 
@@ -210,17 +471,32 @@ export function currentContext(): ChatContext {
 export async function sendChat(text: string, context: ChatContext | null = currentContext(), forComment: string | null = get().chatComment): Promise<void> {
   const clean = text.trim()
   if (!clean) return
-  showChat()
+  if (get().applyingDraft) return notify('Wait for the draft change to finish applying.', 'info')
+  if (get().chatView !== 'all' || get().runsOpen || !get().layout.chatOpen) showChat()
   if (!canChat()) {
     // not set up yet: the pane says what is missing, and for Claude on a key the box to give one opens
     const status = get().assist
     if (status?.current === 'claude' && status.claudeAuth === 'key') set({ chatSettingsOpen: true })
     return
   }
-  const { chat: c, chatQueue } = get()
+  const { chat: c, chatQueue, workflow } = get()
+  const activeAgent = currentAgent(get().agents, get().assist?.agent)
+  // Start a structured multi-step workflow when the selected agent defines one and no stage is currently waiting.
+  if (activeAgent?.workflow?.length && (!workflow || workflow.status === 'done' || workflow.status === 'stopped')) {
+    const run = startWorkflowRun(activeAgent.key, activeAgent.name, activeAgent.workflow, clean)
+    chat((x) => addUser(x, clean, context ? contextLabel(context) : null, false))
+    set({ chatComment: null, workflow: run })
+    await dispatchWorkflowStage(run, context)
+    return
+  }
+  // Sending a message while paused at a workflow gate revises the current stage in place.
+  if (workflow && workflow.status === 'waiting') {
+    set({ workflow: { ...workflow, status: 'running' } })
+  }
   const busy = c.phase === 'running' || c.phase === 'starting' || chatQueue.length > 0
   const full = withContext(clean, context)
-  chat((x) => addUser(x, clean, context ? contextLabel(context) : null, busy))
+  // The paper checkpoint may still be pending while other chats finish.
+  chat((x) => addUser(busy ? x : { ...x, phase: 'running' }, clean, context ? contextLabel(context) : null, busy))
   set({ chatComment: null })
   const about: ChatAbout = { comment: forComment, prompt: clean }
   if (busy) set((s) => ({ chatQueue: [...s.chatQueue, { text: full, about }] }))
@@ -232,8 +508,9 @@ let turnComment: string | null = null
 
 async function deliver(full: string, about: ChatAbout): Promise<void> {
   turnComment = about.comment
-  await saveAll() // the assistant reads the files: what is on screen should be what is on disk
   try {
+    if (Object.values(get().conflicts).some(Boolean)) throw new Error('Resolve the files that changed on disk before sending.')
+    if (!(await saveAll())) throw new Error('Save your edits before sending this message.')
     await api.chatSend(full, about)
   } catch (e) {
     chat((c) => applyEvent(c, { type: 'phase', phase: 'off', error: message(e) }))
@@ -260,9 +537,8 @@ export function stopChat(): void {
   void api.chatStop()
 }
 
-export async function newChat(): Promise<void> {
-  await api.chatNew()
-  set({ chat: EMPTY_CHAT, chatQueue: [] })
+export function newChat(): void {
+  openDraftChat()
 }
 
 /** Go on with the last chat about this paper, with what was said in it shown above. */
@@ -289,7 +565,7 @@ export function answerAsk(itemId: string, answer: ChatAnswer, said: string | nul
 /** Keep an API key, and have Claude sign in with it. Returns what was wrong with it, or null. */
 export async function saveKey(key: string): Promise<string | null> {
   try {
-    set({ assist: await api.chatSetKey(key), chat: EMPTY_CHAT, chatQueue: [] })
+    signedIn(await api.chatSetKey(key))
     return null
   } catch (e) {
     return message(e)
@@ -297,7 +573,7 @@ export async function saveKey(key: string): Promise<string | null> {
 }
 
 export async function removeKey(): Promise<void> {
-  set({ assist: await api.chatClearKey(), chat: EMPTY_CHAT, chatQueue: [] })
+  signedIn(await api.chatClearKey())
 }
 
 // ---------------------------------------------------------------------------
@@ -306,11 +582,36 @@ export async function removeKey(): Promise<void> {
 
 /** Bring the assistant's pane into view. It sits beside the paper and the reply, so neither is covered. */
 export function showChat(): void {
+  if (commentDisplay(get(), window.innerWidth) === 'drawer') set({ commentReveal: false })
+  // Keep a visible pair together when opening a diff or asking about the editor.
+  set((s) => ({ runsOpen: false, expandPair: false, chatView: s.chatView === 'all' && s.draftChats.length === 1 ? 'all' : 'paper' }))
   if (!get().layout.chatOpen) setLayout({ chatOpen: true })
 }
 
 function focusBox(): void {
   requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat-box textarea')?.focus())
+}
+
+/** Suggestions are drafts. Preserve any message the author has already started. */
+export function addToChatDraft(text: string): void {
+  set((s) => ({ runsOpen: false, chatDraft: [s.chatDraft, text].filter(Boolean).join('\n\n') }))
+  focusBox()
+}
+
+/** A click on a cell is a target choice, never permission to send or apply an edit. */
+export async function editCodeCell(line: number): Promise<void> {
+  showChat()
+  const { cell, range } = currentContext()
+  if (!cell || cell.startLine !== line || !range || range.fromLine <= line || range.toLine >= cell.endLine) {
+    editor.goto(line, false)
+  }
+  set({ chatWithContext: true, chatComment: null })
+  const { agents, assist } = get()
+  const active = currentAgent(agents, assist?.agent)
+  if ((!active?.qmd_code_only || active.access === 'read-only') && agents?.agents.some((a) => a.key === 'coder' && !a.problem)) {
+    await chooseAgent('coder')
+  }
+  focusBox()
 }
 
 /** Show the assistant's pane, ready to type in, or put it away. */
@@ -338,7 +639,7 @@ export function askAssistant(commentId: string): void {
 /** Hand a review comment to the assistant to resolve: Claude through its review-walk skill, the others by the steps. */
 export function fixWithAssistant(commentId: string): void {
   const comment = get().comments.find((c) => c.id === commentId)
-  const message = comment && messageFor('fix', get().assist?.current ?? 'claude', comment)
+  const message = comment && messageFor('fix', get().assist?.current ?? 'claude', comment, get().assist?.agent)
   if (!message) return void notify(NOT_FOR_ASSISTANTS, 'info')
   const at = editor.cursor()
   void sendChat(
@@ -365,14 +666,14 @@ async function runTool(name: AppToolName, args: Record<string, unknown>): Promis
   const s = get()
   switch (name) {
     case 'editor_state': {
-      const at = editor.cursor()
-      const selection = editor.selection()
+      const { file, line, cell, codeOnly, selection, range } = currentContext()
+      const scoped = codeOnly && file && /\.qmd$/i.test(file)
+      const inside = line && cell && line >= cell.startLine && line <= cell.endLine
       return {
         paper: s.info?.name ?? null,
-        file: at?.path ?? s.active,
-        line: at?.line ?? null,
-        line_text: at?.lineText ?? null,
-        selection: selection ? { text: selection.text, from_line: selection.fromLine, to_line: selection.toLine } : null,
+        file, line,
+        line_text: line && (!scoped || inside) ? editor.cursor()?.lineText ?? null : null,
+        selection: range ? { text: selection, from_line: range.fromLine, to_line: range.toLine } : null,
         open_files: s.tabs,
         unsaved_files: Object.keys(s.dirty).filter((path) => s.dirty[path]),
         selected_comment: contextComment(s.selectedComment, s.comments),
@@ -390,8 +691,8 @@ async function runTool(name: AppToolName, args: Record<string, unknown>): Promis
     }
     case 'show_comment': {
       const id = String(args.id ?? '')
-      if (!s.comments.some((c) => c.id === id)) throw new Error(`There is no review comment ${id} in this paper's ledger.`) // for the assistant: the stored ID
-      await revealComment(id)
+      if (!s.comments.some((c) => c.id === id)) throw new Error(`There is no review comment ${id} in this paper's ledger.`)
+      await navigateToComment(id)
       return `Comment ${id} is selected, and the editor is at its sentence.`
     }
     case 'refresh_preview':

@@ -227,9 +227,9 @@ export function modesOf(a: AssistantInfo | null): { choices: ModeChoice[]; mode:
 
 /** The message for a button on a card, or null when the comment is from someone who is not a coauthor: such a
  * comment is never put into a prompt. Only the comment's ID goes into the message, never its text or replies. */
-export function messageFor(kind: 'fix' | 'draft', assistant: AssistantInfo['id'], comment: Pick<ReviewComment, 'id' | 'issue'>): string | null {
+export function messageFor(kind: 'fix' | 'draft', assistant: AssistantInfo['id'], comment: Pick<ReviewComment, 'id' | 'issue'>, agent?: string): string | null {
   if (!assistantMayRead(comment)) return null
-  return kind === 'fix' ? fixMessage(assistant, comment.id) : draftMessage(comment.id)
+  return kind === 'fix' ? fixMessage(assistant, comment.id, agent) : draftMessage(comment.id)
 }
 
 /** What to send for "Draft with ...": the response to one comment, proposed first and recorded only on a yes.
@@ -242,9 +242,11 @@ export function draftMessage(commentId: string): string {
   )
 }
 
-/** What to send for "Fix with ...": Claude has the review-walk skill; the others are told the steps. */
-export function fixMessage(assistant: AssistantInfo['id'], commentId: string): string {
-  if (assistant === 'claude') return `Use the scriptorium:review-walk skill for ${commentInMessage(commentId)}.`
+/** What to send for "Fix with ...": when a Scriptorium writing agent (such as `reviewer`) is active,
+ * all assistants follow the same model-agnostic review steps; under the default `general` agent,
+ * Claude still uses its bundled review-walk skill. */
+export function fixMessage(assistant: AssistantInfo['id'], commentId: string, agent?: string): string {
+  if (assistant === 'claude' && (!agent || agent === 'general')) return `Use the scriptorium:review-walk skill for ${commentInMessage(commentId)}.`
   return [
     `Work on review comment ${commentInMessage(commentId)}.`,
     `Read it with: scriptorium ledger show ${commentId}`,

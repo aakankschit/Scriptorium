@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { JournalRow, SpringerReferenceStyle } from '@shared/types'
-import { addJournal, askToFetch, askToFetchTemplate, fetchTemplate, cancelFetch, closeJournals, keepSizes, pickJournalFile, removeJournal, toggleAdding, useJournal, type JournalsState } from '../journals'
+import { addJournal, askToFetch, askToFetchTemplate, fetchTemplate, cancelFetch, closeJournals, keepSizes, importDefinitions, removeJournal, toggleAdding, useJournal, type JournalsState } from '../journals'
 import { extensionKind, listed, originWords, searchAcs, sizeRows, sizesQuestion, standing } from '../lib/journals'
 import { homePath } from '../lib/newPaper'
 import { thisMachine, thisMachinePossessive } from '../lib/platform'
@@ -27,6 +27,9 @@ function Journal({ journal, busy }: { journal: JournalRow; busy: string | null }
           {journal.publisher ? `${journal.publisher} · ` : ''}
           {originWords(journal)}
         </div>
+        {journal.layouts.length > 0 && <div className="journal-layouts">
+          {journal.layouts.map((layout) => <span key={layout}>{layout}{journal.sends === layout ? ' · export' : ''}</span>)}
+        </div>}
         <div className={'journal-note' + (stands.ok ? '' : ' wrong')}>{stands.ok ? `Typeset here: ${stands.words}` : stands.words}</div>
       </div>
       <div className="journal-buttons">
@@ -122,12 +125,43 @@ function Sizes({ state }: { state: JournalsState }) {
 }
 
 const WAYS = [
-  { id: 'acs', label: 'An ACS journal' },
-  { id: 'rsc', label: 'An RSC journal' },
-  { id: 'springer', label: 'A Springer Nature journal' },
-  { id: 'file', label: 'A definition file' },
-  { id: 'quarto', label: 'A Quarto journal format' },
+  { id: 'file', label: 'A definition file', title: 'Import TOML' },
+  { id: 'quarto', label: 'A Quarto journal format', title: 'Quarto extension' },
+  { id: 'acs', label: 'An ACS journal', title: 'ACS' },
+  { id: 'rsc', label: 'An RSC journal', title: 'RSC' },
+  { id: 'springer', label: 'A Springer Nature journal', title: 'Springer Nature' },
 ] as const
+
+function FileWay({ busy }: { busy: boolean }) {
+  const [batch, setBatch] = useState<string[]>([])
+  const [chosen, setChosen] = useState<string[]>([])
+  const pick = async (): Promise<void> => {
+    const paths = await window.api.pickJournal('file')
+    if (!paths.length || get().journals?.adding !== 'file') return
+    if (paths.length === 1) return void addJournal({ file: paths[0] })
+    setBatch(paths)
+    setChosen(paths)
+  }
+  return (
+    <>
+      <p className="np-hint">Choose one or more .toml definitions. Scriptorium checks each file before keeping it in your journal library. Your paper’s journal stays the same.</p>
+      <button className="button" disabled={busy} onClick={() => void pick()}>Choose a .toml file…</button>
+      {batch.length > 0 && <>
+        <div role="group" aria-label="Selected definitions" className="definition-list">
+          {batch.map((file) => (
+            <label key={file} title={file}>
+              <input type="checkbox" checked={chosen.includes(file)} disabled={busy} onChange={(e) => setChosen(e.target.checked ? [...chosen, file] : chosen.filter((f) => f !== file))} />
+              {file.split(/[\\/]/).pop()}
+            </label>
+          ))}
+        </div>
+        <button className="button primary" disabled={busy || !chosen.length} onClick={() => void importDefinitions(chosen)}>
+          Import selected ({chosen.length})
+        </button>
+      </>}
+    </>
+  )
+}
 
 /** An ACS journal, found by its name among those the installed achemso class knows. What is typed lives
  * and dies with the panel: opened again, it starts empty. */
@@ -216,13 +250,13 @@ function QuartoWay({ state, busy }: { state: JournalsState; busy: boolean }) {
   return (
     <>
       <span className="np-row">
-        <input className="np-input" name="extension" autoFocus value={extension} placeholder={`A folder on ${thisMachine(platform)}, or org/name on GitHub`} spellCheck={false} onChange={(e) => setExtension(e.target.value)} />
+        <input className="np-input" name="extension" autoFocus value={extension} placeholder={`A folder on ${thisMachine(platform)}, or org/name on GitHub`} spellCheck={false} aria-label="Quarto folder or GitHub repository" onChange={(e) => { cancelFetch(); setExtension(e.target.value) }} />
         <button
           className="button"
           disabled={busy}
           onClick={() =>
-            void window.api.pickJournal('folder').then((folder) => {
-              if (folder) setExtension(folder)
+            void window.api.pickJournal('folder').then(([folder]) => {
+              if (folder) { cancelFetch(); setExtension(folder) }
             })
           }
         >
@@ -230,12 +264,13 @@ function QuartoWay({ state, busy }: { state: JournalsState; busy: boolean }) {
         </button>
       </span>
       <span className="np-row">
-        <input className="np-input" name="extension-to" value={to} placeholder="Its PDF format’s name, only if it has several: elsevier-pdf" spellCheck={false} onChange={(e) => setTo(e.target.value)} />
+        <input className="np-input" name="extension-to" value={to} placeholder="Its PDF format’s name, only if it has several: elsevier-pdf" spellCheck={false} aria-label="PDF format name" onChange={(e) => { cancelFetch(); setTo(e.target.value) }} />
         <button className="button" disabled={busy || !kind} onClick={add}>
           Add
         </button>
       </span>
-      <p className="np-hint">A journal’s own Quarto format (an extension with a PDF format). One named as org/name is downloaded from GitHub, and you are asked first.</p>
+      <p className="np-hint"><b>Only add extensions you trust.</b> Local and downloaded extensions can run code when you render. GitHub downloads require confirmation.</p>
+      {extension.trim() && !kind && <p className="np-error">Choose a local folder or enter a GitHub repository as org/name.</p>}
       {state.fetchAsk && (
         <div className="journal-sizes" role="group" aria-label="Download the format" ref={ask}>
           <p>
@@ -263,8 +298,8 @@ function Adding({ state }: { state: JournalsState }) {
     <div className="journal-add">
       <div className="segmented" role="tablist" aria-label="Add a journal">
         {WAYS.map((way) => (
-          <button key={way.id} role="tab" aria-selected={state.adding === way.id} className={state.adding === way.id ? 'on' : ''} onClick={() => toggleAdding(way.id)}>
-            {way.label}
+          <button key={way.id} role="tab" disabled={busy} aria-label={`${way.title} · ${way.label}`} title={way.label} aria-selected={state.adding === way.id} className={state.adding === way.id ? 'on' : ''} onClick={() => toggleAdding(way.id)}>
+            {way.title}
           </button>
         ))}
       </div>
@@ -273,14 +308,7 @@ function Adding({ state }: { state: JournalsState }) {
           {state.adding === 'acs' && <AcsWay state={state} busy={busy} />}
           {state.adding === 'rsc' && <RscWay busy={busy} />}
           {state.adding === 'springer' && <SpringerWay busy={busy} />}
-          {state.adding === 'file' && (
-            <>
-              <button className="button" disabled={busy} onClick={() => void pickJournalFile()}>
-                Choose a .toml file…
-              </button>
-              <p className="np-hint">A journal definition written by hand: it builds on a publisher’s profile and says how the journal is typeset. It is copied into your own journals.</p>
-            </>
-          )}
+          {state.adding === 'file' && <FileWay busy={busy} />}
           {state.adding === 'quarto' && <QuartoWay state={state} busy={busy} />}
         </div>
       )}
@@ -292,6 +320,12 @@ function Adding({ state }: { state: JournalsState }) {
 export function JournalsDialog() {
   const state = useStore((s) => s.journals)
   const platform = useStore((s) => s.platform)
+  const [query, setQuery] = useState('')
+  const notesBox = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    if (!state || state.adding) setQuery('')
+    if (state?.notes.length && !state.error) notesBox.current?.scrollIntoView({ block: 'nearest' })
+  }, [state?.adding, state?.notes])
   const templateBox = useAsked(!!state?.templateAsk)
   const errorBox = useAsked(!!state?.error)
   const box = useDialogFocus(!!state)
@@ -306,26 +340,31 @@ export function JournalsDialog() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
   if (!state) return null
+  const journals = listed(state.list?.journals ?? []).filter((j) =>
+    [j.name, j.short_name, j.key, j.publisher, j.kind, ...j.layouts].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   return (
     <div className="overlay journals-overlay" onMouseDown={(e) => e.target === e.currentTarget && closeJournals()}>
       <div className="dialog wide journals" role="dialog" aria-label="Journals" tabIndex={-1} ref={box}>
         <header className="dialog-head">
-          <span>Journals</span>
+          <span>Journal formats</span>
           <span className="spacer" />
-          <button className="icon-button" aria-label="Close" onClick={closeJournals}>
+          <button className="icon-button" aria-label="Close" disabled={state.busy === 'batch'} onClick={closeJournals}>
             <CloseIcon />
           </button>
         </header>
         <div className="dialog-body">
+          <h4 className="dialog-section">Import or add a journal</h4>
+          <Adding state={state} />
+          {state.busy === 'add' && <p role="status" className="np-hint">Adding journal and checking its formats…</p>}
           {state.error && (
             <div className="dialog-error journal-error" ref={errorBox} role="alert">
               {state.error}
             </div>
           )}
           {state.notes.length > 0 && (
-            <ul className="export-list journal-notes" role="status">
-              {state.notes.map((note) => (
-                <li key={note}>{note}</li>
+            <ul ref={notesBox} className="export-list journal-notes" role="status">
+              {state.notes.map((note, i) => (
+                <li key={i}>{note}</li>
               ))}
             </ul>
           )}
@@ -339,26 +378,28 @@ export function JournalsDialog() {
             </div>
           )}
           <Sizes state={state} />
-          <h4 className="dialog-section">The journals on {thisMachine(platform)}</h4>
+          <div className="journal-library">
+            <h4 className="dialog-section">Library {state.list && `(${journals.length})`}</h4>
+            <input className="np-input" type="search" aria-label="Search journals" placeholder="Find a journal, publisher or layout" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </div>
           {!state.list ? (
-            <p className="dialog-text">Asking the backend…</p>
+            !state.error && <p className="dialog-text" role="status">Loading journals…</p>
           ) : (
             <>
               {state.list.paper.problem && <p className="np-error">{state.list.paper.problem}</p>}
               <div className="journal-list">
-                {listed(state.list.journals).map((journal) => (
+                {!journals.length && <p className="dialog-text">No matching journals. <button className="link" onClick={() => setQuery('')}>Clear search</button></p>}
+                {journals.map((journal) => (
                   <Journal key={journal.key} journal={journal} busy={state.busy} />
                 ))}
               </div>
               <p className="np-hint journal-folder">Your own journals are kept in {homePath(state.list.folder, platform)}. Making a journal the paper’s also decides the sizes its figures should be drawn at.</p>
             </>
           )}
-          <h4 className="dialog-section">Add a journal</h4>
-          <Adding state={state} />
         </div>
         <footer className="dialog-foot">
           <span className="spacer" />
-          <button className="button primary" onClick={closeJournals}>
+          <button className="button primary" disabled={state.busy === 'batch'} onClick={closeJournals}>
             Done
           </button>
         </footer>

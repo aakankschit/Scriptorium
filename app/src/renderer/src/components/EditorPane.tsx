@@ -8,7 +8,7 @@ import { currentAssistant } from '../lib/assistants'
 import { shortcut } from '../lib/platform'
 import { openNewPaper } from '../newPaper'
 import { selectAtLine } from '../reviews'
-import { dockTab, documentOf, get, set, useStore } from '../store'
+import { dockTab, dockVisible, documentOf, get, set, useStore } from '../store'
 import { preview } from './PreviewPane'
 import { CloseIcon } from './icons'
 
@@ -81,9 +81,9 @@ function Proposal({ askId, path }: { askId: string; path: string }) {
 
 /** Tell the preview which sentence the cursor is on, once it has rested there. */
 function syncPreview(): void {
-  const { syncScroll, previewFormat, previewDoc, info, layout } = get()
+  const { syncScroll, previewFormat, previewDoc, info } = get()
   const at = editor.cursor()
-  if (!at || !syncScroll || previewFormat !== 'html' || !layout.dockOpen || dockTab(get()) !== 'paper') return
+  if (!at || !syncScroll || get().showPdfDiff || previewFormat !== 'html' || !dockVisible(get()) || dockTab(get()) !== 'paper') return
   if (documentOf(info, at.path)?.path !== previewDoc) return
   const text = editor.text(at.path) ?? ''
   const inFrontMatter = at.line <= frontMatterEnd(text.split('\n', at.line + 200))
@@ -106,7 +106,7 @@ export function EditorPane() {
     let last = ''
     const stop = editor.onCursor((info) => {
       set({ cursor: { line: info.line, column: info.column } })
-      // arriving on a line a comment is about selects that comment
+      // Highlight the marker under the cursor while comments are minimized.
       const here = info.path + ':' + info.line
       if (here !== last) selectAtLine(info.path, info.line)
       last = here

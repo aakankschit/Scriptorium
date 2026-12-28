@@ -6,7 +6,7 @@
  * taken back. Nothing here stages, stashes or rewrites history. */
 
 import type { CompareTarget, Layer, RemoteStatus, RestoreResult, SavedVersion, TimelineEntry } from '@shared/types'
-import { filesChanged, notify, openFile, saveAll } from './actions'
+import { filesChanged, notify, openFile, saveAll, showDock } from './actions'
 import { editor } from './editor/controller'
 import { setChangeChipHandler } from './editor/extensions'
 import { unwrapped } from './lib/errors'
@@ -19,6 +19,7 @@ import { get, set } from './store'
 
 const api = window.api
 let timelineSeq = 0
+let comparisonSeq = 0
 
 function message(e: unknown): string {
   return unwrapped(e instanceof Error ? e.message : String(e))
@@ -47,7 +48,8 @@ export function refreshVersions(): void {
 
 export function resetVersions(): void {
   timelineSeq++
-  set({ remote: null, saving: null, pushing: null, timeline: [], picking: null, restoring: null, layers: null, diffing: null })
+  comparisonSeq++
+  set({ remote: null, saving: null, pushing: null, timeline: [], timelineLoading: false, timelineError: null, timelineLimit: 80, timelineScope: 'paper', picking: null, restoring: null, layers: null, pdfDiff: null, showPdfDiff: false })
 }
 
 // ---------------------------------------------------------------------------
@@ -188,22 +190,30 @@ export async function confirmPush(): Promise<void> {
 // The paper's history as one list
 // ---------------------------------------------------------------------------
 
-export async function loadTimeline(): Promise<void> {
+export async function loadTimeline(limit = get().timelineLimit): Promise<void> {
   const mine = ++timelineSeq
   const { timelineScope, active } = get()
   const path = timelineScope === 'file' ? active : null
-  const got = await api.backendTry<TimelineEntry[]>('versions.timeline', { limit: 80, ...(path ? { path } : {}) })
-  if (mine !== timelineSeq || !got.ok) return
-  set({ timeline: got.result })
+  set({ timelineLoading: true, timelineError: null })
+  try {
+    // One extra entry tells the sidebar whether another page exists.
+    const got = await api.backendTry<TimelineEntry[]>('versions.timeline', { limit: limit + 1, ...(path ? { path } : {}) })
+    if (mine !== timelineSeq) return
+    if (!got.ok) throw new Error(got.message)
+    set({ timeline: got.result, timelineLimit: limit, timelineLoading: false })
+  } catch (error) {
+    if (mine === timelineSeq) set({ timelineError: message(error), timelineLoading: false })
+  }
 }
 
 export function setHistoryOpen(open: boolean): void {
-  set({ historyOpen: open })
+  if (open === get().historyOpen) return
+  set({ historyOpen: open, timeline: [], timelineLimit: 80 })
   if (open) void loadTimeline()
 }
 
 export function setTimelineScope(scope: 'paper' | 'file'): void {
-  set({ timelineScope: scope })
+  set({ timelineScope: scope, timeline: [], timelineLimit: 80 })
   void loadTimeline()
 }
 
@@ -240,18 +250,34 @@ export async function copyText(rev: string, path: string, label: string): Promis
   notify(`The text of ${path} as it was at ${label} is on the clipboard.`, 'info')
 }
 
-/** The marked-up PDF of every change since an entry (added text blue, deleted red), opened in the Mac's
- * PDF viewer. Built as a round's diff is, in a copy of the paper: minutes the first time. */
-export async function diffSince(rev: string, label: string): Promise<void> {
-  if (get().diffing) return notify('A PDF of changes is being built already; wait for it to finish.', 'info')
-  set({ diffing: rev })
-  notify(`Building the PDF of the changes since ${label}. The first time takes a few minutes.`, 'info')
-  const got = await api.versionDiff(rev)
-  set({ diffing: null })
-  if (!got.ok) return notify(`Could not build the PDF of the changes since ${label}: ${unwrapped(got.message)}`)
-  if (!got.result.pdf) return notify(`The text is the same as at ${label}: there is nothing to mark up.`, 'info')
-  await api.openFile(got.result.pdf)
-  notify(`The changes since ${label} are in ${got.result.pdf}.`, 'info')
+/** Show latexdiff against the current saved manuscript and SI. The backend
+ * renders in a shadow, independently of the normal PDF and HTML previews. */
+export async function diffSince(rev: string, label: string, rebuild = false): Promise<void> {
+  const { info, pdfDiff } = get()
+  if (!info || !rev) return
+  showDock('paper')
+  set({ showPdfDiff: true, changesOpen: false })
+  if (pdfDiff?.status === 'building') return
+  const version = ++comparisonSeq
+  const current = () => comparisonSeq === version && get().info?.repo === info.repo
+  // Pin HEAD so a subsequent commit cannot change the baseline of a rebuild.
+  const head = rev === 'HEAD' ? get().history?.head : null
+  const base = { rev: head?.sha ?? rev, label: head ? `Saved version · ${head.short}` : label, version, stale: false }
+  set({ pdfDiff: { ...base, status: 'building' } })
+  try {
+    if (Object.values(get().conflicts).some(Boolean)) throw new Error('Resolve the files that changed on disk before building the comparison.')
+    if (!(await saveAll())) throw new Error('Some files could not be saved. Save them before trying again.')
+    if (!current()) return
+    // Changes saved while the render runs must still make its result stale.
+    set({ pdfDiff: { ...base, status: 'building' } })
+    const got = await api.versionDiff(base.rev, rebuild)
+    if (!current()) return
+    if (!got.ok) throw new Error(got.message)
+    const pdf = got.result.pdf
+    set({ pdfDiff: { ...base, stale: !!get().pdfDiff?.stale, status: pdf ? 'ready' : 'same', pdf: pdf ?? undefined } })
+  } catch (e) {
+    if (current()) set({ pdfDiff: { ...base, status: 'failed', error: message(e) } })
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -262,20 +288,30 @@ export async function openPicker(): Promise<void> {
   await known()
   if (!get().history?.ok) return notify(get().history?.why ?? 'This paper has no history: it is not a git repository.', 'info')
   set({ picking: { targets: [], loading: true } })
+  const picking = get().picking
+  const targets = await comparisonTargets()
+  if (get().picking === picking) set({ picking: { targets, loading: false } })
+}
+
+/** Both viewers use the same version labels. A turn starts at its before checkpoint. */
+export async function comparisonTargets(includeTurns = false): Promise<CompareTarget[]> {
   const [targets, timeline] = await Promise.all([
     api.backendTry<CompareTarget[]>('versions.targets'),
     api.backendTry<TimelineEntry[]>('versions.timeline', { limit: 40 }),
   ])
-  if (!get().picking) return
+  if (includeTurns && !targets.ok && !timeline.ok) throw new Error(targets.message)
   const list: CompareTarget[] = targets.ok ? [...targets.result] : []
   if (timeline.ok) {
     for (const e of timeline.result) {
+      if (includeTurns && e.kind === 'turn' && e.before && !list.some((t) => t.rev === e.before)) {
+        list.push({ rev: e.before, label: `Before ${when(e.time)} · ${e.title}`, kind: 'turn' })
+      }
       if (e.kind !== 'version') continue
       if (list.some((t) => t.rev === e.rev || (t.rev === 'HEAD' && e.rev === get().history?.head?.sha))) continue
       list.push({ rev: e.rev, label: `${e.title} (${when(e.time)})`, kind: 'other' })
     }
   }
-  set({ picking: { targets: list, loading: false } })
+  return list
 }
 
 export function cancelPicker(): void {

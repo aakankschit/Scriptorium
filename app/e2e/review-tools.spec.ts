@@ -41,6 +41,10 @@ test('import comments from the Docs sent to a coauthor after signing in', async 
     await expect(button).toBeEnabled()
     await shot(running, 'docs-import')
     await button.click()
+    const marker = page.getByRole('button', { name: 'Open comment JS1.01', exact: true })
+    await expect(marker).toHaveAttribute('aria-current', 'true')
+    await expect(page.locator('.margin')).toHaveCount(0)
+    await marker.click()
     await expect(page.locator('.margin .card[data-comment="JS1.01"]')).toContainText('Define ultralarge.')
     await expect(dialog).toHaveCount(0)
   } finally { await quit(running) }
@@ -115,9 +119,9 @@ test('update a shared paper made with an older shipped template', async () => {
   const running = await launch(paper)
   try {
     await expect(running.page.locator('.file-row').first()).toBeVisible()
-    if (process.env.SCRIPTORIUM_PACKAGED_PYTHON) {
-      await expect(running.page.locator('.status-render')).toContainText('Preview rendered', { timeout: 90_000 })
-    }
+    // This template's first render writes example figures into the paper.
+    // Let it finish before taking the snapshot that Apply must match.
+    await expect(running.page.locator('.status-render')).toContainText('Preview rendered', { timeout: 90_000 })
     await menu(running.app, 'update-template')
     const dialog = running.page.getByRole('dialog', { name: 'Update Paper Template' })
     await expect(dialog.getByText('scriptorium.toml', { exact: true })).toBeVisible({ timeout: 60_000 })

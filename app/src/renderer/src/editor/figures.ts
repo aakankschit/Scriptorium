@@ -9,6 +9,7 @@
 
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
+import { parseQmdCodeCells } from '@shared/qmdCells'
 import { figureLines, offered, parseCells } from '../lib/cells'
 import { shortcut } from '../lib/platform'
 import { ranIn } from '../lib/pyenv'
@@ -48,6 +49,7 @@ export interface FigureSource {
   hidden(path: string): boolean
   /** The file has unsaved edits: running a cell will save it first, and the button says so. */
   dirty(): boolean
+  onEdit?(line: number): void
   onRun(label: string): void
   onDismiss(label: string): void
   onToggle(path: string): void
@@ -77,6 +79,20 @@ function button(className: string, text: string, title: string, onClick: () => v
     onClick()
   })
   return node
+}
+
+class EditCellButton extends WidgetType {
+  constructor(private readonly line: number, private readonly source: FigureSource) {
+    super()
+  }
+  eq(other: EditCellButton): boolean {
+    return other.line === this.line && other.source === this.source
+  }
+  toDOM(): HTMLElement {
+    const edit = button('cm-edit-cell', 'Edit', 'Edit this block with the Coding Agent', () => this.source.onEdit?.(this.line))
+    edit.setAttribute('aria-label', `Edit code block at line ${this.line} with the Coding Agent`)
+    return edit
+  }
 }
 
 class RunButton extends WidgetType {
@@ -232,6 +248,12 @@ function build(state: EditorState, source: FigureSource): DecorationSet {
     if (run) {
       const stale = run.source !== cell.source
       marks.push(Decoration.widget({ widget: new RunOutput(cell.label, run, stale, source), block: true, side: 1 }).range(doc.line(cell.end).to))
+    }
+  }
+  // Editing is also available for unlabelled, setup, R and Julia cells.
+  if (source.onEdit) {
+    for (const cell of parseQmdCodeCells(text)) {
+      marks.push(Decoration.widget({ widget: new EditCellButton(cell.start, source), side: 2 }).range(doc.line(cell.start).to))
     }
   }
   const wanted: string[] = []

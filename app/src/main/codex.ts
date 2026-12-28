@@ -21,9 +21,12 @@
 
 import type { ChatAnswer, ChatAsk, ChatMode, ChatModel, ChatPast, ChatPhase, ChatQuestion, EditPreview } from '@shared/types'
 import { version } from '../../package.json'
-import { appPrompt, applyUnifiedDiff, clip, paperFile, preview, readNow, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { assistantEnv } from './env'
+import { applyUnifiedDiff, clip, composePrompt, effectiveMode, paperFile, preview, readNow, readOnlyCommand, withConversation, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
+import { inspectionCommand } from './inspection'
+import { qmdCodeEditAllowed } from '@shared/qmdCells'
+import { QMD_EDIT_DENIAL, qmdBashDumpBlocked } from './qmdScope'
 
 export interface CodexSetup extends ChatSetup {
   /** The command that starts Codex: "codex", unless the author or a test names another. */
@@ -61,7 +64,7 @@ interface CodexModel {
 
 interface FileChange {
   path: string
-  kind: { type: 'add' | 'delete' | 'update' }
+  kind: { type: 'add' | 'delete' | 'update'; move_path?: string | null; movePath?: string | null }
   diff: string
 }
 
@@ -145,6 +148,21 @@ export function patchEdit(cwd: string, change: FileChange): EditPreview | null {
     else (before.push(line.slice(1)), after.push(line.slice(1)))
   }
   return hunks ? preview(cwd, change.path, before.join('\n'), after.join('\n'), change.kind.type === 'add') : null
+}
+
+/** Scope is independent of the size limit on rendered diffs. Validate every
+ * Quarto change before granting a single approval for the whole patch. */
+async function codePatchAllowed(cwd: string, changes: FileChange[]): Promise<boolean> {
+  if (!changes.length) return false
+  for (const { path, kind, diff } of changes) {
+    const destination = kind.movePath ?? kind.move_path
+    if (!/\.qmd$/i.test(path) && !/\.qmd$/i.test(destination ?? '')) continue
+    if (kind.type !== 'update' || destination) return false
+    const now = await readNow(cwd, path)
+    const after = applyUnifiedDiff(now.text, diff)
+    if (!now.exists || after === null || !qmdCodeEditAllowed(now.text, after)) return false
+  }
+  return true
 }
 
 /** A file as one change of a patch would leave it, or null when that cannot be shown. */
@@ -280,14 +298,24 @@ export class CodexSession implements ChatSession {
     }
   }
 
+  private modeNow(): ChatMode {
+    return effectiveMode(this.o.mode(), this.o.agent?.access)
+  }
+
+  private approvalPolicy() {
+    // A code-only role must see the patch before Codex applies it, even in Auto.
+    return this.o.agent?.qmdCodeOnly ? 'untrusted' : codexPolicy(this.modeNow())
+  }
+
   /** The thread is made with the first message, so a chat that was only opened leaves nothing in Codex's history. */
   private async openThread(peer: Peer): Promise<void> {
+    const readOnly = this.o.agent?.access === 'read-only'
     const settings = {
       cwd: this.o.cwd,
-      // what is put to the author goes by the mode; whatever the mode, Codex writes only in the paper's folder
-      approvalPolicy: codexPolicy(this.o.mode()),
-      sandbox: 'workspace-write',
-      developerInstructions: appPrompt(false),
+      // what is put to the author goes by the mode (capped by agent access); read-only agents run in a read-only sandbox
+      approvalPolicy: this.approvalPolicy(),
+      sandbox: readOnly ? 'read-only' : 'workspace-write',
+      developerInstructions: composePrompt(false, this.o.agent),
       ...(this.model ? { model: this.model } : {}),
       ...(this.o.provider ? { modelProvider: this.o.provider } : {}),
       ...(this.o.ephemeral ? { ephemeral: true } : {}),
@@ -309,16 +337,28 @@ export class CodexSession implements ChatSession {
     if (!(await this.ready) || this.ended || !this.peer) return
     this.turnStarted = Date.now()
     try {
-      if (!this.sessionId) await this.openThread(this.peer)
+      if (!this.sessionId) {
+        await this.openThread(this.peer)
+        if (!this.o.resume) text = withConversation(text, this.o.history)
+      }
+      if (this.ended) return
+      if (this.stopping) {
+        this.stopping = false
+        this.o.emit({ type: 'result', ok: false, stopped: true, costUsd: 0, seconds: 0 })
+        this.setPhase('idle')
+        return
+      }
       const answer = await this.peer.request<{ turn: { id: string } }>('turn/start', {
         threadId: this.sessionId,
         input: [{ type: 'text', text, text_elements: [] }],
         // said with every turn: the author may have changed the mode since the last one
-        approvalPolicy: codexPolicy(this.o.mode()),
+        approvalPolicy: this.approvalPolicy(),
         ...(this.model ? { model: this.model } : {}),
         ...(this.effort ? { effort: this.effort } : {}),
       })
+      if (this.ended || this.phase !== 'running') return
       this.turnId = answer.turn.id
+      if (this.stopping) await this.interrupt()
     } catch (e) {
       if (this.ended) return
       // the turn did not begin: the chat is still there for another try
@@ -438,17 +478,29 @@ export class CodexSession implements ChatSession {
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         const command = typeof p.command === 'string' ? p.command : ''
-        if (readOnlyCommand(command)) return { decision: 'accept' }
+        const local = (!p.cwd || p.cwd === this.o.cwd) && !p.reason && !p.additionalPermissions && !p.networkApprovalContext
+        if (this.o.agent?.qmdCodeOnly && qmdBashDumpBlocked(command)) {
+          return { decision: 'decline' }
+        }
+        if (this.o.agent?.access === 'read-only') {
+          return { decision: local && inspectionCommand(this.o.cwd, command) ? 'accept' : 'decline' }
+        }
+        if (local && readOnlyCommand(command)) return { decision: 'accept' }
         const reason = typeof p.reason === 'string' ? p.reason : null
         const answer = await this.put({ kind: 'tool', tool: 'Bash', toolId: itemId, title: null, input: { command, ...(reason ? { description: reason } : {}) }, canAlways: true, edits: [] })
         return { decision: this.decision(answer) }
       }
       case 'item/fileChange/requestApproval': {
+        if (this.o.agent?.access === 'read-only') return { decision: 'decline' }
         const changes = this.patches.get(itemId) ?? []
+        if (this.o.agent?.qmdCodeOnly && !(await codePatchAllowed(this.o.cwd, changes))) {
+          this.o.emit({ type: 'note', text: QMD_EDIT_DENIAL })
+          return { decision: 'decline' }
+        }
         // outside "ask", a patch to the paper's own files needs no say. One that asks for more (a reason given,
         // a folder to be opened up) or touches anything else is put to the author as in "ask".
         const asksMore = (typeof p.reason === 'string' && p.reason.trim() !== '') || (typeof p.grantRoot === 'string' && p.grantRoot !== '')
-        if (this.o.mode() !== 'ask' && changes.length > 0 && !asksMore && changes.every((change) => paperFile(this.o.cwd, change.path))) return { decision: 'accept' }
+        if (this.modeNow() !== 'ask' && changes.length > 0 && !asksMore && changes.every((change) => paperFile(this.o.cwd, change.path))) return { decision: 'accept' }
         const edits = (await Promise.all(changes.map((change) => changePreview(this.o.cwd, change)))).filter((e): e is EditPreview => e !== null)
         const reason = typeof p.reason === 'string' ? p.reason : null
         const input = {

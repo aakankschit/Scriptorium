@@ -45,17 +45,18 @@ async function reload(): Promise<void> {
 }
 
 export function openJournals(): void {
+  if (state()) return
   set({ journals: { list: null, error: null, busy: null, adding: null, acs: null, notes: [], fetchAsk: null, templateAsk: null, sizes: null } })
   void reload()
 }
 
 export function closeJournals(): void {
-  set({ journals: null })
+  if (state()?.busy !== 'batch') set({ journals: null })
 }
 
 /** Open one of the ways of adding a journal (or close it). The ACS way asks achemso for its journals. */
 export function showAdding(way: JournalsState['adding']): void {
-  change({ adding: way, error: null, fetchAsk: null, templateAsk: null })
+  change({ adding: way, notes: [], error: null, fetchAsk: null, templateAsk: null })
   if (way === 'acs' && !state()?.acs) {
     void api.backendTry<AcsList>('journal.acs').then((answer) => {
       if (answer.ok) change({ acs: answer.result })
@@ -112,9 +113,38 @@ export function cancelFetch(): void {
   change({ fetchAsk: null, templateAsk: null })
 }
 
-export async function pickJournalFile(): Promise<void> {
-  const file = await api.pickJournal('file')
-  if (file) await addJournal({ file })
+/** Keep the backend's validation and duplicate checks per file. One bad file does
+ * not roll back successful imports or prevent later selections being checked. */
+export async function importDefinitions(files: string[]): Promise<void> {
+  if (!state() || state()?.busy || !files.length) return
+  const repo = get().info?.repo
+  const notes: string[] = []
+  const errors: string[] = []
+  change({ busy: 'batch', error: null, notes: [] })
+  for (const [index, file] of files.entries()) {
+    if (get().info?.repo !== repo || state()?.busy !== 'batch') return
+    const name = file.split(/[\\/]/).pop() || file
+    change({ notes: [`Importing ${index + 1} of ${files.length} · ${name}`] })
+    try {
+      const answer = await api.backendTry<JournalAdded>('journal.add', { file })
+      if (!answer.ok) {
+        const why = answer.message.replace(/^error:\s*/i, '')
+        errors.push(why.startsWith(name) ? why : `${name} — ${why}`)
+      } else {
+        const { journal, notes: details } = answer.result
+        notes.push(`${name} — added ${journal.short_name ?? journal.name}.`, ...details)
+      }
+    } catch (error) {
+      errors.push(`${name} — ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  if (get().info?.repo !== repo || state()?.busy !== 'batch') return
+  change({ notes: [`Imported ${files.length - errors.length} of ${files.length} formats.`, ...notes], error: errors.join('\n') || null, acs: null, adding: null })
+  try {
+    await Promise.all([reload(), loadFormats()])
+  } finally {
+    change({ busy: null })
+  }
 }
 
 /** Remove one of the author's own journals. As with adding, the format lists follow whether or not the window is still open. */

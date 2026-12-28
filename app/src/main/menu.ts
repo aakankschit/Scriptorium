@@ -48,6 +48,7 @@ export function buildMenuTemplate(options: { newWindow: () => void; dev: boolean
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send('save') },
         { label: 'Save All', accelerator: 'CmdOrCtrl+Alt+S', click: send('save-all') },
         { type: 'separator' },
+        { label: 'Journal Formats…', click: send('journal-formats') },
         { label: 'Export Submission…', accelerator: 'CmdOrCtrl+Shift+E', click: send('export-submission') },
         { type: 'separator' },
         { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: send('close-tab') },

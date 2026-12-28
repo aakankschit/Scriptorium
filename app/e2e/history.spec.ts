@@ -102,7 +102,8 @@ test.describe('History: what a turn changed, and what was changed for each comme
     await page.locator('.turn-card').getByRole('button', { name: 'Review' }).click()
     const back = page.locator('.cm-put-back')
     await expect(back).toHaveText('Put back')
-    await expect(back).toHaveCSS('color', 'rgb(29, 29, 31)') // readable: the merge view's own buttons are white on colour
+    const dark = await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)
+    await expect(back).toHaveCSS('color', dark ? 'rgb(232, 232, 236)' : 'rgb(29, 29, 31)')
     await back.click()
     await expect(page.locator('.cm-deletedChunk')).toHaveCount(0)
     await expect(page.locator('.cm-content')).toContainText('The advantage held on every library in the panel.')

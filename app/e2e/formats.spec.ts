@@ -50,7 +50,7 @@ test.describe('journal formats', () => {
       'This Mac’s LaTeX lacks otherclass.cls, otherfont.sty.',
       'Other Letters is set with a class that is not on this computer yet.',
       ...Array(2).fill('Missing: sn-jnl.cls, sn-basic.bst. Download Springer Nature’s LaTeX template in Journals…'),
-      'Add a journal, or choose this paper’s',
+      'Import or choose a journal format',
     ])
     await expect(items(page).nth(3)).toBeDisabled()
     await expect(items(page).nth(2)).toHaveAttribute('aria-checked', 'true')

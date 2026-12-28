@@ -648,10 +648,107 @@ export const ASSISTANT_IDS: readonly AssistantId[] = ['claude', 'chatgpt', 'gemi
  *
  *  - `ask`: every edit, and every command that is not plainly a read, waits.
  *  - `edits`: edits to the paper's own files are made at once; commands that change something still wait.
- *  - `auto`: the assistant's own program decides what is routine, and asks about the rest. */
+ *  - `auto`: the provider or Scriptorium's inspection policy decides what can proceed automatically. */
 export type ChatMode = 'ask' | 'edits' | 'auto'
 
 export const CHAT_MODES: readonly ChatMode[] = ['ask', 'edits', 'auto']
+
+/** How much a Scriptorium writing agent is allowed to change in the paper:
+ *  - `read-only`: reads and critiques only; edits and mutating commands are blocked across all backends.
+ *  - `propose-only`: every edit waits for the author's Accept/Reject diff, even in `edits` or `auto` mode.
+ *  - `edit`: follows the author's chosen approval mode. */
+export type AgentAccess = 'read-only' | 'propose-only' | 'edit'
+
+export type AgentOrigin = 'shipped' | 'personal' | 'paper'
+
+export interface AgentRuleInfo {
+  key: string
+  name: string
+  description: string
+  banned_phrases: string[]
+  body: string
+  origin: AgentOrigin
+  source: string
+  problem: string | null
+  overrides?: AgentOrigin[]
+}
+
+export interface WorkflowStage {
+  id: string
+  title: string
+  agent?: string
+  prompt: string
+  gate?: 'approve'
+  checks?: string[]
+}
+
+export interface CheckFinding {
+  check: string
+  file: string
+  line: number
+  message: string
+  snippet: string
+  key?: string
+  phrase?: string
+  pattern?: string
+}
+
+export interface CheckReport {
+  files: string[]
+  checks: string[]
+  ok: boolean
+  counts: Record<string, number>
+  findings: CheckFinding[]
+}
+
+export interface AgentInfo {
+  key: string
+  name: string
+  description: string
+  extends: string | null
+  rules: string[]
+  use_paper_style_guide: boolean
+  qmd_code_only: boolean
+  access: AgentAccess
+  context: string[]
+  checks: string[]
+  preferred_assistant: AssistantId | null
+  recommended_effort: string | null
+  workflow: WorkflowStage[] | null
+  body: string
+  origin: AgentOrigin
+  source: string
+  problem: string | null
+  overrides?: AgentOrigin[]
+}
+
+export interface AgentList {
+  agents: AgentInfo[]
+  rules: AgentRuleInfo[]
+  folders: Record<AgentOrigin, string>
+  rules_folders: Record<AgentOrigin, string>
+  paper_agent: string | null
+  style_guide: string | null
+}
+
+export interface CompiledAgent {
+  key: string
+  name: string
+  description: string
+  origin: AgentOrigin
+  source: string
+  access: AgentAccess
+  qmd_code_only: boolean
+  checks: string[]
+  banned_phrases: string[]
+  preferred_assistant: AssistantId | null
+  recommended_effort: string | null
+  instructions: string
+  rules: { key: string; name: string; origin: AgentOrigin; source: string }[]
+  style_guide: string | null
+  warnings: string[]
+  compact: boolean
+}
 
 /** Whether an Anthropic API key is kept on this computer. The key itself never leaves the main process. */
 export interface KeyStatus {
@@ -754,6 +851,8 @@ export type ChatAsk =
       input: Record<string, unknown>
       /** "Allow for the rest of this chat" can be offered. */
       canAlways: boolean
+      /** False when the provider only offers a standing grant. */
+      canOnce?: boolean
       /** The files it would change, each as it is and as it would be. The first is the one shown in the editor. */
       edits: EditPreview[]
     }
@@ -761,6 +860,24 @@ export type ChatAsk =
 
 /** The author's say: go ahead (once, or for the rest of the chat), don't (with why), or the answers to questions. */
 export type ChatAnswer = { allow: 'once' | 'always' } | { deny: string } | { answers: Record<string, string> }
+
+export const CHAT_LIMIT = 4
+export interface DraftChatConfig {
+  id: string
+  repo: string
+  provider: AssistantId
+  agent: string
+  model: string | null
+  effort: string | null
+  mode: ChatMode
+}
+
+export interface DraftFile extends EditPreview {
+  deleted: boolean
+  conflict: boolean
+}
+
+export const REVIEW_LIMIT = 4
 
 export type ChatPhase = 'off' | 'starting' | 'idle' | 'running'
 
@@ -948,7 +1065,8 @@ export interface TimelineEntry {
   time: string
   title: string
   files: string[]
-  // a version
+  // a version. The first parent is null for the root and absent on older backends.
+  parent?: string | null
   short?: string
   author?: string
   tags?: string[]
@@ -1013,6 +1131,10 @@ export interface ChatStatus {
   assistants: AssistantInfo[]
   claudeAuth: ClaudeAuth
   key: KeyStatus
+  /** The active Scriptorium writing agent key (e.g. "general", "drafter", "critic"). */
+  agent?: string
+  /** Access ceiling enforced for the active agent. */
+  agentAccess?: AgentAccess
 }
 
 /** An earlier message of a chat that is being continued. */
@@ -1212,8 +1334,11 @@ export interface Layout {
   marginWidth: number
   /** The assistant's pane, at the window's right edge. */
   chatWidth: number
+  /** Independent width for three or four chats next to the editor. */
+  chatGridWidth?: number
   sidebarOpen: boolean
   dockOpen: boolean
+  /** Show review markers. Opening an individual comment is temporary. */
   marginOpen: boolean
   chatOpen: boolean
   logOpen: boolean
@@ -1222,6 +1347,7 @@ export interface Layout {
 }
 
 export interface PaperMemory {
+  commentFilter?: { round: string | null; status: 'open' | 'all' }
   open: string[]
   active: string | null
   previewDoc: string | null
@@ -1246,15 +1372,19 @@ export interface Settings {
   replyAuto: boolean
   /** Who the author talks to in the window. */
   assistant: AssistantId
+  /** Which Scriptorium writing agent is active ("general", "drafter", "critic", "reviewer", or a custom key). */
+  agent?: string
   /** The model, the effort and the mode chosen for each assistant; null leaves it to the assistant's own default
    * (a file saved before there were modes has none). */
   choices: Record<AssistantId, { model: string | null; effort: string | null; mode?: ChatMode | null }>
   /** How Claude signs in. Null until chosen: the plan if Claude Code is signed in to one, otherwise a saved key. */
   claudeAuth: ClaudeAuth | null
-  /** The last chat about each paper with each assistant, to go back to. */
+  /** The last chat about each paper with each assistant, to go back to (legacy / general agent). */
   chats: Record<string, Partial<Record<AssistantId, { sessionId: string; at: string }>>>
   /** By paper folder: post my status changes to GitHub without asking ("Do this from now on for this paper"). */
   githubPost: Record<string, boolean>
+  /** The last chat about each paper keyed by "<assistant>:<agent>" so switching agents keeps each thread. */
+  agentChats?: Record<string, Record<string, { sessionId: string; at: string }>>
 }
 
 export interface InitialState {
@@ -1295,6 +1425,7 @@ export type MenuAction =
   | 'render-pdf'
   | 'run-cell'
   | 'new-paper'
+  | 'journal-formats'
   | 'export-submission'
   | 'show-python'
   | 'show-checks'

@@ -177,6 +177,8 @@ test('packaged Scriptorium.exe opens a paper, renders HTML & PDF via real Quarto
     const choices = page.getByRole('dialog', { name: 'Assistant, model and effort' }).getByRole('radiogroup', { name: 'Assistant', exact: true })
     await expect(choices).toContainText('On this PC')
     await expect(choices).not.toContainText('On this Mac')
+    await page.keyboard.press('Escape')
+    await expect(assistant.locator('.agent-picker-button')).toContainText('General Assistant')
     await saveShot(app, '04-assistant-win')
   })
 })

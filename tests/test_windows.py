@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from scriptorium import _fs, config, doctor, gdocs, pyenv, texdiff, versions
+from scriptorium import _fs, agents, checks, config, doctor, gdocs, pyenv, texdiff, versions
 from scriptorium._fs import rel_posix, unlink_or_rmtree
 
 
@@ -249,3 +249,39 @@ def test_which_keeps_the_case_of_the_directory_entry(tmp_path, monkeypatch, comm
 
     monkeypatch.setattr(pyenv.shutil, "which", which)
     assert pyenv._which(command, path=str(bin_dir)) == str(program)
+
+
+def test_windows_agents_and_checks_appdata_and_crlf(tmp_path, monkeypatch):
+    windows_platform(monkeypatch, config)
+    monkeypatch.delenv("SCRIPTORIUM_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    assert config.personal_agents_dir() == tmp_path / "Roaming" / "scriptorium" / "agents"
+    assert config.personal_rules_dir() == tmp_path / "Roaming" / "scriptorium" / "rules"
+
+    # Personal custom agent and ruleset written with Windows CRLF line endings
+    config.personal_rules_dir().mkdir(parents=True)
+    (config.personal_rules_dir() / "win-rule.md").write_bytes(
+        b"---\r\nname: Windows Rule\r\nbanned_phrases:\r\n  - delve\r\n---\r\n\r\nKeep it concise.\r\n"
+    )
+    config.personal_agents_dir().mkdir(parents=True)
+    (config.personal_agents_dir() / "win-agent.md").write_bytes(
+        b"---\r\nname: Windows Agent\r\naccess: read-only\r\nrules:\r\n  - win-rule\r\nchecks:\r\n  - ai_tells\r\n  - one_sentence_per_line\r\n---\r\n\r\nAudit only.\r\n"
+    )
+
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    (paper / "scriptorium.toml").write_text('root = "manuscript.qmd"\n', encoding="utf-8")
+    (paper / "manuscript.qmd").write_bytes(b"---\r\ntitle: Win\r\n---\r\n\r\n{{< include sections/_intro.qmd >}}\r\n")
+    (paper / "sections" / "_intro.qmd").write_bytes(
+        b"First sentence. Second sentence.\r\nWe delve into catalysis.\r\n"
+    )
+
+    compiled = agents.compile_agent("win-agent", paper)
+    assert compiled["access"] == "read-only"
+    assert "Keep it concise." in compiled["instructions"]
+
+    report = checks.run_checks(agent="win-agent", start=paper)
+    assert report["ok"] is False
+    assert report["counts"] == {"ai_tells": 1, "one_sentence_per_line": 1}
+    assert all(f["file"] == "sections/_intro.qmd" for f in report["findings"])

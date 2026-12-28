@@ -31,6 +31,7 @@ Paper setup
 
 Figures
   fig list QMD         list a file's code cells
+  fig show QMD [LABEL] print only a file's code cells with line numbers (no prose)
   fig run QMD LABEL    run one figure cell and write a preview PNG (about a second)
   fig diff OLD NEW     does a ported figure reproduce the original?
   fig check            after a render: references, images, renumbering, sizes
@@ -76,6 +77,16 @@ References
   refs refresh         bring the paper's .bib up to date with Zotero (nothing is deleted)
   refs link --library L [--collection C] | --none
                        the library searched first, and a collection refresh adds
+
+Writing agents
+  agent                list all writing agents and rulesets (built-in, personal, paper)
+  agent rules          list reusable scientific writing rulesets
+  agent show KEY       inspect one agent's resolved settings and instructions
+  agent prompt KEY     print the compiled standing prompt for this paper (--compact for local models)
+  agent new KEY        create a custom agent (--from OTHER, --scope personal|paper)
+  agent remove KEY     remove a personal or per-paper agent
+  agent validate       validate every agent and ruleset file
+  check [FILE...]      run deterministic writing checks (citations, one-sentence-per-line, AI tells, TODOs)
 
 Review rounds
   intake PDF --from JS number, crop and anchor a coauthor's annotated PDF
@@ -237,9 +248,10 @@ def _env(argv: list[str]) -> int:
 
 
 FIG_USAGE = """\
-usage: scriptorium fig <list|run|diff|check> ...
+usage: scriptorium fig <list|show|run|diff|check> ...
 
   fig list QMD                    list a file's code cells
+  fig show QMD [LABEL]            print only the code cells of QMD with line numbers (omitting prose)
   fig run QMD LABEL [--dpi N]     run one figure cell, write .scriptorium/preview/LABEL.png
   fig diff OLD NEW [--out PNG]    compare a figure with the one it should reproduce
   fig check [--pdf] [--tex]       check a rendered manuscript's figures
@@ -254,6 +266,9 @@ def _fig(argv: list[str]) -> int:
     if sub == "list":
         from . import run_cell
         return run_cell.main([*rest, "--list"], prog="scriptorium fig list")
+    if sub == "show":
+        from . import run_cell
+        return run_cell.show_main(rest, prog="scriptorium fig show")
     if sub == "run":
         from . import run_cell
         return run_cell.main(rest, prog="scriptorium fig run")
@@ -270,6 +285,16 @@ def _fig(argv: list[str]) -> int:
 def _refs(argv: list[str]) -> int:
     from . import refs
     return refs.main(argv, prog="scriptorium refs")
+
+
+def _agent(argv: list[str]) -> int:
+    from . import agents
+    return agents.main(argv, prog="scriptorium agent")
+
+
+def _check(argv: list[str]) -> int:
+    from . import checks
+    return checks.main(argv, prog="scriptorium check")
 
 
 def _serve(argv: list[str]) -> int:
@@ -295,6 +320,8 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "template": _formats("template"),
     "journal": _journal,
     "refs": _refs,
+    "agent": _agent,
+    "check": _check,
     "intake": _review("intake"),
     "locate": _review("locate"),
     "diff": _review("diff"),

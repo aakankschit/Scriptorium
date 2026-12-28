@@ -42,6 +42,8 @@ const tell = (method, params) => out({ method, params })
 
 async function turn(turnId, text, given) {
   const said = text.replace(/\n\n<scriptorium-context>[\s\S]*$/, '')
+  // Keep a parallel review in progress until the test stops its process.
+  if (said === 'Review the discussion in depth') return
   const items = [{ type: 'userMessage', id: 'u' + turnId, content: [{ type: 'text', text }] }]
   const say = async (words) => {
     const id = 'm' + ++seq
@@ -87,7 +89,7 @@ const answers = {
     threadId = 'thread' + Date.now().toString(36)
     cwd = p.cwd
     policy = p.approvalPolicy ?? policy
-    note('codex-started.json', { cwd: p.cwd, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, model: p.model ?? null, provider: p.modelProvider ?? null, told: typeof p.developerInstructions === 'string' && p.developerInstructions.includes('scriptorium-context') })
+    note('codex-started.json', { cwd: p.cwd, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, model: p.model ?? null, provider: p.modelProvider ?? null, told: typeof p.developerInstructions === 'string' && p.developerInstructions.includes('scriptorium-context'), developerInstructions: p.developerInstructions ?? '' })
     return { thread: { id: threadId }, model: p.model ?? 'gpt-sol' }
   },
   'thread/resume': (p) => ((threadId = p.threadId), (cwd = p.cwd), { thread: { id: threadId }, model: p.model ?? 'gpt-sol' }),

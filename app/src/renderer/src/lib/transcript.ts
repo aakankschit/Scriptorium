@@ -3,31 +3,11 @@
  * into it one at a time. */
 
 import { commentLabel } from './issues'
-import type { ChatAsk, ChatEvent, ChatPast, ChatPhase, EditPreview, TurnDone } from '@shared/types'
-
-export type ChatItem =
-  | { kind: 'user'; id: string; text: string; context: string | null; waiting: boolean }
-  | { kind: 'assistant'; id: string; text: string; streaming: boolean }
-  /** `edits`: what an edit changed, as its own call says it, shown when it was made without the author being asked. */
-  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; state: 'running' | 'done' | 'failed'; result: string | null; edits?: EditPreview[] }
-  | { kind: 'ask'; id: string; ask: ChatAsk; state: 'waiting' | 'allowed' | 'denied' | 'answered' | 'withdrawn'; said: string | null }
-  | { kind: 'note'; id: string; tone: 'info' | 'error'; text: string }
-  /** What a turn changed in the paper's files, to look at or take back. `undone` names the files put back. */
-  | { kind: 'turn'; id: string; turn: TurnDone; undone: string[] | null }
-
-export interface ChatState {
-  phase: ChatPhase
-  items: ChatItem[]
-  /** What the chat has cost so far, as Claude Code estimates it. */
-  costUsd: number
-  /** What the last turn added to that. */
-  turnUsd: number | null
-  sessionId: string | null
-  model: string | null
-  skills: string[]
-  plugins: string[]
-  seq: number
-}
+import type { ChatEvent, ChatPast, EditPreview } from '@shared/types'
+import type { ChatItem, ChatState } from '@shared/chatWorkspace'
+import type { QmdCellSpan } from '@shared/qmdCells'
+import type { ActiveCodeCell } from './qmdCells'
+export type { ChatItem, ChatState } from '@shared/chatWorkspace'
 
 export const EMPTY_CHAT: ChatState = {
   phase: 'off',
@@ -190,31 +170,61 @@ export function appliedEdits(state: ChatState, item: Extract<ChatItem, { kind: '
 /** One list for "none", so that whoever watches for a change sees none. */
 const NO_EDITS: EditPreview[] = []
 
-/** What the author has in front of them, for Claude to read "this" and "here" by. */
+/** What the author has in front of them, for the assistant to read "this" and "here" by. */
 export interface ChatContext {
   file: string | null
   line: number | null
   selection: string | null
   comment: string | null
+  range?: { fromLine: number; fromColumn: number; toLine: number; toColumn: number }
+  cells?: QmdCellSpan[]
+  codeOnly?: boolean
+  /** Active executable code block when the cursor is inside a `.qmd` cell or figure div. */
+  cell?: ActiveCodeCell | null
+  /** File-level setup cell (e.g. `from figlib import ...`) when distinct from `cell`. */
+  setupCell?: ActiveCodeCell | null
 }
 
 /** The context as the chip beside the message box says it. */
 export function contextLabel(c: ChatContext): string | null {
   const parts: string[] = []
-  if (c.file) parts.push(c.file.slice(c.file.lastIndexOf('/') + 1) + (c.line ? ':' + c.line : ''))
-  if (c.selection) parts.push('selection')
+  if (c.file) {
+    const base = c.file.slice(c.file.lastIndexOf('/') + 1) + (c.line ? ':' + c.line : '')
+    const tag = c.cell ? ` (${c.cell.label ?? `${c.cell.lang} cell`})` : ''
+    parts.push(base + tag)
+  }
+  if (c.selection) parts.push(c.range ? `selection L${c.range.fromLine}${c.range.toLine === c.range.fromLine ? '' : '–' + c.range.toLine}` : 'selection')
   if (c.comment) parts.push(commentLabel(c.comment))
   return parts.length ? parts.join(' · ') : null
 }
 
-/** A message with the context under it, in the block the system prompt tells Claude about. */
+/** A message with the context under it, in the block the system prompt tells the assistant about. */
 export function withContext(text: string, c: ChatContext | null): string {
   if (!c || !contextLabel(c)) return text
   const lines: string[] = []
   if (c.file) lines.push('file: ' + c.file)
   if (c.line) lines.push('line: ' + c.line)
+  if (c.selection && c.range) {
+    const { fromLine, fromColumn, toLine, toColumn } = c.range
+    lines.push(`selection_range: ${fromLine}:${fromColumn}–${toLine}:${toColumn} (1-based, end exclusive)`)
+  }
   if (c.selection) lines.push('selection: ' + JSON.stringify(c.selection.length > 2000 ? c.selection.slice(0, 2000) + '…' : c.selection))
   if (c.comment) lines.push('comment: ' + c.comment)
+  if (c.codeOnly && !c.cell && c.cells?.length) {
+    lines.push('Available code blocks (no active block):')
+    for (const cell of c.cells.slice(0, 40)) {
+      lines.push(`- ${cell.label ?? '(unlabelled)'} [${cell.lang}] lines ${cell.start}-${cell.end}`)
+    }
+    if (c.cells.length > 40) lines.push(`…and ${c.cells.length - 40} more`)
+  }
+  if (c.setupCell) {
+    lines.push(`setup_cell: lines ${c.setupCell.startLine}-${c.setupCell.endLine} [${c.setupCell.lang}]`)
+    lines.push('<setup_cell>\n' + c.setupCell.numbered + '\n</setup_cell>')
+  }
+  if (c.cell) {
+    lines.push(`code_cell: ${c.cell.label ?? '(unlabelled)'} [${c.cell.lang}] lines ${c.cell.startLine}-${c.cell.endLine}`)
+    lines.push('<code_cell>\n' + c.cell.numbered + '\n</code_cell>')
+  }
   return `${text}\n\n<scriptorium-context>\n${lines.join('\n')}\n</scriptorium-context>`
 }
 

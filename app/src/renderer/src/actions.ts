@@ -2,17 +2,19 @@
  * components call these; the state they change is in the store. */
 
 import { renderKey, type FileChange, type Layout, type MenuAction, type PaperInfo, type RenderFormat } from '@shared/types'
-import { listenToChat, loadChat, newChat, showChat, toggleChat } from './chat'
+import { listenToChat, loadAgents, newChat, showChat, toggleChat } from './chat'
+import { restoreWorkspace } from './chatWorkspace'
 import { editor } from './editor/controller'
 import { refreshThumbs, resetFigures, runCellAtCursor } from './figures'
 import { listenToExport, loadFormats, openExport } from './formats'
 import { commentOnSelection, listenToGitHub, loadDrafts, openSubmit, resetIssues, syncIssues } from './issues'
+import { openJournals } from './journals'
 import { listenToNewPaper, openNewPaper } from './newPaper'
 import { checkPaperSoon, environmentDescribed, loadEnvironment, lookOnReturn, openChecks, openPython } from './python'
 import { buildDiff, resetReply, showReply, updateNow } from './reply'
 import { listenToReferences, openCitePalette, openReferences, refreshFromZotero, reloadRefsSoon, resetReferences } from './references'
-import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate } from './reviews'
-import { allFiles, DEFAULT_LAYOUT, documentOf, get, hasReplyRounds, previewJob, set } from './store'
+import { isLedgerFile, loadReviews, locateComments, reloadReviewsSoon, scheduleRelocate, toggleComments } from './reviews'
+import { allFiles, chatsCoverPaper, DEFAULT_LAYOUT, dockVisible, documentOf, get, hasReplyRounds, multiChatGrid, previewJob, set } from './store'
 import { unwrapped } from './lib/errors'
 
 const api = window.api
@@ -174,14 +176,17 @@ export async function openPaper(folder: string): Promise<void> {
       comments: [],
       places: {},
       selectedComment: null,
-      commentFilter: { round: null, status: 'open' },
+      commentReveal: false,
+      responseDrafts: reopening ? previous.responseDrafts : {},
+      commentFilter: memory?.commentFilter ?? { round: null, status: 'open' },
     })
     resetIssues()
     resetReply()
     resetReferences()
     loadEnvironment(info)
     void loadFormats()
-    void loadChat()
+    restoreWorkspace(opened.workspace, opened.assist, opened.chatProblem)
+    void loadAgents()
     reportDirty()
     void loadReviews()
     void loadDrafts()
@@ -233,7 +238,11 @@ export async function openFile(path: string, line?: number, show = true): Promis
     editor.load(path, text)
     compareOpened(path)
   }
-  set((s) => ({ tabs: s.tabs.includes(path) ? s.tabs : [...s.tabs, path], active: show ? path : s.active }))
+  set((s) => ({
+    tabs: s.tabs.includes(path) ? s.tabs : [...s.tabs, path],
+    active: show ? path : s.active,
+    commentReveal: s.commentReveal && (!show || s.active === path),
+  }))
   if (show) {
     editor.show(path)
     if (line) editor.goto(line)
@@ -253,7 +262,7 @@ export function closeFile(path: string): void {
     const { [path]: _d, ...dirty } = s.dirty
     const { [path]: _c, ...conflicts } = s.conflicts
     const { [path]: _t, ...drafts } = s.drafts
-    return { tabs: left, active: next, dirty, conflicts, drafts, cursor: next ? s.cursor : null }
+    return { tabs: left, active: next, commentReveal: s.commentReveal && active === next, dirty, conflicts, drafts, cursor: next ? s.cursor : null }
   })
   if (next) editor.show(next)
   reportDirty()
@@ -320,6 +329,7 @@ async function onChanges(changes: FileChange[]): Promise<void> {
     const tracked = change.path in get().texts || editor.has(change.path)
     if (!tracked) continue
     if (!change.exists) {
+      changed.push(change.path)
       set((s) => {
         const { [change.path]: _gone, ...texts } = s.texts
         return { texts }
@@ -388,6 +398,7 @@ function sourcesChanged(paths: string[]): void {
   scheduleRelocate(0)
   refreshHistorySoon()
   checkPaperSoon() // what doctor says of the paper may have changed with it
+  if (get().pdfDiff) set((s) => ({ pdfDiff: s.pdfDiff && { ...s.pdfDiff, stale: true } }))
   if (!docs.size) return
   set((s) => ({ savedAt: { ...s.savedAt, ...Object.fromEntries([...docs].map((d) => [d, now])) } }))
   if (previewDoc && docs.has(previewDoc)) requestRender('html')
@@ -407,13 +418,29 @@ export function setPreviewDoc(doc: string): void {
   remember()
 }
 
-export function setPreviewFormat(format: RenderFormat): void {
-  set({ previewFormat: format })
+export function setPreviewFormat(format: RenderFormat | 'changes'): void {
+  if (format === 'changes') set({ showPdfDiff: true })
+  else set({ previewFormat: format, showPdfDiff: false })
 }
 
 // ---------------------------------------------------------------------------
 // Layout and memory
 // ---------------------------------------------------------------------------
+
+/** Make room for the paper or reply without closing any conversation. */
+export function showDock(tab?: Layout['dockTab']): void {
+  const s = get()
+  if (multiChatGrid(s)) set({ chatView: 'paper' })
+  if (chatsCoverPaper(s)) set({ expandPair: false })
+  if (!s.layout.dockOpen || (tab && tab !== s.layout.dockTab)) {
+    setLayout({ dockOpen: true, dockTab: tab ?? s.layout.dockTab })
+  }
+}
+
+export function toggleDock(): void {
+  if (dockVisible(get())) setLayout({ dockOpen: false })
+  else showDock()
+}
 
 export function setLayout(change: Partial<Layout>, persist = true): void {
   set((s) => ({ layout: { ...s.layout, ...change } }))
@@ -423,13 +450,16 @@ export function setLayout(change: Partial<Layout>, persist = true): void {
 /** Remember which files were open in this paper, for next time. */
 function remember(): void {
   clearTimeout(rememberTimer)
-  rememberTimer = setTimeout(() => {
-    const { info, tabs, active, previewDoc, settings } = get()
-    if (!info || !settings) return
-    const papers = { ...settings.papers, [info.repo]: { open: tabs, active, previewDoc, pdfStyle: get().pdfStyle } }
-    set({ settings: { ...settings, papers } })
-    void api.updateSettings({ papers })
-  }, 500)
+  rememberTimer = setTimeout(rememberPaper, 500)
+}
+
+export function rememberPaper(): void {
+  clearTimeout(rememberTimer)
+  const { info, tabs, active, previewDoc, settings, commentFilter, pdfStyle } = get()
+  if (!info || !settings) return
+  const papers = { ...settings.papers, [info.repo]: { open: tabs, active, previewDoc, pdfStyle, commentFilter } }
+  set({ settings: { ...settings, papers } })
+  void api.updateSettings({ papers })
 }
 
 // ---------------------------------------------------------------------------
@@ -476,10 +506,10 @@ async function onMenu(action: MenuAction): Promise<void> {
       setLayout({ sidebarOpen: !layout.sidebarOpen })
       break
     case 'toggle-dock':
-      setLayout({ dockOpen: !layout.dockOpen })
+      toggleDock()
       break
     case 'toggle-margin':
-      setLayout({ marginOpen: !layout.marginOpen })
+      toggleComments()
       break
     case 'toggle-log':
       setLayout({ logOpen: !layout.logOpen })
@@ -542,6 +572,7 @@ async function onMenu(action: MenuAction): Promise<void> {
     case 'render-html':
       await saveAll()
       setPreviewFormat('html')
+      showDock('paper')
       requestRender('html')
       break
     case 'render-pdf':
@@ -549,6 +580,9 @@ async function onMenu(action: MenuAction): Promise<void> {
       break
     case 'run-cell':
       if (phase === 'ready') await runCellAtCursor()
+      break
+    case 'journal-formats':
+      if (phase === 'ready' && !get().journals) openJournals()
       break
     case 'export-submission':
       if (phase === 'ready') await openExport()
@@ -589,7 +623,7 @@ async function onMenu(action: MenuAction): Promise<void> {
 export async function renderPdf(): Promise<void> {
   await saveAll()
   setPreviewFormat('pdf')
-  if (!get().layout.dockOpen) setLayout({ dockOpen: true })
+  showDock('paper')
   requestRender('pdf')
 }
 

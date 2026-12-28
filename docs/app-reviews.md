@@ -4,9 +4,15 @@ When a paper has review rounds, the desktop app shows comments beside the text a
 
 ## Review comments
 
-A paper with review rounds gets a comments column beside the editor. Each comment of the open file sits level with the sentence it is about, which the editor marks.
+The **Comments** button in the title bar shows how many comments are open across the paper. The count in the panel shows how many comments match the filters in the current file.
 
-Click a card to open it and see:
+Comments start minimized in a narrow strip beside the editor, even if you left a thread open when you quit. Click a speech bubble beside a sentence or a comment in the sidebar’s **Reviews** list to open its thread. A numbered bubble groups nearby comments. Moving the cursor onto a marked line highlights its bubble and keeps the panel minimized.
+
+Use **Minimize comments** or the × on the open card to return to the strip. Switching files also puts the panel away. In a narrow window, a thread temporarily covers the adjacent panes. Choosing **Ask** brings the chat back into view.
+
+Click **Comments** in the title bar to hide the strip and the marks. Click it again to show the markers. **View › Toggle Comments** (⌥⌘C on Mac or Ctrl+Alt+C on Windows) does the same.
+
+An open card shows the following details.
 
 - the reviewer's mark on the page (click to enlarge)
 - the reviewer's words and your response
@@ -22,11 +28,11 @@ Scriptorium inspects annotations and any `scriptorium send` build stamp first, c
 
 - Cards follow their sentences as you type, before you save. A comment whose sentence is no longer anywhere is listed under **Removed text**, not beside the wrong line.
 - The sidebar's **Reviews** section lists the rounds with their open counts, and the comments in document order. Click a round to show only that round.
-- **Open** and **All** at the top of the column choose whether closed comments show.
+- The filter button at the top of the strip switches between open comments and all comments. The expanded panel has the same **Open** and **All** choices. Scriptorium remembers the filters for each paper and the panel width for the window.
 
 ### How the ledger is updated
 
-A status or response is written to the round's `comments.json` straight away, as `scriptorium ledger set` does, and `comments.md` is regenerated.
+Changing a status or leaving a response box saves the change to the round’s `comments.json` and regenerates `comments.md`. Press Escape while typing to discard the current edit. The comment card and the **Reply** tab share the same draft, so resizing the window or minimizing the panel keeps your work.
 
 Nothing else writes to the ledger except **Review › Record Where Comments Are Now** (what `scriptorium locate --all` does). A ledger changed by another program is read again automatically.
 

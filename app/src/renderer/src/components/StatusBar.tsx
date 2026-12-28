@@ -6,7 +6,9 @@ import { renderKey, type RenderFormat } from '@shared/types'
 import { openJournals } from '../journals'
 import { missingWords } from '../lib/formats'
 import { setLayout } from '../actions'
+import { live, showRuns } from '../reviewRuns'
 import { showChat } from '../chat'
+import { focusChat } from '../draftChats'
 import { currentAssistant } from '../lib/assistants'
 import { backendVersionMismatch } from '../lib/backend'
 import { money } from '../lib/transcript'
@@ -36,6 +38,13 @@ function RenderStatus() {
     return job ? s.renders[renderKey(job)] : undefined
   })
   const logOpen = useStore((s) => s.layout.logOpen)
+  const comparison = useStore((s) => s.showPdfDiff && s.layout.dockTab === 'paper' ? s.pdfDiff?.status ?? 'idle' : null)
+  if (comparison) {
+    const titles = { idle: 'PDF changes', building: 'Building PDF diff…', ready: 'PDF diff ready', same: 'No text changes', failed: 'PDF diff failed' }
+    return <span className="status-item status-render" data-status={comparison === 'building' ? 'rendering' : comparison}>
+      <span className="status-dot" />{titles[comparison]}
+    </span>
+  }
   const what = format === 'html' ? 'Preview' : 'PDF'
   const status = state?.status ?? 'idle'
   const text =
@@ -136,6 +145,24 @@ function ChatStatusItem() {
   const started = useStore((s) => s.chat.items.length > 0)
   const who = useStore((s) => currentAssistant(s.assist)?.name ?? 'Claude')
   const priced = useStore((s) => s.assist?.current === 'claude' && s.assist.claudeAuth === 'key')
+  const running = useStore((s) => s.reviewRuns.filter(live).length)
+  const unread = useStore((s) => s.reviewRuns.filter((r) => r.unread).length)
+  const pending = useStore((s) => s.draftChats.filter((r) => r.chat.items.some((i) => i.kind === 'ask' && i.state === 'waiting')).length)
+  const working = useStore((s) => s.draftChats.filter((r) => r.busy).length)
+  const replies = useStore((s) => s.draftChats.filter((r) => r.unread).length)
+  if (!asking && (pending || working || replies)) return (
+    <button className="status-item status-claude" data-tone={pending || replies ? 'asking' : 'busy'} onClick={() => focusChat('all')}>
+      <span className="status-dot" />
+      {pending ? `${pending} ${pending === 1 ? 'chat needs' : 'chats need'} input` :
+        replies ? `${replies} unread ${replies === 1 ? 'chat' : 'chats'}` :
+          `${working} ${working === 1 ? 'chat' : 'chats'} working`}
+    </button>
+  )
+  if (!asking && (running || unread)) return (
+    <button className="status-item status-claude" data-tone={running ? 'busy' : 'asking'} onClick={showRuns}>
+      <span className="status-dot" />{running ? `${running} reviewing` : `${unread} unread ${unread === 1 ? 'review' : 'reviews'}`}
+    </button>
+  )
   if (!started) return null
   const text = asking ? `${who} is waiting for your say` : phase === 'running' || phase === 'starting' ? `${who} is at work…` : priced ? `${who} · ${money(cost)}` : who
   return (
@@ -168,9 +195,10 @@ export function StatusBar() {
         {progress && <span className="status-item status-notice" role="status">{progress}</span>}
         <JournalTemplateStatus />
         {notice && (
-          <span className="status-item status-notice" data-tone={tone} role={tone === 'error' ? 'alert' : 'status'}>
-            {notice}
-          </span>
+          <div className="status-notice feedback" data-tone={tone}>
+            <span role={tone === 'error' ? 'alert' : 'status'}>{notice}</span>
+            <button className="icon-button" aria-label="Dismiss notification" onClick={() => set({ notice: null })}><CloseIcon /></button>
+          </div>
         )}
         <span className="spacer" />
         <HistoryStatusItem />

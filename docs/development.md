@@ -32,6 +32,7 @@ The desktop app's build steps, tests, and layout are below ([Build and run](#bui
 
 3. Wait for the **Release** workflow (`.github/workflows/release.yml`) to finish. It builds both the macOS `.dmg` and the Windows NSIS installer, verifies the Windows installer on `windows-latest`, and creates a draft GitHub release containing both installers and `SHA256SUMS.txt`.
 4. Review the draft release on GitHub and publish it. The draft is not visible at `/releases/latest` until it is published.
+5. In the [README](../README.md), update the displayed version, installer sizes and the `[mac]`, `[win]` and `[sums]` links to the published assets. Check that each button downloads the right installer and that the checksums match the release. Update the availability notes in the README and guides for any features that have shipped.
 
 To build and verify both installers without creating a release, run the **CI** workflow manually from the Actions tab or with:
 
@@ -43,9 +44,16 @@ Download the artifacts with `gh run download <run-id> -n installer-windows` or `
 
 ## Build and run
 
-Use Node.js 22 for a release build. The packaging commands fetch the pinned native toolchain. [Installing](install.md)
+To try [custom agents](custom-agents.md) before the next release, use Git and Node.js 22 on the platform you want to build for. On Windows, make sure `7z` is on your PATH. The packaging commands fetch the bundled tools.
 
-Install the app dependencies from the repository root.
+For a fresh checkout, clone the full repository so the build can package the paper templates from earlier releases.
+
+```sh
+git clone https://github.com/aakankschit/Scriptorium.git
+cd Scriptorium
+```
+
+From the repository root, install the app dependencies, then choose the unpacked app or installer command for your platform.
 
 ```sh
 cd app
@@ -110,6 +118,20 @@ $env:SCRIPTORIUM_PACKAGED = "$PWD\dist\next\win-unpacked\Scriptorium.exe"
 npx playwright test
 Remove-Item Env:SCRIPTORIUM_PACKAGED
 ```
+
+### Workspace usability checks
+
+From `app/`, run `npm run build && npx playwright test workspace.spec.ts parallel.spec.ts resume-chats.spec.ts chat-window.spec.ts modes.spec.ts reviews.spec.ts comment-rail.spec.ts` for the automated checks. For a usability session, use a disposable paper and repeat at a narrow window width in dark mode. Record time to completion, wrong selections, and anything the reader could only find with a hint.
+
+- Ask a reader to locate a named submission with at least 80 newer entries, identify a specific change in it, then show how the current draft differs. Watch which comparison they choose first.
+- Open an annotated file, place the cursor on a marked line, and resize the window. Check that only the marker is highlighted. Open the thread from that marker, quit with it open, and confirm the file returns with the comments minimized.
+- Enter a response, minimize the comments panel, then insert a paragraph above the marked sentence. Reopen the comment from its marker. Repeat at 880 × 560, with two comments on the same sentence and a pending assistant approval. Check the response, its position and the approval after each change.
+- Leave an edit awaiting approval and a message half written. Start two reviews, stop just one, then return to the draft. Check whether the reader can identify which run finished and whether the original approval is still waiting.
+- Start four chats using the button and the Assistant menu. Leave two messages unsent, focus a chat, then return to the grid. Check that all prompts, answers and selected agents stayed with their chats.
+- Quit with all four chats open. Reopen the paper with the same app profile, send a distinct follow-up in each tile and verify that each picks up only its own conversation. Repeat with an unanswered approval, a queued message and a private edit. Check that nothing runs on startup and that an outside edit made while closed blocks the conflicting proposal.
+- Propose different replacements for the same sentence in two private chats. Accept both private edits, apply one to the paper, then check that the other is blocked and still available to copy. Undo the first change. Repeat with an outside edit between review and application.
+- In two Gemini chats, choose **Auto** and **Ask first** respectively. Repeat file reads, searches and inspection commands. Confirm that Auto lets them finish without prompting and still asks about an edit and a command with output redirection. Stop one chat while the others are working.
+- Offer two valid journal definitions, a broken one and one to skip. Ask which are usable, which file needs repair and which format the paper will export with. Verify that importing left the paper's settings alone.
 
 ### Stand-ins and isolation
 

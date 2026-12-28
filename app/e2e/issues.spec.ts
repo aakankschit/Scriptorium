@@ -105,7 +105,7 @@ test.describe('comments as GitHub issues', () => {
 
   /** The card's close button and everything in it are visible and inside the card's edges. */
   async function expectInside(c: Locator): Promise<void> {
-    await expect(c.getByRole('button', { name: 'Collapse' })).toBeVisible()
+    await expect(c.getByRole('button', { name: 'Close comment' })).toBeVisible()
     const stray = await c.evaluate((card) => {
       const edge = card.getBoundingClientRect()
       return [...card.querySelectorAll<HTMLElement>('*')]
@@ -122,13 +122,13 @@ test.describe('comments as GitHub issues', () => {
 
   /** Make the comments margin as narrow as it goes. */
   async function narrowMargin(): Promise<void> {
-    const splitter = page.locator('.pane:has(.margin)').locator('xpath=preceding-sibling::*[@role="separator"][1]')
+    const splitter = page.locator('.comment-slot:has(.margin)').locator('xpath=preceding-sibling::*[@role="separator"][1]')
     const box = (await splitter.boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + 200)
     await page.mouse.down()
     await page.mouse.move(box.x + 400, box.y + 200, { steps: 8 })
     await page.mouse.up()
-    await expect.poll(() => page.locator('.pane:has(.margin)').evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(225)
+    await expect.poll(() => page.locator('.comment-slot:has(.margin)').evaluate((el) => el.getBoundingClientRect().width)).toBe(240)
   }
 
   /** Select the first `chars` characters of the line that holds `text`. */
@@ -770,5 +770,26 @@ test.describe('comments as GitHub issues', () => {
     await select('Thompson sampling', 17)
     await comment('For Jane.', { assign: 'jdoe' })
     await expect(draftCards().first()).toContainText('For Jane Doe')
+  })
+
+  test('an unsent GitHub comment survives minimizing and restoring the drawer without a review round', async () => {
+    await open(seedRepo())
+    await openFile('_introduction.qmd')
+    await select('Thompson sampling', 17)
+    await page.getByRole('button', { name: 'Comment on the selection' }).click()
+    const composer = page.locator('.card.composer')
+    const draft = composer.getByRole('textbox', { name: 'Comment', exact: true })
+    await draft.fill('Explain the sampling method.')
+    await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(980, 720))
+    const restore = page.getByRole('button', { name: 'Show draft comments' })
+    await restore.click()
+    await expect(page.locator('.margin-drawer')).toBeVisible()
+    await expect(draft).toHaveValue('Explain the sampling method.')
+    await page.getByRole('button', { name: 'Minimize comments' }).click()
+    await expect(composer).toHaveCount(0)
+    await restore.click()
+    await composer.getByRole('button', { name: 'Save draft' }).click()
+    await expect(draftCards().first()).toContainText('Explain the sampling method.')
+    expect(requests('POST', /issues$/)).toHaveLength(0)
   })
 })

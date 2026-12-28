@@ -7,17 +7,17 @@
  * before anything that changes the paper. The agent is signed in by the author
  * (their Google account, in that program); the app only starts it.
  *
- * The window's modes: in "ask" every request is put to the author. In "edits"
- * the app says yes itself to an edit of the paper's own files, and still puts
- * commands to the author. The protocol gives the app no check of the agent's own
- * to leave commands to, so there is no "auto" here (see `@shared/modes`).
+ * Scriptorium handles Auto locally. Only recognisable inspection calls pass without a prompt.
  */
 
+import { geminiInspection } from './inspection'
+import { qmdCodeEditAllowed } from '@shared/qmdCells'
+import { QMD_EDIT_DENIAL, qmdBashDumpBlocked, qmdReadCheck } from './qmdScope'
 import { RpcFailure } from '@shared/jsonrpc'
 import type { ChatAnswer, ChatAsk, ChatModel, ChatPast, ChatPhase, EditPreview, EffortLevel } from '@shared/types'
 import { version } from '../../package.json'
-import { appPrompt, clip, paperFile, preview, readOnlyCommand, withoutContext, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { assistantEnv } from './env'
+import { clip, composePrompt, effectiveMode, paperFile, paperPath, preview, readNow, withConversation, withoutContext, wrapAgentPrelude, type ChatSession, type ChatSetup, type Found } from './assistant'
 import { Peer, resolveCommand } from './peer'
 import { execTool } from './proc'
 
@@ -92,7 +92,7 @@ export function acpTool(call: ToolCall): { name: string; input: Record<string, u
   const file = call.locations?.[0]?.path ?? call.content?.find((c) => c.type === 'diff')?.path ?? (typeof raw.path === 'string' ? raw.path : typeof raw.file_path === 'string' ? raw.file_path : '')
   switch (call.kind) {
     case 'execute':
-      return { name: 'Bash', input: { command: typeof raw.command === 'string' ? raw.command : (call.title ?? '') } }
+      return { name: 'Bash', input: { command: typeof raw.command === 'string' ? raw.command : typeof raw.CommandLine === 'string' ? raw.CommandLine : (call.title ?? '') } }
     case 'edit':
     case 'delete':
     case 'move':
@@ -194,6 +194,7 @@ export class AcpSession implements ChatSession {
   /** Words gathered while an old chat is replayed, rather than shown as new. */
   private replay: ChatPast[] | null = null
   private told = false
+  private canLoad = false
   /** Why the author refused something: said to the agent as the next message, once the turn has stopped. */
   private followUp: string | null = null
   private ended = false
@@ -238,7 +239,10 @@ export class AcpSession implements ChatSession {
     this.peer = peer
     peer.start()
     try {
-      await peer.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: CLIENT })
+      const hello = await peer.request<{ agentCapabilities?: { loadSession?: boolean } }>('initialize', {
+        protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: CLIENT,
+      })
+      this.canLoad = hello.agentCapabilities?.loadSession === true
       if (this.ended) return false
       if (this.phase === 'starting') this.setPhase('idle')
       return true
@@ -256,10 +260,17 @@ export class AcpSession implements ChatSession {
     const where = { cwd: this.o.cwd, mcpServers: [] }
     let answer: { sessionId?: string; configOptions?: ConfigOption[] }
     try {
-      if (this.o.resume) {
+      if (this.o.resume && (this.canLoad || !this.o.history?.length)) {
         this.replay = []
-        answer = await peer.request('session/load', { sessionId: this.o.resume, ...where })
-        answer.sessionId ??= this.o.resume
+        try {
+          answer = await peer.request('session/load', { sessionId: this.o.resume, ...where })
+          answer.sessionId ??= this.o.resume
+          this.told = true
+        } catch (cause) {
+          if (!(cause instanceof RpcFailure) || !this.o.history?.length || cause.code === -32000 || /auth|sign.?in|log.?in/i.test(cause.message)) throw cause
+          this.replay = null
+          answer = await peer.request('session/new', where)
+        }
       } else answer = await peer.request('session/new', where)
     } catch (e) {
       // not signed in: that is done in the agent's own program, never here
@@ -302,9 +313,15 @@ export class AcpSession implements ChatSession {
       if (!this.sessionId) await this.openSession(this.peer)
       let next: string | null = text
       let reason = 'end_turn'
-      while (next !== null && !this.ended) {
+      while (next !== null && !this.ended && !this.stopping) {
         // the protocol has no place for standing instructions: they go ahead of the first message
-        const prompt = this.told || this.o.resume ? next : `${appPrompt(false)}\n\n---\n\n${next}`
+        let prompt = next
+        if (!this.told) {
+          if (this.o.history?.length) {
+            this.o.emit({ type: 'note', text: 'Gemini started a new session with the recent messages from this chat.' })
+          }
+          prompt = wrapAgentPrelude(composePrompt(false, this.o.agent), withConversation(next, this.o.history))
+        }
         this.told = true
         this.replay = null
         const answer: { stopReason?: string } = await this.peer.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text: prompt }] })
@@ -442,13 +459,53 @@ export class AcpSession implements ChatSession {
 
     const tool = acpTool(call)
     const edits = this.editsOf(call)
-    if (tool.name === 'Bash' && typeof tool.input.command === 'string' && readOnlyCommand(tool.input.command)) return selected(pick('allow_once', 'allow_always'))
-    // outside "ask", an edit of the paper's own files needs no say. It must be an edit and nothing else: every file
-    // it names shown as a diff, and each of them one of the paper's own. Anything else is put to the author.
+    const mode = this.o.mode()
     const diffs = (call.content ?? []).filter((c) => c.type === 'diff')
     const places = [...diffs.map((c) => c.path ?? ''), ...(call.locations ?? []).map((l) => l.path)]
+    if (this.o.agent?.qmdCodeOnly) {
+      const raw = call.rawInput ?? {}
+      const rawPath = [raw.file_path, raw.path, raw.filePath, raw.absolute_path, raw.AbsolutePath].find((p): p is string => typeof p === 'string')
+      if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move' || diffs.length) {
+        const relative = (file: string) => paperPath(this.o.cwd, file)
+        for (const file of new Set([...places, rawPath ?? ''].map(relative))) {
+          if (!/\.qmd$/i.test(file)) continue
+          const changes = diffs.filter((d) => d.path && relative(d.path) === file)
+          const now = await readNow(this.o.cwd, file)
+          const change = changes[0]
+          if (call.kind !== 'edit' || !now.exists || changes.length !== 1 || change.oldText !== now.text ||
+              typeof change.newText !== 'string' || !qmdCodeEditAllowed(now.text, change.newText)) {
+            this.o.emit({ type: 'note', text: QMD_EDIT_DENIAL })
+            return selected(pick('reject_once', 'reject_always'))
+          }
+        }
+      }
+      if (call.kind === 'read') {
+        const file = call.locations?.[0]?.path ?? rawPath ?? ''
+        const check = qmdReadCheck(this.o.cwd, file, {
+          offset: raw.offset,
+          limit: raw.limit,
+          startLine: raw.start_line ?? raw.StartLine,
+          endLine: raw.end_line ?? raw.EndLine,
+        })
+        if (!check.allowed) return selected(pick('reject_once', 'reject_always'))
+      }
+      if (call.kind === 'execute') {
+        const cmd = typeof raw.command === 'string' ? raw.command : typeof raw.CommandLine === 'string' ? raw.CommandLine : ''
+        if (cmd && qmdBashDumpBlocked(cmd)) return selected(pick('reject_once', 'reject_always'))
+      }
+    }
+    // Even in a locked agent, inspection does not grant permission to change anything.
+    if (pick('allow_once') && geminiInspection(this.o.cwd, call, mode === 'auto' || this.o.agent?.access === 'read-only')) {
+      return selected(pick('allow_once'))
+    }
+    if (this.o.agent?.access === 'read-only') {
+      const mutating = call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move' || edits.length > 0 || tool.name === 'Bash'
+      if (mutating) return selected(pick('reject_once', 'reject_always'))
+    }
+    // Only explicit Accept edits can grant a single edit. Every file must be
+    // shown as a diff and belong to the paper. Anything else needs the author's say.
     const plainEdit = call.kind === 'edit' && diffs.length > 0 && edits.length === diffs.length && places.every((file) => paperFile(this.o.cwd, file))
-    if (this.o.mode() !== 'ask' && plainEdit && pick('allow_once')) return selected(pick('allow_once'))
+    if (effectiveMode(mode, this.o.agent?.access) === 'edits' && plainEdit && pick('allow_once')) return selected(pick('allow_once'))
 
     const ask: ChatAsk = {
       kind: 'tool',
@@ -456,7 +513,8 @@ export class AcpSession implements ChatSession {
       toolId: call.toolCallId,
       title: call.title && tool.name !== 'Bash' && !edits.length ? call.title : null,
       input: tool.input,
-      canAlways: !edits.length && !!pick('allow_always'),
+      canOnce: !!pick('allow_once'),
+      canAlways: tool.name !== 'Edit' && !edits.length && !!pick('allow_always'),
       edits,
     }
     const id = String(++this.askSeq)
@@ -467,7 +525,7 @@ export class AcpSession implements ChatSession {
       this.o.emit({ type: 'ask-closed', id })
       return { outcome: { outcome: 'cancelled' } }
     }
-    if ('allow' in answer) return selected(answer.allow === 'always' ? pick('allow_always', 'allow_once') : pick('allow_once', 'allow_always'))
+    if ('allow' in answer) return selected(answer.allow === 'always' && ask.canAlways ? pick('allow_always') : pick('allow_once'))
     if ('deny' in answer && answer.deny.trim() && this.sessionId) {
       // the protocol's refusal carries no words: stop the turn, then say why
       this.followUp = `I declined that. ${answer.deny.trim()}`
