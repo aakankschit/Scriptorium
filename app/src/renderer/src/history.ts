@@ -7,6 +7,9 @@
 
 import type {
   ChangeCandidate,
+  ChangeLocation,
+  ChangeStanding,
+  LocatedChange,
   ChangeState,
   EditPreview,
   HistoryStatus,
@@ -297,6 +300,38 @@ export async function confirmApplied(setStatus: (id: string) => Promise<void>, r
   set({ applying: null })
   await loadReviews()
   await refreshHistory()
+}
+
+let visitRun = 0
+
+/** Resolve against the current buffer, including typing since the last history refresh. */
+export async function visitChange(comment: string, change: LocatedChange): Promise<void> {
+  const initial = get()
+  if (editor.proposing) return notify('Finish reviewing the proposed edit first.', 'info')
+  const file = change.file
+  if (!allFiles(initial.info).includes(file)) return notify('This file is no longer listed in the paper.', 'info')
+  const raw = editor.text(file) ?? initial.texts[file]
+  if (raw === undefined) return notify('This file is no longer available.', 'info')
+  const text = raw.replace(/\r\n?/g, '\n')
+  const run = ++visitRun
+  const result = await api.backendTry<ChangeLocation & { state: ChangeStanding }>('changes.locate', {
+    comment, record: change.id, file, text,
+  })
+  const state = get()
+  if (run !== visitRun || initial.info?.repo !== state.info?.repo || initial.active !== state.active ||
+      initial.selectedComment !== state.selectedComment || initial.editVisit !== state.editVisit || editor.proposing) return
+  if (!result.ok) return notify(message(result.message))
+  const location = result.result
+  if (location.from === null || location.to === null || location.state === 'gone') {
+    refreshHistorySoon(0)
+    return notify('This edit could not be located in the current paper. Use Layers to read its history.', 'info')
+  }
+  if ((editor.text(file) ?? state.texts[file])?.replace(/\r\n?/g, '\n') !== text) {
+    return notify('This passage changed. Select the edit again.', 'info')
+  }
+  if (state.active !== file) await openFile(file)
+  if (editor.active !== file || editor.text(file) !== text || run !== visitRun) return
+  set({ editVisit: { comment, change: { ...change, ...location } }, selectedComment: comment, commentReveal: false })
 }
 
 /** Drop one recorded change from a comment: it was not made for it. */

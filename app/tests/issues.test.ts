@@ -23,6 +23,7 @@ import {
   postWords,
   REFRESH_EVERY_MS,
   refreshDue,
+  templateText,
 } from '../src/renderer/src/lib/issues'
 import { draftMessage, fixMessage, messageFor } from '../src/renderer/src/lib/assistants'
 import { withContext } from '../src/renderer/src/lib/transcript'
@@ -30,6 +31,15 @@ import { commentsIn } from '../src/renderer/src/lib/comments'
 import { passesFilter } from '../src/renderer/src/store'
 
 const TEXT = 'First line of the paper.\nThompson sampling searches over reagents.\nIt is fast.\n\nLast paragraph here.\n'
+
+describe('optional comment templates', () => {
+  it('omits unfilled fields and preserves the original freeform comment', () => {
+    expect(templateText('free', ' Please check. ', '')).toBe('Please check.')
+    expect(templateText('clarify', 'Which protocol?', ' ')).toBe('Question — Which protocol?')
+    expect(templateText('revision', ' ', ' ')).toBe('')
+    expect(templateText('evidence', 'Effect size', 'Table 2')).toBe('Claim to support — Effect size\n\nSuggested source or evidence — Table 2')
+  })
+})
 
 describe('a draft from a selection', () => {
   const at = (needle: string): [number, number] => [TEXT.indexOf(needle), TEXT.indexOf(needle) + needle.length]
@@ -106,6 +116,8 @@ describe('where a draft is after the text changed', () => {
 })
 
 const preview = (over: Partial<SubmitPreview> = {}): SubmitPreview => ({
+  confirmation: 'preview',
+  author: 'jsmith',
   slug: 'jsmith/paper',
   url: 'https://github.com/jsmith/paper',
   private: true,
@@ -217,7 +229,7 @@ describe('refreshing the issues', () => {
     expect(refreshDue(now, now - 1000, true, 'asked')).toBe(false)
     expect(refreshDue(now, null, true, 'open')).toBe(false)
   })
-  it('happens on regaining focus only five minutes after the last reading', () => {
+  it('happens on regaining focus after the refresh cooldown', () => {
     expect(refreshDue(now, null, false, 'focus')).toBe(true)
     expect(refreshDue(now, now - REFRESH_EVERY_MS + 1, false, 'focus')).toBe(false)
     expect(refreshDue(now, now - REFRESH_EVERY_MS, false, 'focus')).toBe(true)

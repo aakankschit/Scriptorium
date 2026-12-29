@@ -380,7 +380,7 @@ def gh_client(ghpaper):
 def submit_via_server(c: Client, n: int = 2) -> list[dict]:
     keys = [c.result("issues.draft_save", draft=gh_draft(line=3 + i % 2, comment=f"Comment {i}."))["key"]
             for i in range(n)]
-    done = c.result("issues.submit", keys=keys)
+    done = c.result("issues.submit", keys=keys, confirmation=c.result("issues.preview", keys=keys)["confirmation"])
     assert done["failed"] is None and len(done["created"]) == n
     return done["created"]
 
@@ -468,7 +468,7 @@ def test_preview_then_submit_makes_the_issues_and_the_round(gh_client):
     assert (p["slug"], p["count"], p["unassignable"], p["problems"]) == (SLUG, 1, ["ghost"], [])
     assert [(x["login"], x["name"], x["count"]) for x in p["people"]] == [("jdoe", "Jane Doe", 1)]
     assert fake.requests("POST") == []
-    done = c.result("issues.submit", keys=keys)
+    done = c.result("issues.submit", keys=keys, confirmation=p["confirmation"])
     assert done["created"][0]["number"] == 1 and done["created"][0]["dropped"] == ["ghost"]
     rounds = c.result("ledger.rounds")
     assert [(r["prefix"], r["total"], r["open"], r["source"], r["folder"]) for r in rounds] == [("ISSUE", 1, 1, "github", "issues")]
@@ -493,8 +493,9 @@ def test_submit_without_push_access_says_who_was_left_off(gh_client):
     c, paper, fake = gh_client
     fake.state = {**fake.state, "repos": {SLUG: {**fake.state["repos"][SLUG], "can_push": False}}}
     keys = [c.result("issues.draft_save", draft=gh_draft(assignees=["jdoe"]))["key"]]
-    assert c.result("issues.preview", keys=keys)["can_push"] is False
-    made = c.result("issues.submit", keys=keys)["created"][0]
+    preview = c.result("issues.preview", keys=keys)
+    assert preview["can_push"] is False
+    made = c.result("issues.submit", keys=keys, confirmation=preview["confirmation"])["created"][0]
     assert made["assignees"] == [] and made["dropped"] == ["jdoe"] and "cannot assign" in made["dropped_why"]
 
 
@@ -502,7 +503,7 @@ def test_submit_refuses_with_a_sentence_and_nothing_is_created(gh_client):
     c, paper, fake = gh_client
     key = c.result("issues.draft_save", draft=gh_draft())["key"]
     fake.state = {**fake.state, "repos": {SLUG: {**fake.state["repos"][SLUG], "has_issues": False}}}
-    assert "Issues are turned off" in c.call("issues.submit", keys=[key])["error"]["message"]
+    assert "Issues are turned off" in c.call("issues.submit", keys=[key], confirmation="disabled")["error"]["message"]
     assert "Issues are turned off" in c.result("issues.preview", keys=[key])["problems"][0]
     assert fake.requests("POST", f"repos/{SLUG}/issues") == [] and len(c.result("issues.drafts")) == 1
     assert "keys is needed" in c.call("issues.submit")["error"]["message"]

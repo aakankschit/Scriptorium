@@ -122,12 +122,12 @@ async function exists(path: string): Promise<boolean> {
 export async function reloadAfterChange(files: string[]): Promise<void> {
   const paths = new Set<string>([...files, ...Object.keys(get().texts), ...editor.paths()])
   const changes = await Promise.all([...paths].map(async (path) => ({ path, exists: await exists(path) })))
+  void syncIssues('open')
   await filesChanged(changes)
   await loadReviews()
   await refreshHistory()
   await refreshRemote()
   if (get().historyOpen) void loadTimeline()
-  void syncIssues('open')
 }
 
 // ---------------------------------------------------------------------------
@@ -427,4 +427,3 @@ export function remaining(items: ConflictItem[]): { files: number; passages: num
   }
   return { files, passages: left }
 }
-

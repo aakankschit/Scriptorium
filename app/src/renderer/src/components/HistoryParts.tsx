@@ -3,8 +3,8 @@
  * that ask before anything is taken back or tied to a comment. */
 
 import { assistantMayRead, commentLabel } from '../lib/issues'
-import { useEffect, useState } from 'react'
-import type { HistoryFile, ReviewComment, TurnDone } from '@shared/types'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import type { HistoryFile, LocatedChange, ReviewComment, TurnDone } from '@shared/types'
 import { openFile } from '../actions'
 import {
   cancelApplied,
@@ -19,12 +19,14 @@ import {
   restoreFile,
   reviewTurn,
   showChanges,
+  visitChange,
 } from '../history'
 import { askToFixChecks, draftWithAssistant } from '../chat'
 import { currentAssistant } from '../lib/assistants'
 import { checkBadges } from '../lib/workflow'
 import { applyChosen, revealComment, updateComment } from '../reviews'
-import { allFiles, get, useStore } from '../store'
+import { allFiles, get, set, useStore } from '../store'
+import { editor } from '../editor/controller'
 import { useDialogFocus } from './dialogFocus'
 import { CompareOtherButton } from './VersionParts'
 import { diffSince, openSave, showLayers } from '../versions'
@@ -279,14 +281,69 @@ function standing(state: string, by: string | null): { label: string; tone: 'ok'
   return { label: by ? `Edited later for ${by}` : 'Edited later', tone: 'warn' }
 }
 
+function editAddress(r: LocatedChange): string {
+  if (!r.line) return r.file
+  const last = r.end_line && r.end_line > r.line ? '–' + r.end_line : ''
+  return r.file + ':' + r.line + last
+}
+
+function canVisit(r: LocatedChange, files: string[]): boolean {
+  return r.state !== 'gone' && r.state !== 'revised' && r.line !== null && files.includes(r.file)
+}
+
+/** Stay with the review thread while inspecting changes in other sections. */
+export function EditNavigator() {
+  const visit = useStore((s) => s.editVisit)
+  const records = useStore((s) => visit && s.changeStates[visit.comment]?.records)
+  const info = useStore((s) => s.info)
+  const change = visit?.change
+  const entry = records?.find((r) => r.id === change?.id)
+  useLayoutEffect(() => {
+    if (!visit || !change) return
+    if (!entry || change.from === null || change.to === null) {
+      set({ editVisit: null })
+      return
+    }
+    editor.inspect(change.file, { from: change.from, to: change.to })
+    return () => editor.inspect(change.file, null)
+  }, [visit, change, entry?.id])
+  if (!visit || !change || !records || !entry) return null
+  const files = allFiles(info)
+  const available = records.filter((r) => canVisit(r, files))
+  const index = available.indexOf(entry)
+  const label = commentLabel(visit.comment)
+  const step = (by: number) => void visitChange(visit.comment, available[index + by])
+  return (
+    <section className="edit-navigator" aria-label={'Edits for ' + label}>
+      <div className="edit-navigation">
+        <button className="link" onClick={() => void revealComment(visit.comment)}>Back to {label}</button>
+        <span className="spacer" />
+        {index >= 0 && available.length > 1 && <>
+          <button className="chip-button" aria-label="Previous edit" disabled={!index} onClick={() => step(-1)}>Previous</button>
+          <span aria-live="polite">{index + 1} of {available.length}</span>
+          <button className="chip-button" aria-label="Next edit" disabled={index + 1 >= available.length} onClick={() => step(1)}>Next</button>
+        </>}
+        <button className="icon-button" aria-label="Close edit navigation" onClick={() => set({ editVisit: null })}><CloseIcon /></button>
+      </div>
+      <div className="edit-address">{editAddress(change)}
+        {change.state === 'edited' ? ' · Edited later, showing the nearby line' : !change.new ? ' · Deletion' : ''}
+      </div>
+      <div className="edit-comparison"><Change old={change.old} now={change.new} /></div>
+    </section>
+  )
+}
+
 /** A comment's own change: what was taken out and put in for it, and whether that still stands. */
 export function CommentChanges({ comment }: { comment: ReviewComment }) {
   const state = useStore((s) => s.changeStates[comment.id])
+  const info = useStore((s) => s.info)
   if (!state) return null
+  const files = allFiles(info)
   const shown = state.records.filter((r) => r.state !== 'revised')
   if (!shown.length) return null
   return (
     <div className="card-changes" aria-label={`What was changed for ${commentLabel(comment.id)}`}>
+      <strong className="edit-count">Edits for {commentLabel(comment.id)} · {shown.length}</strong>
       {shown.map((r) => {
         const s = standing(r.state, r.replaced_by)
         return (
@@ -306,10 +363,13 @@ export function CommentChanges({ comment }: { comment: ReviewComment }) {
                 </button>
               )}
             </div>
+            {canVisit(r, files) ? (
+              <button className="link edit-jump" title="Show this edit in the manuscript"
+                onClick={() => void visitChange(comment.id, r)}>{editAddress(r)}</button>
+            ) : <div className="edit-unavailable">{r.file} · Location unavailable</div>}
             <Change old={r.old} now={r.new} />
             <div className="card-changed-foot">
               {r.by === 'hand' ? 'by hand' : 'by ' + r.by}
-              {r.line ? ` · ${r.file}:${r.line}` : ` · ${r.file}`}
               {' · '}
               <button className="link" title="This passage as it read before each change made to it, whichever comment it was for" onClick={() => void showLayers(comment.id, r.id)}>
                 layers

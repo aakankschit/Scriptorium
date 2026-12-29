@@ -36,12 +36,19 @@ Changing a status or leaving a response box saves the change to the round’s `c
 
 Nothing else writes to the ledger except **Review › Record Where Comments Are Now** (what `scriptorium locate --all` does). A ledger changed by another program is read again automatically.
 
+### Check the changes for one comment
+
+When the author marks a comment **Applied**, they can select the edits that address it. Open the comment and click one of the file and line links under **Edits for**. The editor highlights the passage and shows the original and replacement wording together. Use **Previous**, **Next** and **Back to** to review the other edits and return to the discussion. A missing location leaves the old and new wording on the card.
+
 ## Comments from GitHub issues
 
 When a paper is on GitHub, coauthors' comments can arrive as issues. They are a round called **GitHub issues**, and their IDs show as `#42`.
 
 - Cards, status buttons, **Applied / Defer / Decline** and the response box work as for any comment. A response is posted on the issue when the status closes it.
 - The Reply tab, `scriptorium respond`, the diff PDF with comment IDs, Google Docs and sends leave this round out. It is answered on GitHub.
+- Right-click a word or selection in the source editor and choose **Add Comment**. Choose a template or write freely. Check **Posting as** before submitting. GitHub records the posting account as the author of the issue.
+- **Open from GitHub…** loads issue comments as soon as the paper opens. The sidebar checks for updates while you work. Click the refresh icon beside **Reviews** to check immediately.
+- Expand **Resolved** in the sidebar to revisit closed discussions by original section. Open the thread to see replies, follow its **Original version** link when available, or **Reopen** it.
 - Choose **GitHub issues** in the round list to see only these. **Assigned to me** shows the ones assigned to you.
 - On a public repository, an issue from someone who is not a coauthor is marked **not a coauthor**. It has no **Apply**, **Ask**, **Fix with** or **Draft with**, and its text is not given to an assistant.
 

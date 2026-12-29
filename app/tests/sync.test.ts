@@ -189,7 +189,7 @@ describe('how often GitHub is asked about new versions', () => {
     expect(checkDue(at, null, true, 'open')).toBe(false)
     expect(checkDue(at, null, true, 'focus')).toBe(false)
   })
-  it('looks when the window is regained only every five minutes', () => {
+  it('looks when the window is regained after the fetch cooldown', () => {
     expect(checkDue(at, null, false, 'focus')).toBe(true)
     expect(checkDue(at, at - (CHECK_EVERY_MS - 1), false, 'focus')).toBe(false)
     expect(checkDue(at, at - CHECK_EVERY_MS, false, 'focus')).toBe(true)

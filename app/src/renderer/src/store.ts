@@ -12,10 +12,12 @@ import type {
   AgentList,
   BackendStatus,
   ChangeCandidate,
+  LocatedChange,
   ChangeState,
   ChatAbout,
   ChatStatus,
   CommentDraft,
+  CommentTemplate,
   CheckReport,
   CommentPlace,
   CompareTarget,
@@ -62,6 +64,8 @@ export interface Composer {
   quote: string
   context: string
   comment: string
+  template: CommentTemplate
+  detail: string
   /** The box to suggest a change is open. */
   suggesting: boolean
   replacement: string
@@ -295,6 +299,7 @@ export interface AppState {
   history: HistoryStatus | null
   /** For each comment with a recorded change: whether it still stands, and what replaced it. */
   changeStates: Record<string, ChangeState>
+  editVisit: { comment: string; change: LocatedChange } | null
   /** The passages more than one comment has to do with. */
   overlaps: Overlap[]
   /** The version the editor compares every file with, and how to name it; null shows the files plain. */
@@ -498,6 +503,7 @@ export const useStore = create<AppState>(() => ({
   proposal: null,
   history: null,
   changeStates: {},
+  editVisit: null,
   overlaps: [],
   compare: null,
   touched: {},

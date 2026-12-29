@@ -77,11 +77,17 @@ def heading_of(path: Path) -> str | None:
         lines = path.read_text(errors="ignore", encoding="utf-8").splitlines()
     except OSError:
         return None
+    return _heading(lines)
+
+
+def _heading(lines: list[str], at: int | None = None) -> str | None:
+    """First heading for a title, or the last heading up to the original selection."""
     i = 0
     if lines and lines[0].strip() == "---":
         i = next((n + 1 for n in range(1, len(lines)) if lines[n].strip() in ("---", "...")), 0)
     fence = None
-    for ln in lines[i:]:
+    found = None
+    for ln in lines[i:at]:
         m = re.match(r"^\s*(`{3,}|~{3,})", ln)
         if m:
             fence = None if fence and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) else (fence or m.group(1))
@@ -90,8 +96,10 @@ def heading_of(path: Path) -> str | None:
             continue
         h = re.match(r"^#{1,6}\s+(.+)$", ln)
         if h and _plain(h.group(1)):
-            return _plain(h.group(1))
-    return None
+            found = _plain(h.group(1))
+            if at is None:
+                break
+    return found
 
 
 def _fit(text: str, n: int) -> str:
@@ -168,7 +176,10 @@ def save_draft(repo: Path, draft: dict) -> dict:
     if type(d.get("end_line")) is not int or d["end_line"] < d["line"]:
         d["end_line"] = d["line"]
     if not (d.get("comment") or "").strip():
-        raise github.GitHubError("Write the comment before saving it.")
+        change = d.get("suggestion")
+        if not isinstance(change, dict) or change.get("old") == change.get("new"):
+            raise github.GitHubError("Write the comment before saving it.")
+        d["comment"] = "Suggested change"
     for k in ("quote", "context"):
         d[k] = d.get(k) if isinstance(d.get(k), str) else ""
     sug = d.get("suggestion")
@@ -239,11 +250,21 @@ def preview(repo: Path, keys: list[str]) -> dict:
                 unassignable.append(login)
     people = [{"login": login, "name": able[login.lower()].get("name") or names.get(login.lower()), "count": n}
               for login, n in counts.items()]
-    return {"slug": facts["slug"], "url": facts["url"], "private": facts["private"],
+    # A confirmation applies to exactly the drafts and destination shown in the dialog.
+    author = _login(github.api("GET", "user"))
+    if not author:
+        raise github.GitHubError("Sign in to GitHub to confirm who will post these comments.")
+    confirmation = _confirmation({**facts, "author": author}, chosen)
+    return {"confirmation": confirmation, "author": author, "slug": facts["slug"], "url": facts["url"], "private": facts["private"],
             "visibility": facts["visibility"], "has_issues": facts["has_issues"], "can_push": facts["can_push"],
             "count": len(chosen),
             "people": people, "unassignable": unassignable,
             "unlinked": sum(not _on_a_remote_branch(repo, d.get("sha")) for d in chosen), "problems": problems}
+
+
+def _confirmation(facts: dict, chosen: list[dict]) -> str:
+    payload = [facts["slug"], facts["visibility"], facts["private"], facts["author"], chosen]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
 def _login(user) -> str | None:
@@ -318,7 +339,7 @@ def _dropped_why(dropped: list[str], can_push: bool) -> str | None:
     return NO_PUSH_WHY if not can_push else CANNOT_BE_ASSIGNED_WHY
 
 
-def submit(repo: Path, keys: list[str], *, lock=None) -> dict:
+def submit(repo: Path, keys: list[str], *, lock=None, confirmation: str | None = None) -> dict:
     """Make one issue per draft, in the order of `keys`. A draft whose key is already in an issue (an earlier
     attempt got that far) is not made again. Stops at the first failure: the drafts that were not made stay."""
     rd = _reviews(repo)
@@ -328,6 +349,9 @@ def submit(repo: Path, keys: list[str], *, lock=None) -> dict:
     p = preview(repo, todo) if todo else github.repo_facts(repo)
     if todo and p["problems"]:
         raise github.GitHubError(" ".join(p["problems"]))
+    if confirmation is not None and (confirmation != p.get("confirmation") or
+                                     confirmation != _confirmation(p, [known[k] for k in todo])):
+        raise github.GitHubError("The GitHub account, repository, visibility or drafts changed. Review the updated preview before submitting.")
     slug = p["slug"]
     have: dict[str, dict] = {}
     for raw in _all_issues(slug):
@@ -341,6 +365,7 @@ def submit(repo: Path, keys: list[str], *, lock=None) -> dict:
     names = _names(repo)
     created: list[dict] = []
     label: bool | None = None
+    sources, versions = L.issue_sources(rd), {}
     for i, key in enumerate(order):
         done = have.get(key)
         d = known.get(key)
@@ -364,6 +389,7 @@ def submit(repo: Path, keys: list[str], *, lock=None) -> dict:
         else:
             dropped = []
         issue = issue_from_api(done, slug, names=names)
+        _remember_section(repo, issue, {}, sources, versions)
         with lock or nullcontext():
             _remember(rd, slug, issue, keep=key in have)
             delete_draft(repo, key)
@@ -391,7 +417,46 @@ def _number_of(comment: dict) -> int | None:
     return comment["issue_number"] if type(comment.get("issue_number")) is int else None
 
 
-COMPARED = ("updated", "state", "state_reason", "assignees", "body", "replies")
+COMPARED = ("updated", "state", "state_reason", "assignees", "body", "replies", "association", "original_section")
+
+
+def _remember_section(repo: Path, issue: dict, previous: dict, sources: set[str],
+                      versions: dict[tuple[str, str], list[str]]) -> None:
+    """Keep the section the reviewer saw, even after the section moves or disappears.
+
+    Only a source already seen in this paper or an exact match in its Git history
+    can qualify. Never open a working-tree path taken from a remote issue.
+    """
+    meta = issue.get("meta") or {}
+    file = meta.get("file")
+    if not isinstance(file, str) or not file:
+        return
+    if (previous.get("meta") == meta and previous.get("verified_source") == file
+            and previous.get("association") == issue["association"]):
+        issue.update(verified_source=file, original_section=previous.get("original_section"))
+        return
+    path = rel_posix(file)
+    sha, line = meta.get("sha"), meta.get("line")
+    known = path in sources
+    if (issue["association"] in L.TRUSTED and isinstance(sha, str) and re.fullmatch("[0-9a-f]{40}", sha)
+            and type(line) is int and line > 0 and path.endswith((".qmd", ".md"))
+            and not any(p in ("", ".", "..") for p in path.split("/")) and "\0" not in path):
+        # One local lookup per distinct historical file per refresh, including on a fresh clone.
+        if (sha, path) not in versions:
+            versions[sha, path] = H.git(repo, "cat-file", "blob", f"{sha}:{path}", check=False,
+                                        env={"GIT_NO_LAZY_FETCH": "1"}).splitlines()
+        lines = versions[sha, path]
+        context = meta.get("context")
+        if (isinstance(context, str) and context.strip() and
+                lines[line - 1:line - 1 + len(context.splitlines())] == context.splitlines()):
+            known = True
+            issue["original_section"] = _heading(lines, line)
+    if known:
+        issue["verified_source"] = file
+        if not issue.get("original_section"):
+            # Original Scriptorium titles carry the file's heading before the comment.
+            title, sep, _ = issue["title"].partition(": ")
+            issue["original_section"] = title if sep else Path(path).stem.strip("_")
 
 
 def sync(repo: Path, reviews_dir: Path, *, lock=None) -> dict:
@@ -425,21 +490,42 @@ def sync(repo: Path, reviews_dir: Path, *, lock=None) -> dict:
         issues[str(it["number"])] = it
     sources = L.issue_sources(rd)
     before = old["issues"] if old.get("slug") == slug else {}
+    versions = {}
     for n, it in issues.items():
+        _remember_section(repo, it, before.get(n, {}), sources, versions)
         if n not in before:
             if L.issue_meta(it, sources) is not None:
                 res["new"].append(int(n))
         elif any(before[n].get(k) != it.get(k) for k in COMPARED):
             res["changed"].append(int(n))
+    # A deleted or transferred issue must leave the UI on an automatic refresh too.
+    res["changed"].extend(int(n) for n in before.keys() - issues.keys() if n.isdecimal())
     res["new"].sort()
     res["changed"].sort()
     stamp = _now()
+    if github.slug(repo) != slug:
+        res["why"] = "This paper changed repositories during refresh. Refresh again to read the new issues."
+        return res
     with lock or nullcontext():
+        # A reply, assignment or submission can finish while the two GETs run.
+        # Keep the newer local result until the next snapshot catches up.
+        current = L.read_cache(rd)
+        if current != old:
+            if current.get("slug") != slug:
+                return res
+            for n, item in current["issues"].items():
+                if before.get(n) != item:
+                    issues[n] = item
         L.write_cache(rd, {"schema": 1, "slug": slug, "synced": stamp, "issues": issues})
     res["synced"], res["total"] = stamp, len(issues)
     local = L.read_local(rd)
     for n in sorted(int(k) for k, v in local.items() if isinstance(v, dict) and v.get("pending") == "retry"):
-        if str(n) not in issues:
+        issue = issues.get(str(n))
+        # Older local notes may lack a target. Use the tracked record only
+        # when it independently identifies the same repository and comment.
+        target = local[str(n)].get("target") or L.read_tracked(rd, n).get("target")
+        if not issue or not L.issue_meta(issue, sources) or target != L.issue_target(slug, issue):
+            res["why"] = f"Response to #{n} was not sent. Verify the original repository and issue before retrying."
             continue
         try:
             push_status(repo, reviews_dir, f"{L.ISSUE_PREFIX}.{n}", post=True, lock=lock)
@@ -461,13 +547,15 @@ def _number(cid: str) -> int:
     return int(m.group(1))
 
 
-def _cached(rd: Path, cid: str) -> tuple[str, dict]:
+def _cached(repo: Path, rd: Path, cid: str) -> tuple[str, dict]:
     n = _number(cid)
     cache = L.read_cache(rd)
     issue = cache["issues"].get(str(n))
-    if not issue or not cache.get("slug"):
+    if not issue or not cache.get("slug") or not L.issue_meta(issue, L.issue_sources(rd)):
         raise github.GitHubError(f"Issue #{n} is not in this computer's copy of the issues. Refresh from GitHub, "
                                  "then try again.")
+    if cache["slug"].lower() != (github.slug(repo) or "").lower():
+        raise github.GitHubError("The paper’s GitHub repository changed. Refresh the issues before posting.")
     return cache["slug"], issue
 
 
@@ -480,7 +568,7 @@ def reply(repo: Path, cid: str, text: str, *, lock=None, reviews_dir: Path | Non
     if not (text or "").strip():
         raise github.GitHubError("Write the reply before posting it.")
     rd = Path(reviews_dir) if reviews_dir else _reviews(repo)
-    slug, issue = _cached(rd, cid)
+    slug, issue = _cached(repo, rd, cid)
     got = github.api("POST", f"repos/{slug}/issues/{issue['number']}/comments", {"body": text})
     with lock or nullcontext():
         cache = _cache_for(rd, slug)
@@ -497,7 +585,7 @@ def assign(repo: Path, cid: str, logins: list[str], *, lock=None, reviews_dir: P
     the account has no push access): the cache holds whom it kept. Returns the composed comment, with `dropped`
     (the logins asked for that GitHub did not take) and `dropped_why` (a clause, or None)."""
     rd = Path(reviews_dir) if reviews_dir else _reviews(repo)
-    slug, issue = _cached(rd, cid)
+    slug, issue = _cached(repo, rd, cid)
     bad = [x for x in logins if not isinstance(x, str) or not LOGIN.match(x)]
     if bad:
         raise github.GitHubError(f"{bad[0]!r} is not a GitHub login.")
@@ -572,8 +660,12 @@ def _person_reopened(base: Path, n: int) -> bool:
 
 
 def _push(repo: Path, base: Path, cid: str, n: int, lock) -> dict:
-    slug, issue = _cached(base, cid)
+    slug, issue = _cached(repo, base, cid)
     tracked = L.read_tracked(base, n)
+    target = L.issue_target(slug, issue)
+    note = L.read_local(base).get(str(n)) or {}
+    if any(row.get("target") and row["target"] != target for row in (note, tracked)):
+        raise github.GitHubError("This response belongs to another GitHub issue. Check the paper’s remote.")
     # the settled status (pin 20): an issue a coauthor closed on GitHub, with nothing recorded here, is settled
     # as applied (or declined, duplicate); it is reopened only by a status a person set that does not close.
     status = tracked.get("status") or "open"

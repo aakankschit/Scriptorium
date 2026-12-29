@@ -478,7 +478,8 @@ def zotero_link(p: dict) -> dict:
 # other lines the anchor could have been) stays in the ledger.
 COMMENT_FIELDS = ("id", "seq", "page", "type", "author", "created", "comment", "quote", "quote_kind", "context",
                   "replies", "crop_size", "kind", "status", "response", "links", "group", "proposal",
-                  "suggestion", "resolved_in", "flags", "updated", "document", "changes", "issue")
+                  "suggestion", "resolved_in", "flags", "updated", "document", "changes", "issue",
+                  "original_section", "original_url")
 
 
 def reviews_dir() -> Path:
@@ -1032,6 +1033,20 @@ def changes_states(p: dict) -> dict:
     return changes.states(reviews_dir(), _buffers(p))
 
 
+@method("changes.locate", slow=True, locked=False)
+def changes_locate(p: dict) -> dict:
+    """Check the clicked record against the exact editor buffer, including unsaved typing."""
+    from . import changes
+    cid, rid = _one(p, "comment", str), _one(p, "record", str)
+    file, text = _one(p, "file", str), _one(p, "text", str)
+    comment = L.locate_id(reviews_dir(), cid)[2]
+    for record in comment.get("changes") or []:
+        if record.get("id") == rid and record.get("file") == file:
+            location = changes.state(record, text)
+            return {**changes.editor_position(location, text), "state": location["state"]}
+    raise SystemExit("This edit is no longer linked to the comment. Refresh the review and try again.")
+
+
 @method("changes.overlaps", slow=True, locked=False)
 def changes_overlaps(p: dict) -> list[dict]:
     """The passages more than one comment has to do with, in document order."""
@@ -1220,7 +1235,8 @@ def issues_preview(p: dict) -> dict:
 def issues_submit(p: dict) -> dict:
     """Make one issue per draft (stopping at the first that fails)."""
     from . import issues
-    return issues.submit(_paper_repo(), _one(p, "keys", list), lock=WORK_LOCK)
+    return issues.submit(_paper_repo(), _one(p, "keys", list), lock=WORK_LOCK,
+                         confirmation=_one(p, "confirmation", str))
 
 
 @method("issues.sync", slow=True, locked=False)

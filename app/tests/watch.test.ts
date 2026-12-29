@@ -178,6 +178,16 @@ describe('noticing a change with file events', () => {
     expect(told.flat().map((c) => c.path)).toEqual(['manuscript.qmd', 'manuscript.qmd'])
   })
 
+  it('detects a Git commit and a remote change even without native file events', async () => {
+    mkdirSync(path.join(repo, '.git/logs'), { recursive: true })
+    const told = await watching(silent)
+    writeFileSync(path.join(repo, '.git/logs/HEAD'), 'a new commit')
+    writeFileSync(path.join(repo, '.git/config'), 'changed remote')
+    writeFileSync(path.join(repo, '.git/index'), 'unrelated index update')
+    await until(() => told.flat().length >= 2)
+    expect(told.flat().map((change) => change.path).sort()).toEqual(['.git/config', '.git/logs/HEAD'])
+  })
+
   it('drops an event for a file that has not changed, or is not watched', async () => {
     const events = byHand()
     const told = await watching(events.listen)

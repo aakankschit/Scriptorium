@@ -924,6 +924,21 @@ function registerIpc(): void {
   })
   ipcMain.handle('render:request', (event, job: RenderJob) => sessionOf(event.sender).render(job))
   ipcMain.handle('render:log', (event, key: string) => sessionOf(event.sender).renderLog(key))
+  // Only the command crosses IPC. The selection stays in the originating editor.
+  ipcMain.handle('editor:comment-menu', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || win.webContents !== event.sender) return false
+    return new Promise<boolean>((resolve) => {
+      const menu = Menu.buildFromTemplate([
+        { label: 'Add Comment', click: () => resolve(true) },
+        { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
+        { type: 'separator' },
+        { role: 'selectAll' },
+      ])
+      menu.popup({ window: win, callback: () => setImmediate(() => resolve(false)) })
+    })
+  })
   ipcMain.handle('backend:call', (event, method: string, params: Record<string, unknown>) =>
     sessionOf(event.sender).call(method, params),
   )

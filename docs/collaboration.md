@@ -2,11 +2,11 @@
 
 Coauthors comment on the paper from their own copy of Scriptorium. Each comment becomes an issue on GitHub, assigned to the person who should answer it. Versions travel between everyone through the same GitHub repository.
 
-> **Not yet tried against real GitHub.** Every part of this was built and tested against a stand-in for GitHub, never against github.com. The Windows app has not been tried by hand either. Expect rough edges, and tell the author what you meet.
+> **Development preview.** The v0.4.0 installers predate this workflow. Check for **Review › Comment on Selection** on both computers. Automated tests use simulated accounts. Posting with two real GitHub accounts and manual testing on Windows are still outstanding.
 
 ## What each person needs
 
-- **Scriptorium**, installed from the [latest release](https://github.com/aakankschit/Scriptorium/releases/latest). Everyone installs their own copy.
+- **Scriptorium** on each computer, using a [development build](development.md#build-and-run) that includes GitHub review.
 - **A GitHub account** that can open the paper's repository. To send versions back, the account needs write access.
 - **Issues turned on** for the repository (GitHub's default). Without them comments cannot be sent.
 - **An assistant is optional.** Claude, ChatGPT, Gemini and local models each use their own person's sign-in, so a coauthor can comment without one.
@@ -58,11 +58,17 @@ In the **GitHub** window, under **Coauthors on GitHub**, link each coauthor to t
 - The link is saved in the paper's `scriptorium.toml`, so it travels with saved versions.
 - The same window shows the repository, whether it is public or private, and whether you can send versions to it.
 
+### Who gets credit
+
+GitHub identifies the author of each issue and reply from the account that posts it. Hover over a name to see the login. **Assigned to** identifies the person asked to respond. A local draft has no fixed GitHub author. Check **Posting as** in the submit window, especially on a shared computer. If a different account is detected during submission, Scriptorium stops for a new preview.
+
+Git records the author of each saved version using the configured name and email. A linked edit records how the change was made (by hand or by a named assistant). It does not identify the individual who typed each word.
+
 ## Comment on a selection
 
 1. In the editor, select the words you are commenting on. The selection must be in one of the paper's own source files.
-2. Click the speech-bubble button beside the selection (its tooltip says "Comment on the selected words"), or choose **Review › Comment on Selection** (⌥⌘M on macOS, Ctrl+Alt+M on Windows).
-3. In the card that opens at that line, write the comment.
+2. Right-click the selection and choose **Add Comment**. For a single word, right-click it directly. You can also click the speech bubble or use **Review › Comment on Selection** (⌥⌘M on macOS, Ctrl+Alt+M on Windows).
+3. Write a **Freeform** comment or choose **Clarification**, **Evidence or citation**, or **Revision request**. The second field is optional. You can switch templates without losing your text.
 4. Tick **Suggest a change** to propose replacement words. The box starts with the selected text, so edit it.
 5. Pick who it is for under **Assign to…**. You can leave it empty.
 6. Click **Save draft**.
@@ -81,7 +87,7 @@ Push your versions first. An issue links to the sentence only when that version 
 
 1. Choose **Review › Submit Comments as Issues…**, or click **Submit as issues…**.
 2. Untick any draft you want to keep back. Change who each one goes to, or use **Assign all to**.
-3. Read the summary: the repository, whether it is private or public, how many issues, and who GitHub will email.
+3. Check the posting account, repository, visibility, issue count and assignees in the preview.
 4. Click **Create n issues**. Nothing is sent before this click.
 
 ### What GitHub receives
@@ -111,7 +117,7 @@ GitHub drops assignees and labels without an error when your account cannot writ
 
 ### Public repositories
 
-Everything in the issue is readable by anyone on a public repository: the quoted sentences, the comments and the suggested changes. The dialog warns about this, and **Create n issues** stays off until you tick **I understand the quoted sentences will be public**.
+On a public repository anyone can read the issue, including your comments, suggested changes and the full source lines containing the selection. Expand **Full source lines shared with GitHub** to check the surrounding text before submitting. If the repository, its visibility or the drafts change after preview, Scriptorium asks you to review the updated preview. The dialog warns about this, and **Create n issues** stays off until you tick **I understand the quoted sentences will be public**.
 
 ### If it stops halfway
 
@@ -134,13 +140,23 @@ Each card shows:
 
 ### Keep up with GitHub
 
-Scriptorium reads the issues:
+When you clone and open a paper, Scriptorium reads its issues automatically. Look under **Reviews › GitHub issues** in the paper sidebar. Click a comment to open its passage. Ordinary GitHub issues and pull requests stay out of the list. Scriptorium recognizes the data that it attached when the reviewer submitted each comment.
 
-- when the paper opens;
-- when you come back to the window, at most every 5 minutes;
-- when you choose **Review › Refresh from GitHub**.
+While the paper is visible, Scriptorium checks for issue changes every 30 seconds. Returning to the window also triggers a check if at least 10 seconds have passed. Use the refresh button beside **Reviews** or **Review › Refresh from GitHub** to check immediately. You can keep editing during a refresh. If GitHub is unavailable, the last successful copy stays visible and the status bar explains the problem.
 
-The status bar says **Reading issues from GitHub…** while it works, and **Issues:** with the reason when GitHub could not be reached. The paper stays usable either way.
+### Find a resolved discussion
+
+Expand **Resolved** under **Reviews**. Closed threads are grouped by the heading in the version the reviewer read when Scriptorium can recover it, with the source filename as a fallback. Click a row for the original quote and replies. **Original version** opens the published lines on GitHub when the review included a version link. When a section moves, Scriptorium looks for the passage in the current paper. If the passage has disappeared, look under **Removed text**.
+
+**Reopen** returns a thread to the active list. Changes awaiting confirmation or retry remain accessible in the active list. Scriptorium checks the repository and comment identity before retrying a queued response. If it cannot verify the destination, check the remote and the original issue before posting by hand.
+
+### Inspect the edits for a comment
+
+When you mark a comment **Applied**, select the edits made for it in the checklist. Edits made by an assistant working from that card are recorded automatically. Save and push a version that includes both the manuscript files and the comment record in `reviews/issues/`. Posting a response and closing the issue alone sends no manuscript edits.
+
+As a reviewer, use **History › Get the Latest…**, then open the comment under **Reviews** or **Resolved**. Click a file and line under **Edits for #…** to highlight the replacement and see its before-and-after wording. **Previous** and **Next** visit the other available edits, including those in other files. **Back to #…** returns to the original thread.
+
+The highlighted line for a deletion marks where the text was removed. For a passage edited again, the navigator labels the nearby line as approximate. If the location is unavailable, you can still read the recorded change and open **layers**.
 
 ### Find yours
 
@@ -234,7 +250,7 @@ In a terminal, the same step is `scriptorium history get-latest`.
 
 ### Waiting versions in the status bar
 
-When coauthors have pushed versions you do not have, the status bar shows `↓ n`, where n is how many. Click it to open **Get the Latest**. It looks when the paper opens and when you come back to the window, at most every 5 minutes. `↓ ?` means it could not look; click it to try again.
+When coauthors have pushed versions you do not have, the status bar shows `↓ n`, where n is how many. Click it to open **Get the Latest**. It checks when the paper opens and about once a minute while the paper is visible. A check only looks for versions. You choose when to bring them into the paper. `↓ ?` means it could not look; click it to try again.
 
 ### Your name and email
 
@@ -283,6 +299,6 @@ From a terminal, `scriptorium history get-latest` only says which files are in c
 - **Text from people who are not coauthors** is kept from the assistants as far as the app can, which is not a guarantee. See [Comments from people who are not coauthors](#comments-from-people-who-are-not-coauthors).
 - **Responses are not in the reply tables.** Issues are left out of the Reply tab, the reply package, the diff PDF with comment IDs and sends. The round is answered on GitHub.
 - **Windows** has not been tried by hand.
-- **Not tried on real GitHub.** See the note at the top.
+- **Live posting** still needs testing with two GitHub accounts.
 - **No live editing.** Two people editing one file at once is not supported. Take turns, and get the latest before you start.
 - **Comments on files outside the paper's sources** cannot be made, because they could not be found again.

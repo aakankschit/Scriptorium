@@ -7,7 +7,6 @@ import { openSubmit } from '../issues'
 import { assistantMayRead, commentLabel, draftCount, personName, placeDraft } from '../lib/issues'
 import { ComposerCard, DraftCard, IssueChange, IssueHead, IssueReplies, IssueTools } from './IssueParts'
 import type { ChangeMark } from '../editor/extensions'
-import { findNear } from '../lib/versionText'
 import { currentAssistant } from '../lib/assistants'
 import { groupMarkers } from '../lib/commentRail'
 import { layoutCards } from '../lib/marginLayout'
@@ -226,8 +225,8 @@ function Card({ comment, place, selected, style, measure, onZoom }: CardProps) {
                 </div>
               )}
           <Links comment={comment} />
-          {comment.issue && <IssueTools comment={comment} />}
           <CommentChanges comment={comment} />
+          {comment.issue && <IssueTools comment={comment} />}
           <Response comment={comment} />
           <Actions comment={comment} />
           <footer className="card-foot">
@@ -455,8 +454,9 @@ export function CommentMargin({ mode }: { mode: 'rail' | 'inline' | 'drawer' }) 
     for (const [comment, entry] of Object.entries(changeStates)) {
       for (const r of entry.records) {
         if (r.file !== active || r.state !== 'stands' || !r.new.trim()) continue
-        const at = findNear(text, r.new, r.line)
-        if (at >= 0) marks.push({ from: at, to: at + r.new.length, comment, record: r.id })
+        if (r.from == null || r.to == null || r.to > text.length) continue
+        if (text.slice(r.from, r.to).replace(/\s+/g, ' ') !== r.new.trim().replace(/\s+/g, ' ')) continue
+        marks.push({ from: r.from, to: r.to, comment, record: r.id })
       }
     }
     editor.setChangeMarks(active, marks)

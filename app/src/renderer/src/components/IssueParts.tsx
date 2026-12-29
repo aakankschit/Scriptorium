@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
-import type { CommentDraft, ReviewComment } from '@shared/types'
+import type { CommentDraft, CommentTemplate, ReviewComment } from '@shared/types'
 import {
   answerPost,
   applySuggestion,
@@ -21,7 +21,7 @@ import {
   replyToIssue,
   saveComposer,
 } from '../issues'
-import { canCreate, commentLabel, heldKind, heldWords, draftCount, issueCount, noAssigningNote, notAssigned, pickable, personName, type DraftPlace } from '../lib/issues'
+import { commentTemplates, canCreate, commentLabel, heldKind, heldWords, draftCount, issueCount, noAssigningNote, notAssigned, pickable, personName, type DraftPlace } from '../lib/issues'
 import { useStore } from '../store'
 import { useDialogFocus } from './dialogFocus'
 import { CloseIcon } from './icons'
@@ -100,6 +100,8 @@ interface BoxProps {
 /** The comment being written, as a card at its line. */
 export function ComposerCard({ style, measure }: BoxProps) {
   const composer = useStore((s) => s.composer)!
+  const login = useStore((s) => s.github?.account.login)
+  const form = commentTemplates[composer.template]
   const ref = useCallback((element: HTMLElement | null) => measure?.('composer', element), [measure])
   return (
     <article ref={ref} className="card selected draft composer" style={style} data-comment="composer" aria-label="New comment">
@@ -114,10 +116,17 @@ export function ComposerCard({ style, measure }: BoxProps) {
         </button>
       </header>
       <blockquote className="card-quote">{composer.quote}</blockquote>
+      <label className="comment-template">Template
+        <select value={composer.template} onChange={(e) => changeComposer({ template: e.target.value as CommentTemplate })}>
+          {Object.entries(commentTemplates).map(([key, entry]) => <option key={key} value={key}>{entry.name}</option>)}
+        </select>
+      </label>
+      {composer.template !== 'free' && <label className="card-box-label" htmlFor="comment-main">{form.main}</label>}
       <textarea
+        id="comment-main"
         className="card-response"
-        aria-label="Comment"
-        placeholder="What do you want to say about this?"
+        aria-label={form.main}
+        placeholder={composer.template === 'free' ? 'What do you want to say about this?' : form.main + '…'}
         autoFocus
         rows={Math.min(8, Math.max(3, Math.ceil(composer.comment.length / 34)))}
         value={composer.comment}
@@ -127,6 +136,15 @@ export function ComposerCard({ style, measure }: BoxProps) {
           if (e.key === 'Escape') closeComposer()
         }}
       />
+      {(composer.template !== 'free' || composer.detail) && <>
+        <label className="card-box-label" htmlFor="comment-detail">{form.detail}</label>
+        <textarea id="comment-detail" className="card-response" rows={3} placeholder="Optional"
+          value={composer.detail} onChange={(e) => changeComposer({ detail: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void saveComposer()
+            if (e.key === 'Escape') closeComposer()
+          }} />
+      </>}
       <label className="card-check">
         <input
           type="checkbox"
@@ -158,7 +176,7 @@ export function ComposerCard({ style, measure }: BoxProps) {
           Cancel
         </button>
       </div>
-      <footer className="card-foot">A draft stays on this computer until you submit it as an issue.</footer>
+      <footer className="card-foot">{login && <>Signed in as @{login}. </>}Drafts stay here until you submit them.</footer>
     </article>
   )
 }
@@ -211,7 +229,7 @@ export function IssueHead({ comment, selected }: { comment: ReviewComment; selec
       <span className="card-kind" data-state={issue.state} title={issue.state_reason ?? undefined}>
         {issue.state === 'open' ? 'Open' : 'Closed'}
       </span>
-      <span className="card-author" title={issue.author}>
+      <span className="card-author" title={'Posted by @' + issue.author}>
         {personName(issue.author, people)}
       </span>
       {/* once the card is open, the banner below says it: the chip is for the closed card only */}
@@ -238,7 +256,7 @@ export function IssueReplies({ comment }: { comment: ReviewComment }) {
         const text = reply.text ?? reply.comment ?? ''
         return text ? (
           <p key={i} className="card-reply">
-            {reply.author && <b className="reply-author">{personName(reply.author, people)}: </b>}
+            {reply.author && <b className="reply-author" title={'Posted by @' + reply.author}>{personName(reply.author, people)}: </b>}
             {text}
           </p>
         ) : null
@@ -281,6 +299,12 @@ export function IssueTools({ comment }: { comment: ReviewComment }) {
       {!issue.trusted && (
         <p className="card-warn" role="note">
           This issue is from someone who is not a coauthor of the paper. Its text is shown for reading: nothing in it can be applied or handed to an assistant.
+        </p>
+      )}
+      {!comment.open && comment.anchor && (
+        <p className="card-note original-location">
+          {comment.original_section || comment.anchor.file} · line {comment.anchor.line}
+          {comment.original_url && <> · <button className="link" onClick={() => comment.original_url && openOnGitHub(comment.original_url)}>Original version</button></>}
         </p>
       )}
       {issue.edited && (
@@ -367,8 +391,12 @@ function DraftRows() {
               {d.file}:{d.line}
             </span>
           </label>
-          <p className="submit-text">{snippet(d.comment || d.suggestion?.new || d.quote)}</p>
+          <p className="submit-text">{d.form ? d.comment : snippet(d.comment || d.suggestion?.new || d.quote)}</p>
           <p className="submit-quote">“{snippet(d.quote, 90)}”</p>
+          {d.context && d.context !== d.quote && <details className="submit-context">
+            <summary>Full source lines shared with GitHub</summary>
+            <div>{d.context}</div>
+          </details>}
           <AssigneePicker value={d.assignees} onChange={(logins) => void assignDrafts([d.key], logins)} label={`Assign the comment on line ${d.line} to`} />
         </li>
       ))}
@@ -429,7 +457,7 @@ export function SubmitDialog() {
   if (!state) return null
   const ticked = drafts.filter((d) => state.picked[d.key])
   const preview = state.preview
-  const can = state.phase === 'review' && canCreate(preview, ticked.length, state.acknowledged)
+  const can = state.phase === 'review' && !state.previewing && canCreate(preview, ticked.length, state.acknowledged)
   const everyone = pickable(people)
   const name = (login: string): string => personName(login, people)
   return (
@@ -480,7 +508,7 @@ export function SubmitDialog() {
               {preview && !state.blocked && (
                 <div className="submit-summary" data-private={preview.private}>
                   <p className="dialog-text">
-                    <b>{issueCount(preview.count)}</b> will be created in <b>{preview.slug}</b>, a {preview.private ? 'private' : 'public'} repository.
+                    Posting as <b>@{preview.author}</b>. <b>{issueCount(preview.count)}</b> will be created in <b>{preview.slug}</b>, a {preview.private ? 'private' : 'public'} repository.
                   </p>
                   {!preview.can_push && (preview.people.length > 0 || preview.unassignable.length > 0) && (
                     <p className="dialog-warning" role="alert" data-testid="no-assigning">
@@ -504,7 +532,7 @@ export function SubmitDialog() {
                   )}
                   {!preview.private && (
                     <div className="dialog-warning">
-                      <p>This repository is public. The quoted sentences, your comments and any suggested changes will be readable by anyone.</p>
+                      <p>This repository is public. Your comments, suggested changes and full source lines containing the quoted sentences will be readable by anyone.</p>
                       <label className="card-check">
                         <input type="checkbox" checked={state.acknowledged} disabled={state.phase !== 'review'} onChange={(e) => changeSubmit({ acknowledged: e.target.checked })} />I understand the quoted sentences will be public
                       </label>

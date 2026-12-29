@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -153,6 +153,96 @@ test.describe('comments as GitHub issues', () => {
     await expect(composer).toHaveCount(0)
   }
 
+  test('right-clicking a selection or word opens a draft with an optional review template', async () => {
+    await open(seedRepo())
+    await openFile('_introduction.qmd')
+    // Exercise the real secondary click and IPC. Have the native menu choose its Add Comment item.
+    await running.app.evaluate(({ Menu }) => {
+      Menu.prototype.popup = function (options) {
+        const add = this.items.find((item) => item.label === 'Add Comment')
+        if (!add || !this.items.some((item) => item.role === 'copy')) throw new Error('Missing editor menu action')
+        add.click(add, options?.window, {} as Electron.KeyboardEvent)
+        options?.callback?.()
+      }
+    })
+    const line = page.locator('.cm-line', { hasText: 'Thompson sampling' }).first()
+    const composer = page.getByRole('article', { name: 'New comment' })
+    await select('Thompson sampling', 17)
+    await line.click({ button: 'right', position: { x: 14, y: 8 } })
+    await expect(composer.locator('.card-quote')).toHaveText('Thompson sampling')
+    await composer.getByLabel('Comment', { exact: true }).fill('Define the sampling strategy.')
+    await composer.getByLabel('Template').selectOption('revision')
+    await expect(composer.getByLabel('Requested change')).toHaveValue('Define the sampling strategy.')
+    await composer.getByLabel('Why it matters').fill('The prior affects the result.')
+    await expect(composer).toContainText('Signed in as @jsmith')
+    await expect(composer.getByLabel('Why it matters')).toHaveValue('The prior affects the result.')
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    await shot(running, 'comment-template')
+    await composer.getByRole('button', { name: 'Save draft' }).click()
+    await draftCards().getByRole('button', { name: 'Edit' }).click()
+    await expect(composer.getByLabel('Template')).toHaveValue('revision')
+    await expect(composer.getByLabel('Why it matters')).toHaveValue('The prior affects the result.')
+    await composer.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await line.click({ position: { x: 14, y: 8 } })
+    await line.click({ button: 'right', position: { x: 14, y: 8 } })
+    await expect(composer.locator('.card-quote')).toHaveText('Thompson')
+    await composer.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await page.getByRole('button', { name: 'Submit as issues…' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Submit comments as issues' })
+    await expect(dialog).toContainText('Posting as @jsmith')
+    expect(requests('POST', /./)).toHaveLength(0)
+    await dialog.getByRole('button', { name: 'Create 1 issue' }).click()
+    await expect(dialog).toContainText('Created 1 issue on GitHub')
+    const body = requests('POST', /issues$/)[0].request!.body.body
+    expect(body).toContain('Requested change — Define the sampling strategy.\n\nWhy it matters — The prior affects the result.')
+    expect(body).not.toContain('"form"')
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(card('ISSUE.1').locator('.card-author')).toHaveAttribute('title', 'Posted by @jsmith')
+  })
+
+  test('a resolved thread jumps to its edits across files and back, leaving missing changes readable', async () => {
+    const record = (id: string, file: string, old: string, replacement: string, before: string, after: string) => ({
+      id, file, old, new: replacement, before, after, at: '2026-12-01T10:00:00Z', by: 'hand', turn: null,
+    })
+    const folder = path.join(paper, 'reviews', 'issues')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(path.join(folder, '1.json'), JSON.stringify({ schema: 1, number: 1, status: 'applied', changes: [
+      record('first', INTRO, 'greedy ranking', 'Thompson sampling', '', ' searches over reagents instead of products'),
+      record('second', RESULTS, 'a few libraries', 'every library', 'The advantage held on ', ' in the panel.'),
+      record('missing', 'sections/_removed.qmd', 'former paragraph', 'this file was removed', '', ''),
+    ] }))
+    await open(seedRepo([issueOn(INTRO, 4, 'Thompson sampling', SENTENCE, 'Explain the method and report its performance.',
+      { state: 'closed', state_reason: 'completed' })]))
+    await page.getByRole('button', { name: /Resolved\s*1/ }).click()
+    await page.locator('.resolved-reviews .comment-row').click()
+    const c = card('ISSUE.1')
+    await expect(c.locator('.edit-jump')).toHaveText([INTRO + ':4', RESULTS + ':4'])
+    await expect(c.locator('.edit-unavailable')).toContainText('Location unavailable')
+    await shot(running, 'linked-changes')
+    await c.locator('.edit-jump').first().click()
+    const nav = page.getByRole('region', { name: 'Edits for #1' })
+    await expect(nav).toContainText('1 of 2')
+    await expect(page.locator('.cm-inspected-edit')).toHaveText('Thompson sampling')
+    await nav.getByRole('button', { name: 'Next edit' }).click()
+    await expect(page.locator('.tab.active')).toContainText('_results.qmd')
+    await expect(page.locator('.cm-inspected-edit')).toHaveText('every library')
+    await expect(nav.locator('del')).toHaveText('a few libraries')
+    await expect(nav.getByRole('button', { name: 'Next edit' })).toBeDisabled()
+    await shot(running, 'edit-navigation')
+    await nav.getByRole('button', { name: 'Previous edit' }).click()
+    await expect(page.locator('.cm-inspected-edit')).toHaveText('Thompson sampling')
+    await nav.getByRole('button', { name: 'Back to #1' }).click()
+    await expect(c).toHaveClass(/selected/)
+    await c.locator('.edit-jump').last().click()
+    await expect(nav).toContainText('2 of 2')
+    await nav.getByRole('button', { name: 'Back to #1' }).click()
+    await expect(page.locator('.tab.active')).toContainText('_introduction.qmd')
+    await expect(c).toHaveClass(/selected/)
+    await expect(page.locator('.cm-inspected-edit')).toHaveCount(0)
+    expect(requests('POST', /./)).toHaveLength(0)
+    expect(requests('PATCH', /./)).toHaveLength(0)
+  })
+
   test('a comment on a selection becomes a draft card at its line, and nothing is sent', async () => {
     await open(seedRepo())
     await openFile('_introduction.qmd')
@@ -257,9 +347,9 @@ test.describe('comments as GitHub issues', () => {
     expect(bodies[0].body).toContain('Say which Thompson sampling.')
     expect(bodies[1].assignees ?? []).toEqual([])
     expect(bodies[1].body).toContain('"quote": "Ultralarge libraries"')
-    // five calls come before the second issue is asked for (the failure test below counts on it)
+    // six calls (including the account check) come before the second issue is asked for (the failure test below counts on it)
     const calls = githubCalls(running).slice(before)
-    expect(calls.findIndex((c, i) => i > 0 && c.request?.method === 'POST' && /issues$/.test(c.request.path) && calls.slice(0, i).some((x) => x.request?.method === 'POST' && /issues$/.test(x.request.path)))).toBe(5)
+    expect(calls.findIndex((c, i) => i > 0 && c.request?.method === 'POST' && /issues$/.test(c.request.path) && calls.slice(0, i).some((x) => x.request?.method === 'POST' && /issues$/.test(x.request.path)))).toBe(6)
     expect(githubState(running).repos[SLUG].issues).toHaveLength(2)
 
     await dialog.getByRole('button', { name: 'Done' }).click()
@@ -293,6 +383,28 @@ test.describe('comments as GitHub issues', () => {
     await dialog.getByLabel('I understand the quoted sentences will be public').uncheck()
     await expect(create).toBeDisabled()
     expect(requests('POST', /issues$/)).toHaveLength(0)
+  })
+
+  test('a repository made public after preview needs fresh consent before the first write', async () => {
+    await open(seedRepo())
+    await openFile('_introduction.qmd')
+    await select('Thompson sampling', 17)
+    await comment('Check the estimator.')
+    await page.getByRole('button', { name: 'Submit as issues…' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Submit comments as issues' })
+    await expect(dialog).toContainText('a private repository')
+    await dialog.getByText('Full source lines shared with GitHub').click()
+    await expect(dialog.locator('.submit-context div')).toHaveText(SENTENCE)
+    fake(running, 'with gh.edit() as s:\n    s["repos"]["jsmith/paper"]["private"] = False')
+    const create = dialog.getByRole('button', { name: 'Create 1 issue' })
+    await create.click()
+    await expect(dialog).toContainText('a public repository')
+    await expect(dialog.getByRole('alert')).toContainText('Review the updated preview')
+    await expect(create).toBeDisabled()
+    await expect(dialog.getByLabel('I understand the quoted sentences will be public')).not.toBeChecked()
+    expect(requests('POST', /./)).toHaveLength(0)
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(draftCards()).toHaveCount(1)
   })
 
   test('an account that cannot push is told before the click and after: GitHub drops the assignees without a word', async () => {
@@ -333,8 +445,8 @@ test.describe('comments as GitHub issues', () => {
     await page.locator('.margin-drafts').getByRole('button', { name: 'Submit as issues…' }).click()
     const dialog = page.getByRole('dialog', { name: 'Submit comments as issues' })
     await expect(dialog).toContainText('2 issues will be created')
-    // GitHub goes away after the first issue: five calls work (the checks, and the first issue), the sixth does not
-    githubControl(running, { fail: 'offline', fail_after: 5 })
+    // GitHub goes away after the first issue: six calls work (the checks and the first issue), the seventh does not
+    githubControl(running, { fail: 'offline', fail_after: 6 })
     await dialog.getByRole('button', { name: 'Create 2 issues' }).click()
     await expect(dialog).toContainText('Created 1 issue before it stopped', { timeout: 30_000 })
     await expect(dialog.getByRole('alert')).toContainText('It stopped at the comment on line')

@@ -80,9 +80,8 @@ export async function boot(): Promise<void> {
     listenToExport(),
     ...listenToReferences(),
     ...listenToGitHub(),
-    // the issues are read again when the window comes back, at most every five minutes
+    watchCollaboration(),
     onWindowFocus(() => get().phase === 'ready' && void syncIssues('focus')),
-    // coauthors' versions are looked for when the window comes back too, at most every five minutes (its own limit)
     onWindowFocus(() => get().phase === 'ready' && void checkIncoming('focus')),
     listenToCloneLog(),
   ]
@@ -93,6 +92,27 @@ export async function boot(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Papers
 // ---------------------------------------------------------------------------
+
+/** A visible paper can receive issue activity without any Git commit or focus change. */
+function watchCollaboration(): () => void {
+  const tick = () => {
+    const state = get()
+    if (document.hidden || state.phase !== 'ready') return
+    void syncIssues('poll')
+    if (state.remote?.remote) void checkIncoming('focus')
+  }
+  const timer = window.setInterval(tick, 30_000)
+  const online = () => {
+    if (!document.hidden && get().phase === 'ready') void syncIssues('open')
+  }
+  window.addEventListener('online', online)
+  document.addEventListener('visibilitychange', tick)
+  return () => {
+    clearInterval(timer)
+    window.removeEventListener('online', online)
+    document.removeEventListener('visibilitychange', tick)
+  }
+}
 
 function onWindowFocus(fn: () => void): () => void {
   window.addEventListener('focus', fn)
@@ -176,6 +196,7 @@ export async function openPaper(folder: string): Promise<void> {
       comments: [],
       places: {},
       selectedComment: null,
+      editVisit: null,
       commentReveal: false,
       responseDrafts: reopening ? previous.responseDrafts : {},
       commentFilter: memory?.commentFilter ?? { round: null, status: 'open' },
@@ -191,7 +212,14 @@ export async function openPaper(folder: string): Promise<void> {
     void loadReviews()
     void loadDrafts()
     // never waited for: the paper opens at once, and a failure shows in the status bar
-    void syncIssues('open')
+    const initialLayout = get().layout
+    void syncIssues('open').then(() => {
+      // On a first visit (including a clone), surface the list even if the
+      // previous paper hid it. Never override a layout change during the read.
+      const state = get()
+      if (seq === openSeq && !memory && state.layout === initialLayout && !initialLayout.sidebarOpen &&
+          state.rounds.some((r) => r.source === 'github')) setLayout({ sidebarOpen: true }, false)
+    })
     resetSync()
     void startSync().catch(() => {}) // a look for coauthors' versions never stops a paper opening
     void loadHistory()
@@ -241,6 +269,7 @@ export async function openFile(path: string, line?: number, show = true): Promis
   set((s) => ({
     tabs: s.tabs.includes(path) ? s.tabs : [...s.tabs, path],
     active: show ? path : s.active,
+    editVisit: show ? null : s.editVisit,
     commentReveal: s.commentReveal && (!show || s.active === path),
   }))
   if (show) {
@@ -262,7 +291,7 @@ export function closeFile(path: string): void {
     const { [path]: _d, ...dirty } = s.dirty
     const { [path]: _c, ...conflicts } = s.conflicts
     const { [path]: _t, ...drafts } = s.drafts
-    return { tabs: left, active: next, commentReveal: s.commentReveal && active === next, dirty, conflicts, drafts, cursor: next ? s.cursor : null }
+    return { tabs: left, active: next, editVisit: active === next ? s.editVisit : null, commentReveal: s.commentReveal && active === next, dirty, conflicts, drafts, cursor: next ? s.cursor : null }
   })
   if (next) editor.show(next)
   reportDirty()
@@ -270,6 +299,7 @@ export function closeFile(path: string): void {
 }
 
 function onEdit(path: string): void {
+  if (get().editVisit?.change.file === path) set({ editVisit: null })
   const dirty = editor.isDirty(path)
   if (get().dirty[path] !== dirty) {
     set((s) => ({ dirty: { ...s.dirty, [path]: dirty } }))
@@ -321,6 +351,12 @@ export async function saveAll(): Promise<boolean> {
 /** Files changed on disk, by this app or by anything else. */
 async function onChanges(changes: FileChange[]): Promise<void> {
   const changed: string[] = []
+  const git = changes.filter((c) => c.path.startsWith('.git/'))
+  if (git.length) {
+    refreshHistorySoon(100)
+    if (git.some((c) => c.path === '.git/config')) void syncIssues('open')
+    else void syncIssues('focus')
+  }
   const reviewsDir = get().info?.reviews_dir
   if (reviewsDir && changes.some((c) => isLedgerFile(c.path, reviewsDir))) reloadReviewsSoon()
   // the paper's references: a .bib, or the settings that name the .bib files (whether or not they are open here)

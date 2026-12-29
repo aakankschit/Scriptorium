@@ -1,13 +1,13 @@
 /** Comments as GitHub issues: the decisions that need no window, so that they can be tested without one. */
 
-import type { CommentDraft, GitHubPeople, GitHubPerson, ReviewComment, SubmitPreview } from '@shared/types'
+import type { CommentTemplate, CommentDraft, GitHubPeople, GitHubPerson, ReviewComment, SubmitPreview } from '@shared/types'
 import { findNear } from './versionText'
 
 /** The statuses that close a comment (`ledger.CLOSED` in the backend). An issue is closed when its comment is. */
 export const CLOSED_STATUSES: readonly string[] = ['applied', 'answered', 'declined', 'duplicate', 'noted']
 
 /** How often a window that is regained is allowed to read GitHub again. */
-export const REFRESH_EVERY_MS = 5 * 60 * 1000
+export const REFRESH_EVERY_MS = 10_000
 
 // ---------------------------------------------------------------------------
 // How a person reads an issue comment's ID
@@ -29,6 +29,20 @@ export function commentInMessage(id: string): string {
 // ---------------------------------------------------------------------------
 // A draft from a selection
 // ---------------------------------------------------------------------------
+
+export const commentTemplates = {
+  free: { name: 'Freeform', main: 'Comment', detail: 'Additional details' },
+  clarify: { name: 'Clarification', main: 'Question', detail: 'What needs explaining' },
+  evidence: { name: 'Evidence or citation', main: 'Claim to support', detail: 'Suggested source or evidence' },
+  revision: { name: 'Revision request', main: 'Requested change', detail: 'Why it matters' },
+} satisfies Record<CommentTemplate, { name: string; main: string; detail: string }>
+
+/** Only filled fields travel to GitHub. The editable form stays in the local draft. */
+export function templateText(template: CommentTemplate, main: string, detail: string): string {
+  const labels = commentTemplates[template]
+  return [main.trim() && (template === 'free' ? main.trim() : labels.main + ' — ' + main.trim()),
+    detail.trim() && labels.detail + ' — ' + detail.trim()].filter(Boolean).join('\n\n')
+}
 
 export interface SelectedPassage {
   /** 1-based. */
@@ -277,7 +291,7 @@ export function personLabel(login: string, people: GitHubPeople | null): string 
 /**
  * Whether to read the issues from GitHub now. A person asking for it always gets it (unless it is under way); the
  * paper opening gets it; a window coming back to the front gets it only when the last reading was more than
- * five minutes ago.
+ * ten seconds ago.
  */
 export function refreshDue(now: number, last: number | null, busy: boolean, why: 'open' | 'focus' | 'asked'): boolean {
   if (busy) return false

@@ -133,6 +133,66 @@ test.describe('Open from GitHub', () => {
     expect(git(path.join(parent, 'test-paper'), 'config', '--get', 'remote.origin.url')).toBe('https://github.com/jsmith/test-paper.git')
   })
 
+  test('a clone immediately lists open issues and keeps closed discussions under the original section', async () => {
+    const bare = bareOfPaper()
+    const parent = folder()
+    const sha = git(bare, 'rev-parse', 'HEAD')
+    const slug = 'jsmith/test-paper'
+    const file = 'sections/_introduction.qmd'
+    const sentence = 'Thompson sampling searches over reagents instead of products [@smith2020].'
+    const issue = (key: string, comment: string, state: string) => ({
+      title: 'Introduction: ' + comment,
+      body: '> Thompson sampling\n\n' + comment + '\n\n`' + file + '`, line 4 · [as it read when this was written](https://github.com/' + slug + '/blob/' + sha + '/' + file + '#L4)\n\n<!-- scriptorium:comment\n' + JSON.stringify({
+        v: 1, key, file, line: 4, end_line: 4, quote: 'Thompson sampling', context: sentence, comment, sha, suggestion: null,
+      }) + '\n-->\n',
+      author: 'jdoe', state, association: 'COLLABORATOR',
+    })
+    const issues = [
+      issue('aaaaaaaaaaaa', 'Explain the sampling step', 'open'),
+      { ...issue('bbbbbbbbbbbb', 'Cite the original paper', 'closed'), comments: [{ body: 'Citation added.', author: 'jsmith' }] },
+      { title: 'Other issue', body: 'Unrelated', labels: ['scriptorium'] },
+    ]
+    running = await launch(null, undefined, { github: { repos: { [slug]: { ...REPOS[slug], issues } } } })
+    page = running.page
+    redirectGitHub(running, slug, bare)
+    await picksFolder(parent)
+    await page.getByRole('button', { name: 'Open from GitHub…' }).click()
+    await rows().filter({ hasText: slug }).click()
+    await dialog().getByRole('button', { name: 'Choose Folder…' }).click()
+    await dialog().getByRole('button', { name: 'Clone and Open' }).click()
+    await expect(page.locator('.round-row')).toHaveText('GitHub issues1 open', { timeout: 30_000 })
+    await expect(page.locator('.comment-row-id')).toHaveText(['#1'])
+    const resolved = page.getByRole('button', { name: /Resolved\s*1/ })
+    await expect(resolved).toHaveAttribute('aria-expanded', 'false')
+    await resolved.click()
+    await expect(page.locator('.resolved-section')).toHaveText('1. Introduction')
+    await page.locator('.resolved-reviews .comment-row').click()
+    await expect(page.locator('.tab.active')).toContainText('_introduction.qmd')
+    const card = page.locator('.card.selected[data-comment="ISSUE.2"]')
+    await expect(card).toContainText('Citation added.')
+    await expect(card.getByRole('button', { name: 'Original version' })).toBeVisible()
+    await expect(page.locator('.statusbar')).toContainText('Backend ready')
+    await expect(page.getByRole('button', { name: 'Refresh GitHub issues' })).toBeVisible()
+    await expect.poll(() => page.locator('.round-row .file-name').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await snap(running, 'clone-resolved')
+    expect(githubCalls(running).filter((c) => c.request && c.request.method !== 'GET')).toEqual([])
+    const clone = path.join(parent, 'test-paper')
+    expect(git(clone, 'status', '--porcelain')).toBe('')
+    // An outside pull can update one JSON record without changing comments.json.
+    const ledger = path.join(clone, 'reviews', 'issues')
+    mkdirSync(ledger, { recursive: true })
+    writeFileSync(path.join(ledger, '2.json'), JSON.stringify({ schema: 1, number: 2, status: 'answered', response: 'Now in the introduction.' }))
+    await expect(card.getByLabel('Response to #2')).toHaveValue('Now in the introduction.')
+    // No focus changes or manual refresh. GitHub reopens the thread, with no Git commit.
+    const stateFile = path.join(running.github.folder, 'state.json')
+    const state = JSON.parse(readFileSync(stateFile, 'utf8'))
+    state.repos[slug].issues[1].state = 'open'
+    writeFileSync(stateFile, JSON.stringify(state))
+    await expect(page.locator('.round-row')).toHaveText('GitHub issues2 open', { timeout: 50_000 })
+    await expect(page.locator('.resolved-toggle')).toHaveCount(0)
+    await expect(page.locator('.comment-row-id')).toHaveText(['#1', '#2'])
+  })
+
   test('a folder that has something in it gives a sentence, and nothing is copied', async () => {
     const bare = bareOfPaper()
     const parent = folder()

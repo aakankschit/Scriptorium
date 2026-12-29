@@ -390,6 +390,9 @@ export interface ReviewComment {
   where: CommentPlace | null
   /** The GitHub issue this comment is, for the round of issues; null for every other comment. */
   issue: IssueInfo | null
+  /** The reviewer's section and source version, independent of later relocation. */
+  original_section?: string | null
+  original_url?: string | null
 }
 
 export const COMMENT_STATUSES = ['open', 'applied', 'partial', 'answered', 'declined', 'deferred', 'duplicate', 'noted'] as const
@@ -981,11 +984,21 @@ export interface ChangeRecord {
 export type ChangeStanding = 'stands' | 'edited' | 'gone'
 
 /** A comment's recorded changes as they are in the paper now (`changes.states`). */
+/** Live UTF-16 offsets into the editor buffer. Zero width denotes a deletion or a later edit. */
+export interface ChangeLocation {
+  line: number | null
+  end_line: number | null
+  from: number | null
+  to: number | null
+}
+
+export type LocatedChange = ChangeRecord & ChangeLocation & { state: ChangeStanding | 'revised'; replaced_by: string | null }
+
 export interface ChangeState {
   state: ChangeStanding
   /** The comments whose changes replaced any of this one's. */
   by: string[]
-  records: (ChangeRecord & { state: ChangeStanding | 'revised'; line: number | null; replaced_by: string | null })[]
+  records: LocatedChange[]
 }
 
 /** A change since the baseline that is not tied to a comment yet (`changes.candidates`). */
@@ -1107,9 +1120,10 @@ export interface GitHubPerson { login: string; name: string | null }
 export interface CoauthorLink { initials: string; name: string; email: string | null; github: string | null }
 export interface GitHubPeople { me: string | null; assignable: GitHubPerson[]; coauthors: CoauthorLink[] }
 export interface GitHubRepoChoice { slug: string; private: boolean; description: string | null; updated: string | null }
-export interface CommentDraft { key: string; file: string; line: number; end_line: number; quote: string; context: string; comment: string; suggestion: { old: string; new: string } | null; assignees: string[]; created: string; sha: string | null }
+export type CommentTemplate = 'free' | 'clarify' | 'evidence' | 'revision'
+export interface CommentDraft { form?: { template: CommentTemplate; main: string; detail: string }; key: string; file: string; line: number; end_line: number; quote: string; context: string; comment: string; suggestion: { old: string; new: string } | null; assignees: string[]; created: string; sha: string | null }
 export interface IssueInfo { number: number; url: string; state: 'open' | 'closed'; state_reason: string | null; author: string; assignees: string[]; pending: 'held' | 'retry' | null; pending_why: string | null; trusted: boolean; edited: boolean }
-export interface SubmitPreview { slug: string; url: string; private: boolean; visibility: string; has_issues: boolean; can_push: boolean; count: number; people: { login: string; name: string | null; count: number }[]; unassignable: string[]; unlinked: number; problems: string[] }
+export interface SubmitPreview { confirmation: string; author: string; slug: string; url: string; private: boolean; visibility: string; has_issues: boolean; can_push: boolean; count: number; people: { login: string; name: string | null; count: number }[]; unassignable: string[]; unlinked: number; problems: string[] }
 export interface SubmitResult { created: { key: string; number: number; url: string; assignees: string[]; dropped: string[]; dropped_why: string | null }[]; failed: { key: string; why: string } | null; remaining: string[] }
 export interface IssueSync { synced: string | null; total: number; new: number[]; changed: number[]; pushed: number[]; why: string | null }
 /** Why a sync call failed, as the backend names it (the JSON-RPC error's `data`, or `sync.status`'s top-level `kind`). */
@@ -1381,7 +1395,7 @@ export interface Settings {
   claudeAuth: ClaudeAuth | null
   /** The last chat about each paper with each assistant, to go back to (legacy / general agent). */
   chats: Record<string, Partial<Record<AssistantId, { sessionId: string; at: string }>>>
-  /** By paper folder: post my status changes to GitHub without asking ("Do this from now on for this paper"). */
+  /** By paper folder and repository: post my status changes to GitHub without asking ("Do this from now on for this paper"). */
   githubPost: Record<string, boolean>
   /** The last chat about each paper keyed by "<assistant>:<agent>" so switching agents keeps each thread. */
   agentChats?: Record<string, Record<string, { sessionId: string; at: string }>>

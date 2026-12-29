@@ -571,3 +571,37 @@ def test_a_turn_that_rewrote_another_comments_change_is_found_after_it(paper, ro
     results(paper, page(INTRO, TABLE, OUTRO + " More."))
     done = history.checkpoint(paper, kind="turn-after", meta={"turn": "t2"})["id"]
     assert changes.turn_touched(paper, rounds, quiet, done) == [], "words no comment changed"
+
+
+def test_visit_uses_current_editor_text_and_utf16_ranges(paper, rounds):
+    made = only(edit_for(rounds, paper, "JS3.08", AFTER))
+    c = Client(paper)
+    try:
+        params = dict(comment="JS3.08", file=made["file"], record=made["id"])
+        # A duplicate without the surrounding sentence and a non-BMP symbol before the real edit.
+        text = "🧪 " + made["new"] + "\n\n" + AFTER.replace("RMSE of", "RMSE\nof")
+        pos = c.result("changes.locate", **params, text=text)
+        assert (pos["line"], pos["end_line"], pos["state"]) == (5, 6, "stands")
+        raw = text.encode("utf-16-le")
+        assert raw[pos["from"] * 2:pos["to"] * 2].decode("utf-16-le") == made["new"].replace("RMSE of", "RMSE\nof")
+        shown = c.result("changes.states", buffers={made["file"]: text})["JS3.08"]["records"][0]
+        assert all(shown[k] == v for k, v in pos.items())
+        gone = c.result("changes.locate", **params, text="")
+        assert gone["state"] == "gone" and gone["from"] is None
+        assert "no longer linked" in c.call("changes.locate", **{**params, "file": "other.qmd"}, text=text)["error"]["message"]
+        assert results(paper) == AFTER
+    finally:
+        c.close()
+
+
+def test_identical_substitutions_are_independently_selectable(paper, rounds):
+    before = page("We used a uniform prior in the first analysis.", INTRO, OUTRO, "The second dataset used a uniform prior for comparison.")
+    results(paper, before)
+    changes.set_baseline(paper)
+    results(paper, before.replace("uniform", "weak"))
+    options = changes.candidates(paper, rounds, "JS3.08")
+    assert len(options) == len({option["key"] for option in options}) == 2
+    assert changes.attribute(paper, rounds, "JS3.08", [options[0]["key"]])["left"] == 1
+    changes.attribute(paper, rounds, "JS3.08", [options[1]["key"]])
+    edits = changes.states(rounds)["JS3.08"]["records"]
+    assert [r["line"] for r in edits] == [1, 7]

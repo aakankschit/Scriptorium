@@ -12,6 +12,9 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { FileChange } from '@shared/types'
 
+// Record commits, checkouts, fetches and remote changes without walking Git
+// objects or responding to the index locks taken by status checks.
+const GIT_SIGNALS = new Set(['.git/HEAD', '.git/logs/HEAD', '.git/config', '.git/packed-refs', '.git/FETCH_HEAD'])
 const WATCHED = /\.(qmd|md|bib|ya?ml|toml|csl|json|tex|py)$/i
 const IGNORED_TOP = new Set(['.git', '.quarto', '.scriptorium', '.manuscript-kit', '_output', '_site', '_book', '_freeze', 'node_modules', '.venv'])
 /** Folders the look through the paper never enters, at any depth: large, and not the paper's text. */
@@ -19,6 +22,7 @@ const NOT_ENTERED = new Set(['.git', 'node_modules', '.venv', '__pycache__', '.i
 
 /** Is a change to this path (from the paper's folder) worth telling the window about? */
 export function isWatched(rel: string): boolean {
+  if (GIT_SIGNALS.has(rel)) return true
   const parts = rel.split('/')
   if (IGNORED_TOP.has(parts[0]) || parts.some((part) => NOT_ENTERED.has(part))) return false
   const name = parts[parts.length - 1]
@@ -86,6 +90,10 @@ export async function scan(repo: string, envs = new Set<string>()): Promise<Map<
     }
   }
   await walk(repo, '')
+  await Promise.all([...GIT_SIGNALS].map(async (rel) => {
+    const stamp = await stampOf(path.join(repo, rel))
+    if (stamp) seen.set(rel, stamp)
+  }))
   return seen
 }
 

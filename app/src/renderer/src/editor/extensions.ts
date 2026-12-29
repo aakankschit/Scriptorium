@@ -337,6 +337,27 @@ class ChangeChip extends WidgetType {
   }
 }
 
+/** One edit the reviewer is inspecting. Clear it as soon as the buffer changes. */
+export const inspectEdit = StateEffect.define<{ from: number; to: number } | null>()
+
+const inspectedEdit = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    if (tr.docChanged) return Decoration.none
+    for (const effect of tr.effects) {
+      if (!effect.is(inspectEdit)) continue
+      if (!effect.value) return Decoration.none
+      const { from, to } = effect.value
+      if (from < 0 || to < from || to > tr.state.doc.length) return Decoration.none
+      return Decoration.set([from === to
+        ? Decoration.line({ class: 'cm-inspected-line' }).range(tr.state.doc.lineAt(from).from)
+        : Decoration.mark({ class: 'cm-inspected-edit' }).range(from, to)])
+    }
+    return value
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
 const changeMarkField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
@@ -422,6 +443,7 @@ export function bufferExtensions(path: string, hooks: BufferHooks, figures?: Fig
     commentField,
     /\.(qmd|md|markdown)$/i.test(path) ? commentButton : [],
     changeMarkField,
+    inspectedEdit,
     compareCompartment.of([]),
     changeBarsCompartment.of([]),
     figures && /\.(qmd|md|markdown)$/i.test(path) ? figureExtension(figures) : [],

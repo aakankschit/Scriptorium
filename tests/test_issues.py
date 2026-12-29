@@ -1245,3 +1245,143 @@ def test_a_held_response_that_fails_offline_never_reopens_on_the_next_push(ghpap
     assert [r for r in fake.requests("PATCH") if (r["body"] or {}).get("state") == "open"] == []
     assert c["issue"]["state"] == "closed" and c["issue"]["pending"] is None and c["status"] == "declined"
     assert len(fake.requests("POST", f"repos/{SLUG}/issues/2/comments")) == 1
+
+
+def test_clone_recovers_original_section_even_when_source_was_renamed(ghpaper, tmp_path):
+    paper, fake = ghpaper
+    path = paper / "sections/_intro.qmd"
+    path.write_text("# Introduction\n\n## Prior work\n\n" + QUOTE + "\n", encoding="utf-8")
+    git(paper, "commit", "-qam", "Original section")
+    sha = git(paper, "rev-parse", "HEAD")
+    body = I.render_body(draft(sha=sha, line=5, end_line=5, context=QUOTE), SLUG, link=True)
+    fake.add_issue(SLUG, title="Introduction: Clarify.", body=body, state="closed", association="COLLABORATOR")
+    git(paper, "mv", "sections/_intro.qmd", "sections/_background.qmd")
+    main = paper / "manuscript.qmd"
+    main.write_text(main.read_text().replace("_intro.qmd", "_background.qmd"), encoding="utf-8")
+    git(paper, "commit", "-qam", "Rename section")
+    clone = tmp_path / "fresh"
+    git(paper, "clone", "-q", str(paper), str(clone))
+    git(clone, "remote", "set-url", "origin", f"https://github.com/{SLUG}.git")
+    rd = clone / "reviews"
+    assert I.sync(clone, rd)["new"] == [1]
+    c = comment(rd, "ISSUE.1")
+    assert c["status"] == "applied" and c["original_section"] == "Prior work"
+    assert c["original_url"] == f"https://github.com/{SLUG}/blob/{sha}/sections/_intro.qmd#L5"
+    assert c["anchor"]["file"] == "sections/_intro.qmd"
+    assert git(clone, "status", "--porcelain") == ""
+
+
+def test_sync_reports_deleted_comments_and_retires_the_last_round(ghpaper):
+    paper, fake = ghpaper
+    submit_three(paper)
+    rd = paper / "reviews"
+    with fake.edit() as state:
+        state["repos"][SLUG]["issues"].clear()
+    assert I.sync(paper, rd)["changed"] == [1, 2, 3]
+    assert not ledger.issues_available(rd)
+
+
+@pytest.mark.parametrize("ordinary", [True, False])
+def test_retry_cannot_cross_repositories_even_with_an_overlapping_number(ghpaper, ordinary):
+    paper, fake = ghpaper
+    submit_three(paper)
+    rd = paper / "reviews"
+    ledger.set_fields(rd, "ISSUE.1", status="answered", response="Private response.")
+    ledger.note_issue_status(rd, "ISSUE.1", "answered", True)
+    other = "jsmith/other"
+    fake.add_repo(other, private=False)
+    body = "Unrelated." if ordinary else fake.state["repos"][SLUG]["issues"][0]["body"]
+    fake.add_issue(other, title="Different paper", body=body)
+    fake.clear_calls()
+    git(paper, "remote", "set-url", "origin", f"https://github.com/{other}.git")
+    with pytest.raises(github.GitHubError, match="repository changed"):
+        I.reply(paper, "ISSUE.1", "Wrong destination.")
+    for _ in range(2):
+        result = I.sync(paper, rd)
+        assert not result["pushed"] and result["why"]
+    assert not fake.requests("POST") and not fake.requests("PATCH")
+    assert fake.state["repos"][other]["issues"][0]["state"] == "open"
+    if not ordinary:
+        assert not comment(rd, "ISSUE.1")["response"]
+    git(paper, "remote", "set-url", "origin", f"https://github.com/{SLUG}.git")
+    assert I.sync(paper, rd)["pushed"] == [1]
+
+
+@pytest.mark.parametrize("change", ["slug", "visibility", "draft", "account"])
+def test_preview_must_still_match_before_any_write(ghpaper, change):
+    paper, fake = ghpaper
+    d = I.save_draft(paper, draft())
+    keys = [d["key"]]
+    preview = I.preview(paper, keys)
+    if change == "slug":
+        fake.add_repo("jsmith/other", private=False)
+        git(paper, "remote", "set-url", "origin", "https://github.com/jsmith/other.git")
+    elif change == "account":
+        assert preview["author"] == "jsmith"
+        with fake.edit() as state:
+            state["login"] = "jdoe"
+    elif change == "visibility":
+        with fake.edit() as state:
+            state["repos"][SLUG]["private"] = False
+    else:
+        I.save_draft(paper, {**d, "comment": "A changed draft."})
+    with pytest.raises(github.GitHubError, match="preview"):
+        I.submit(paper, keys, confirmation=preview["confirmation"])
+    assert len(I.drafts(paper)) == 1
+    assert not fake.requests("POST") and not fake.requests("PATCH")
+
+
+def test_reviewer_pulls_changes_for_their_issue_in_two_files(ghpaper, tmp_path, monkeypatch):
+    """The issue carries the discussion. The pushed paper carries its linked edits."""
+    author, fake = ghpaper
+    reviewer = tmp_path / "reviewer"
+    remote = git(author, "remote", "get-url", "origin")
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    git(author, "clone", "-q", remote, str(reviewer))
+    git(reviewer, "remote", "set-url", "origin", f"https://github.com/{SLUG}.git")
+    git(reviewer, "config", f"url.{remote}.insteadOf", f"https://github.com/{SLUG}.git")
+    with fake.edit() as state:
+        state["login"] = "jdoe"
+    monkeypatch.chdir(reviewer)
+    d = I.save_draft(reviewer, draft(sha=git(reviewer, "rev-parse", "HEAD"), context=QUOTE, assignees=["jsmith"]))
+    keys = [d["key"]]
+    preview = I.preview(reviewer, keys)
+    assert preview["author"] == "jdoe"
+    I.submit(reviewer, keys, confirmation=preview["confirmation"])
+
+    with fake.edit() as state:
+        state["login"] = "jsmith"
+    monkeypatch.chdir(author)
+    rd = author / "reviews"
+    assert I.sync(author, rd)["new"] == [1]
+    changes.ensure_baseline(author)
+    replacements = {"sections/_intro.qmd": ("legacy", "fixed-budget"),
+                    "sections/si/_extra.qmd": ("random", "stratified")}
+    for file, (old, new) in replacements.items():
+        path = author / file
+        path.write_text(path.read_text().replace(old, new), encoding="utf-8")
+    offered = changes.candidates(author, rd, "ISSUE.1")
+    assert len(offered) == 2
+    changes.attribute(author, rd, "ISSUE.1", [x["key"] for x in offered])
+    ledger.set_fields(rd, "ISSUE.1", status="applied", response="Clarified both passages.")
+    ledger.note_issue_status(rd, "ISSUE.1", "applied", True)
+    I.push_status(author, rd, "ISSUE.1", post=True)
+    git(author, "add", "sections", "reviews/issues/1.json")
+    git(author, "commit", "-qm", "Address the review")
+    git(author, "push", "-q", "origin", "main")
+
+    with fake.edit() as state:
+        state["login"] = "jdoe"
+    monkeypatch.chdir(reviewer)
+    rd = reviewer / "reviews"
+    I.sync(reviewer, rd)
+    card = comment(rd, "ISSUE.1")
+    assert card["author"] == "jdoe" and card["replies"][0]["author"] == "jsmith"
+    assert card["issue"]["state"] == "closed" and not card["changes"]
+    git(reviewer, "pull", "-q", "--ff-only")
+    linked = changes.states(rd)["ISSUE.1"]["records"]
+    assert {r["file"] for r in linked} == set(replacements)
+    for r in linked:
+        assert r["state"] == "stands"
+        text = (reviewer / r["file"]).read_text()
+        assert text[r["from"]:r["to"]] == replacements[r["file"]][1]

@@ -582,4 +582,3 @@ export function ConflictDialog() {
     </div>
   )
 }
-

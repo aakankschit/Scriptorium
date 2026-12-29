@@ -93,6 +93,7 @@ const api = {
   /** Run the command that fixes the paper's Python: `shown` is that command as the author was shown it, and
    * nothing else is run. What it prints arrives through `onTaskLog`. Its exit code. */
   runFix: (shown: string): Promise<number | null> => ipcRenderer.invoke('env:fix', shown),
+  commentMenu: (): Promise<boolean> => ipcRenderer.invoke('editor:comment-menu'),
   /** Put text on the clipboard. */
   copy: (text: string): Promise<void> => ipcRenderer.invoke('clipboard:write', text),
   /** Choose an interpreter's file, for a Python the app did not find itself. */

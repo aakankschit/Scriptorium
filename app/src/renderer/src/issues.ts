@@ -6,7 +6,7 @@ import { notify, save } from './actions'
 import { editor } from './editor/controller'
 import { setCommentButtonHandler } from './editor/commentButton'
 import { unwrapped } from './lib/errors'
-import { notAssigned, personName, signOutBlocked, signOutNote, commentLabel, isSourceFile, needsPush, passageOf, postPlan, pushInBackground, postWords, refreshDue } from './lib/issues'
+import { templateText, canCreate, notAssigned, personName, signOutBlocked, signOutNote, commentLabel, isSourceFile, needsPush, passageOf, postPlan, pushInBackground, postWords, refreshDue } from './lib/issues'
 import { loadReviews } from './reviews'
 import { get, set, useStore, type Composer, type SubmitState } from './store'
 
@@ -47,8 +47,27 @@ const NOT_A_SOURCE = (path: string): string =>
 
 /** Comment on the words selected in the editor (the button beside them, the menu, the shortcut). */
 export async function commentOnSelection(): Promise<void> {
-  if (get().phase !== 'ready' || !get().info) return
-  const selection = editor.selectionRange()
+  return startComment(editor.selectionRange())
+}
+
+export async function commentMenu(event: MouseEvent): Promise<void> {
+  const { info, composer } = get()
+  if (!info || composer || document.querySelector('.overlay')) return
+  const range = editor.commentRangeAt(event.clientX, event.clientY)
+  if (!range || !isSourceFile(range.path, sourcePaths())) return
+  event.preventDefault()
+  if (!(await api.commentMenu())) return
+  if (!stillHere(info.repo) || get().composer || editor.proposing || editor.active !== range.path) return
+  if (editor.text(range.path) !== range.text) {
+    notify('The text changed while the menu was open. Select the passage again.', 'info')
+    return
+  }
+  await startComment(range)
+}
+
+async function startComment(selection: ReturnType<typeof editor.selectionRange>): Promise<void> {
+  const { info, phase } = get()
+  if (phase !== 'ready' || !info || get().composer) return
   if (!selection) {
     notify('Select the words you want to comment on first.', 'info')
     return
@@ -64,11 +83,13 @@ export async function commentOnSelection(): Promise<void> {
   }
   // what the backend reads is what is on screen: the file is saved first
   if (editor.isDirty(selection.path) && !(await save(selection.path))) return
+  if (!stillHere(info.repo) || editor.active !== selection.path) return
   if (!get().layout.marginOpen) set((s) => ({ layout: { ...s.layout, marginOpen: true } }))
   set({
     issuesMinimized: false,
+    editVisit: null,
     commentReveal: true,
-    composer: { key: null, file: selection.path, ...passage, comment: '', suggesting: false, replacement: passage.quote, assignees: [], busy: false, error: null },
+    composer: { key: null, file: selection.path, ...passage, comment: '', template: 'free', detail: '', suggesting: false, replacement: passage.quote, assignees: [], busy: false, error: null },
   })
 }
 
@@ -78,6 +99,7 @@ export function editDraft(key: string): void {
   if (!draft) return
   set({
     issuesMinimized: false,
+    editVisit: null,
     commentReveal: true,
     composer: {
       key,
@@ -86,7 +108,9 @@ export function editDraft(key: string): void {
       end_line: draft.end_line,
       quote: draft.quote,
       context: draft.context,
-      comment: draft.comment,
+      comment: draft.form?.main ?? draft.comment,
+      template: draft.form?.template ?? 'free',
+      detail: draft.form?.detail ?? '',
       suggesting: !!draft.suggestion,
       replacement: draft.suggestion?.new ?? draft.quote,
       assignees: draft.assignees,
@@ -108,7 +132,7 @@ export function closeComposer(): void {
 export async function saveComposer(): Promise<void> {
   const composer = get().composer
   if (!composer || composer.busy) return
-  const comment = composer.comment.trim()
+  const comment = templateText(composer.template, composer.comment, composer.detail)
   const suggestion = composer.suggesting && composer.replacement !== composer.quote ? { old: composer.quote, new: composer.replacement } : null
   if (!comment && !suggestion) {
     changeComposer({ error: 'Write the comment first.' })
@@ -133,6 +157,8 @@ export async function saveComposer(): Promise<void> {
         quote: composer.quote,
         context: composer.context,
         comment,
+        form: composer.template !== 'free' || composer.detail.trim()
+          ? { template: composer.template, main: composer.comment, detail: composer.detail } : undefined,
         suggestion,
         assignees: composer.assignees,
       },
@@ -216,7 +242,7 @@ export async function previewSubmit(): Promise<void> {
     changeSubmit({ preview: null, previewing: false, blocked: null })
     return
   }
-  changeSubmit({ previewing: true, blocked: null })
+  changeSubmit({ previewing: true, blocked: null, acknowledged: false })
   try {
     const preview = await api.backendCall<SubmitPreview>('issues.preview', { keys })
     if (run === previewRun) changeSubmit({ preview, previewing: false })
@@ -253,74 +279,85 @@ export async function createIssues(): Promise<void> {
   const state = get().submitting
   if (!state || state.phase !== 'review' || !state.preview) return
   const keys = get().commentDrafts.filter((d) => state.picked[d.key]).map((d) => d.key)
-  if (!keys.length) return
+  if (state.previewing || !canCreate(state.preview, keys.length, state.acknowledged)) return
   changeSubmit({ phase: 'busy', error: null })
   const repo = get().info?.repo
   try {
-    const result = await api.backendCall<SubmitResult>('issues.submit', { keys })
+    const result = await api.backendCall<SubmitResult>('issues.submit', { keys, confirmation: state.preview.confirmation })
     if (!stillHere(repo)) return
     changeSubmit({ phase: 'done', result })
   } catch (e) {
-    changeSubmit({ phase: 'review', error: message(e) })
+    if (!stillHere(repo)) return
+    changeSubmit({ phase: 'review', error: message(e), preview: null, acknowledged: false })
+    await loadDrafts()
+    await previewSubmit()
+    return
   }
-  await loadDrafts()
+  // Load the posted cards before removing the last draft. Otherwise the
+  // temporarily empty margin treats the composer as a dismissed thread.
   await loadReviews()
+  if (!stillHere(repo)) return
+  if (!get().selectedComment) set({ commentReveal: false })
+  await loadDrafts()
 }
 
 // ---------------------------------------------------------------------------
 // Reading the issues from GitHub
 // ---------------------------------------------------------------------------
 
-let askedAgain = false
+let syncGeneration = 0
+let queued: 'asked' | 'open' | null = null
 
-/**
- * Read the paper's issues from GitHub. It never blocks: the paper is usable while it runs. Not being signed in,
- * or the paper not being on GitHub, is a quiet state (nothing is tried, nothing is reported) unless the person asked.
- */
-export async function syncIssues(why: 'open' | 'focus' | 'asked'): Promise<void> {
-  const repo = get().info?.repo
-  if (get().phase !== 'ready' || !repo) return
-  const now = Date.now()
-  // asked for while one is under way (the paper just opened): read again when it ends, so that nothing is missed
-  if (why === 'asked' && get().issueSync.busy) askedAgain = true
-  if (!refreshDue(now, get().issueSync.at, get().issueSync.busy, why)) return
-  if (why === 'focus' && !get().github) return // never looked: the open will
-  const before = get().github
-  await loadGitHub()
-  if (!stillHere(repo)) return
-  const github = get().github
-  // GitHub could not be reached just now, though this window knew the person was signed in: reading says why, in the
-  // status bar, rather than the paper looking as if it were not on GitHub
-  const unreachable = !!before?.account.signed_in && (!!github?.account.why || !!github?.repo_why) && (!github?.account.signed_in || !github.repo)
-  if (!unreachable && (!github?.account.signed_in || !github.repo)) {
-    if (why === 'asked') {
-      notify(!github?.account.signed_in ? 'Sign in to GitHub to read the issues. The status bar item at the right does that.' : (github.repo_why ?? 'This paper is not on GitHub.'), 'info')
-    }
+/** Reserve the whole refresh, including account discovery. Opening or an explicit
+ * request during a read gets one follow-up. Background ticks never pile up. */
+export async function syncIssues(why: 'open' | 'focus' | 'asked' | 'poll'): Promise<void> {
+  const { info, phase, issueSync, github } = get()
+  const repo = info?.repo
+  if (phase !== 'ready' || !repo) return
+  if (issueSync.busy) {
+    if (why === 'asked' || (why === 'open' && !queued)) queued = why
     return
   }
-  set({ issueSync: { busy: true, at: now, why: null } })
+  if (why === 'poll' && !github?.repo?.has_issues && !issueSync.why) return
+  if (!refreshDue(Date.now(), issueSync.at, false, why === 'poll' ? 'focus' : why)) return
+  const generation = syncGeneration
+  const current = () => stillHere(repo) && generation === syncGeneration
+  const background = why === 'poll' || why === 'focus'
+  let error: string | null = null
+  set({ issueSync: { ...issueSync, busy: true } })
   try {
-    await readIssues(repo, why)
-  } finally {
-    if (askedAgain && stillHere(repo)) {
-      askedAgain = false
-      void syncIssues('asked')
+    // A normal poll needs only the issue and comment endpoints. Recheck
+    // identity on open, focus, manual refresh and recovery after an error.
+    if (why !== 'poll' || issueSync.why) await loadGitHub()
+    if (!current()) return
+    const status = get().github
+    if (!status?.account.signed_in || !status.repo) {
+      if (status?.account.why && (status.account.signed_in || github?.account.signed_in)) error = status.account.why
+      else if (status?.account.signed_in && status.repo_why && !status.repo_why.includes('not on GitHub')) error = status.repo_why
+      if (why === 'asked' && !error) notify((status?.account.signed_in ? status.repo_why : null) ?? 'Sign in to GitHub to read the issues.', 'info')
+      return
     }
-  }
-}
-
-async function readIssues(repo: string, why: 'open' | 'focus' | 'asked'): Promise<void> {
-  try {
+    if (!status.repo.has_issues) {
+      if (why === 'asked') notify('Issues are turned off for ' + status.repo.slug + '.', 'info')
+      return
+    }
     const result = await api.backendCall<IssueSync>('issues.sync')
-    if (!stillHere(repo)) return
-    set({ issueSync: { busy: false, at: Date.now(), why: result.why } })
-    if (result.new.length || result.changed.length || result.pushed.length || why !== 'focus') await loadReviews()
-    if (why === 'asked' && !result.why) {
-      const changed = result.new.length + result.changed.length
-      notify(changed ? `Issues refreshed from GitHub: ${changed} new or changed.` : 'Issues are up to date with GitHub.', 'info')
+    if (!current()) return
+    error = result.why
+    const changed = result.new.length + result.changed.length
+    if (changed || result.pushed.length || !background) await loadReviews()
+    if (current() && why === 'asked' && !error) {
+      notify(changed ? 'Issues refreshed from GitHub: ' + changed + ' new or changed.' : 'Issues are up to date with GitHub.', 'info')
     }
   } catch (e) {
-    if (stillHere(repo)) set({ issueSync: { busy: false, at: Date.now(), why: message(e) } })
+    error = message(e)
+  } finally {
+    if (current()) {
+      set({ issueSync: { busy: false, at: Date.now(), why: error } })
+      const next = queued
+      queued = null
+      if (next) void syncIssues(next)
+    }
   }
 }
 
@@ -410,7 +447,8 @@ export async function chooseToPost(comment: ReviewComment, status: string): Prom
   const issue = comment.issue
   const repo = get().info?.repo
   if (!issue || !repo) return undefined
-  const always = !!get().settings?.githubPost?.[repo]
+  const slug = get().github?.repo?.slug
+  const always = !!slug && !!get().settings?.githubPost?.[repo + '#' + slug]
   const plan = postPlan(status, issue.state, always)
   if (plan === 'none') return undefined
   if (plan === 'post') return true
@@ -427,8 +465,8 @@ export function answerPost(post: boolean): void {
   const ask = get().postAsk
   const repo = get().info?.repo
   set({ postAsk: null })
-  if (post && ask?.always && repo) {
-    const githubPost = { ...(get().settings?.githubPost ?? {}), [repo]: true }
+  if (post && ask?.always && repo && ask.slug) {
+    const githubPost = { ...(get().settings?.githubPost ?? {}), [repo + '#' + ask.slug]: true }
     set((s) => (s.settings ? { settings: { ...s.settings, githubPost } } : {}))
     void api.updateSettings({ githubPost })
   }
@@ -448,14 +486,9 @@ export function changePostAsk(always: boolean): void {
 /** Read who is signed in and what the paper's repository is. Failures leave what was known. */
 export async function loadGitHub(): Promise<void> {
   const repo = get().info?.repo
-  let account = null
-  try {
-    account = await api.githubAccount()
-  } catch {
-    // the account says nothing: the backend may say more
-  }
   if (!stillHere(repo)) return
-  if (account) set((s) => ({ github: { account: account!, repo: s.github?.repo ?? null, repo_why: s.github?.repo_why ?? null } }))
+  // github.status already includes the account. Avoid starting a second
+  // Python process and repeating the same network request on every open.
   try {
     const status = await api.backendCall<GitHubStatus>('github.status')
     if (stillHere(repo)) set({ github: status })
@@ -570,6 +603,9 @@ export function openOnGitHub(url: string): void {
 
 /** Forget what the last paper had. */
 export function resetIssues(): void {
+  syncGeneration++
+  previewRun++
+  queued = null
   asking?.(false)
   asking = null
   set({

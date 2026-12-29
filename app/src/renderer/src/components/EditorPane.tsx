@@ -1,4 +1,4 @@
-import { CompareBanner } from './HistoryParts'
+import { CompareBanner, EditNavigator } from './HistoryParts'
 import { useEffect, useRef } from 'react'
 import { frontMatterEnd, sourceChunks } from '@shared/textmatch'
 import { closeFile, keepMine, openFile, reloadFromDisk } from '../actions'
@@ -8,6 +8,7 @@ import { currentAssistant } from '../lib/assistants'
 import { shortcut } from '../lib/platform'
 import { openNewPaper } from '../newPaper'
 import { selectAtLine } from '../reviews'
+import { commentMenu } from '../issues'
 import { dockTab, dockVisible, documentOf, get, set, useStore } from '../store'
 import { preview } from './PreviewPane'
 import { CloseIcon } from './icons'
@@ -126,7 +127,14 @@ export function EditorPane() {
       {active && conflict && <Conflict path={active} />}
       {proposal && proposal.path === active && <Proposal askId={proposal.askId} path={proposal.path} />}
       {active && !(proposal && proposal.path === active) && <CompareBanner path={active} />}
-      <div className="editor-host" ref={host} style={{ display: active ? undefined : 'none' }} />
+      {!proposal && <EditNavigator />}
+      <div className="editor-host" ref={host} style={{ display: active ? undefined : 'none' }}
+        onContextMenu={(event) => {
+          const target = event.target as HTMLElement
+          if (target.closest('.cm-content') && !target.closest('button, input, textarea, [contenteditable="false"]')) {
+            void commentMenu(event.nativeEvent)
+          }
+        }} />
       {!active && (
         <div className="empty">
           {info && !info.documents.length && !info.has_config ? (

@@ -7,20 +7,25 @@ import { currentDocument, openFile } from '../actions'
 import { revealComment, setCommentFilter } from '../reviews'
 import { headings } from '../lib/outline'
 import { passesFilter, placeOf, set, useStore } from '../store'
-import { ChevronIcon } from './icons'
+import { CheckIcon, ChevronIcon, RefreshIcon } from './icons'
+import { syncIssues } from '../issues'
+import type { CommentPlace, ReviewComment } from '@shared/types'
 
 function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1)
 }
 
-function Section({ title, children, grow }: { title: string; children: ReactNode; grow?: boolean }) {
+function Section({ title, children, grow, action }: { title: string; children: ReactNode; grow?: boolean; action?: ReactNode }) {
   const [open, setOpen] = useState(true)
   return (
     <section className={'side-section' + (grow && open ? ' grow' : '')}>
-      <button className="side-heading" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <ChevronIcon open={open} />
-        {title}
-      </button>
+      <div className="side-heading-row">
+        <button className="side-heading" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <ChevronIcon open={open} />
+          {title}
+        </button>
+        {action}
+      </div>
       {open && <div className="side-body">{children}</div>}
     </section>
   )
@@ -121,6 +126,59 @@ function Outline() {
   )
 }
 
+type ReviewRow = { comment: ReviewComment; place: CommentPlace | null }
+
+function CommentRow({ item: { comment, place }, selected }: { item: ReviewRow; selected: string | null }) {
+  const removed = !place || place.state === 'gone'
+  const location = comment.anchor ? comment.anchor.file + ' · line ' + comment.anchor.line : ''
+  return (
+    <button
+      className={'comment-row' + (comment.id === selected ? ' active' : '')}
+      title={[comment.comment, location].filter(Boolean).join('\n')}
+      onClick={() => void revealComment(comment.id)}
+    >
+      <span className="comment-row-id">{commentLabel(comment.id)}</span>
+      <span className="file-name">{comment.comment?.trim() || '(highlight only)'}</span>
+      {removed && <span className="badge quiet">{place ? 'removed' : 'not placed'}</span>}
+    </button>
+  )
+}
+
+function Resolved({ rows, selected, expanded }: { rows: ReviewRow[]; selected: string | null; expanded: boolean }) {
+  const [open, setOpen] = useState(expanded)
+  const groups = new Map<string, ReviewRow[]>()
+  for (const row of rows) {
+    const { comment } = row
+    const section = comment.original_section || (comment.anchor ? baseName(comment.anchor.file) : comment.reviewer)
+    const key = section || 'Unplaced'
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(row)
+  }
+  return (
+    <div className="resolved-reviews">
+      <button className="resolved-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <ChevronIcon open={open} /><CheckIcon /> Resolved <span className="badge quiet">{rows.length}</span>
+      </button>
+      {open && [...groups].map(([section, items]) => (
+        <div key={section} role="group" aria-label={section}>
+          <div className="resolved-section" title={section}>{section}</div>
+          {items.map((item) => <CommentRow key={item.comment.id} item={item} selected={selected} />)}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function RefreshIssues() {
+  const sync = useStore((s) => s.issueSync)
+  return (
+    <button className="icon-button refresh-issues" aria-label="Refresh GitHub issues" disabled={sync.busy}
+      title={sync.why ?? 'Refresh GitHub issues'} onClick={() => void syncIssues('asked')}>
+      <RefreshIcon />
+    </button>
+  )
+}
+
 function Reviews() {
   const rounds = useStore((s) => s.rounds)
   const comments = useStore((s) => s.comments)
@@ -128,11 +186,14 @@ function Reviews() {
   const filter = useStore((s) => s.commentFilter)
   const selected = useStore((s) => s.selectedComment)
   const info = useStore((s) => s.info)
-  const listed = useMemo(() => {
+  const sync = useStore((s) => s.issueSync)
+  const hasGitHub = useStore((s) => !!s.github?.repo?.has_issues)
+  const { listed, resolved } = useMemo(() => {
     // in the order of the document: by file, then by line
     const order = new Map((info ? info.documents.flatMap((d) => d.files.map((f) => f.path)) : []).map((p, i) => [p, i]))
-    return comments
-      .filter((c) => passesFilter(c, filter))
+    const all = { ...filter, status: 'all' as const }
+    const rows = comments
+      .filter((c) => passesFilter(c, all))
       .map((comment) => ({ comment, place: places[comment.id] ?? comment.where }))
       .sort(
         (a, b) =>
@@ -140,9 +201,21 @@ function Reviews() {
           (a.place?.line ?? 0) - (b.place?.line ?? 0) ||
           a.comment.seq - b.comment.seq,
       )
+    const listed: ReviewRow[] = []
+    const resolved: ReviewRow[] = []
+    for (const row of rows) {
+      if (row.comment.open || row.comment.issue?.pending) listed.push(row)
+      else resolved.push(row)
+    }
+    return { listed, resolved }
   }, [comments, places, filter, info])
   return (
     <>
+      {hasGitHub && !rounds.some((round) => round.source === 'github') && (
+        <div className="side-empty">
+          <span role="status">{sync.busy ? 'Checking GitHub…' : sync.why ? 'Refresh failed' : 'GitHub issues'}</span>
+        </div>
+      )}
       {rounds.map((round) => (
         <button
           key={round.prefix}
@@ -159,25 +232,18 @@ function Reviews() {
         </button>
       ))}
       <Overlaps />
-      {listed.map(({ comment, place }) => (
-        <button
-          key={comment.id}
-          className={'comment-row' + (comment.id === selected ? ' active' : '')}
-          title={comment.comment ?? ''}
-          onClick={() => void revealComment(comment.id)}
-        >
-          <span className="comment-row-id">{commentLabel(comment.id)}</span>
-          <span className="file-name">{comment.comment?.trim() || '(highlight only)'}</span>
-          {(!place || place.state === 'gone') && <span className="badge quiet">{place ? 'removed' : 'not placed'}</span>}
-        </button>
-      ))}
-      {!listed.length && <div className="side-empty">{filter.status === 'open' ? 'No open comments.' : 'No comments.'}</div>}
+      {listed.map((item) => <CommentRow key={item.comment.id} item={item} selected={selected} />)}
+      {!listed.length && !sync.busy && <div className="side-empty">No open comments.</div>}
+      {resolved.length > 0 && (
+        <Resolved key={filter.status} rows={resolved} selected={selected} expanded={filter.status === 'all'} />
+      )}
     </>
   )
 }
 
 export function Sidebar() {
   const history = useStore((s) => s.historyOpen)
+  const hasGitHub = useStore((s) => !!s.github?.repo?.has_issues || s.rounds.some((r) => r.source === 'github'))
   const hasRounds = useStore((s) => s.rounds.length > 0)
   return (
     <nav className="sidebar" aria-label="Paper">
@@ -190,8 +256,8 @@ export function Sidebar() {
         <Section title="Files">
           <Files />
         </Section>
-        {hasRounds && (
-          <Section title="Reviews">
+        {(hasRounds || hasGitHub) && (
+          <Section title="Reviews" action={hasGitHub && <RefreshIssues />}>
             <Reviews />
             <div className="review-import-row">
               <button className="button" onClick={() => set({ importReviewOpen: true })}>Import…</button>

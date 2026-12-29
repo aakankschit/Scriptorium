@@ -5,7 +5,7 @@ import { EditorSelection, EditorState, type StateEffect, type Text } from '@code
 import { EditorView } from '@codemirror/view'
 import { insertCitation } from '../lib/citations'
 import { countUnknown, refreshCitations, type CitationSource } from './citations'
-import { bufferExtensions, compareCompartment, compareExtension, flashLine, proposalExtensions, setChangeMarks, setCommentMarks, type ChangeMark, type CommentMark } from './extensions'
+import { bufferExtensions, compareCompartment, compareExtension, flashLine, inspectEdit, proposalExtensions, setChangeMarks, setCommentMarks, type ChangeMark, type CommentMark } from './extensions'
 import { setCommentButtonHidden } from './commentButton'
 import { changeBars, changeBarsCompartment } from './changeBars'
 import { refreshFigures, type FigureSource } from './figures'
@@ -377,6 +377,24 @@ export class EditorController {
     return true
   }
 
+  inspect(path: string, range: { from: number; to: number } | null): void {
+    const view = this.view
+    if (view && path === this.current && !this.proposal) {
+      if (!range) view.dispatch({ effects: inspectEdit.of(null) })
+      else if (range.from >= 0 && range.from <= range.to && range.to <= view.state.doc.length) {
+        view.dispatch({
+          selection: EditorSelection.cursor(range.from),
+          effects: [inspectEdit.of(range), EditorView.scrollIntoView(range.from, { y: 'center' })],
+        })
+        view.focus()
+      }
+    } else if (!range) {
+      // The old banner can unmount after the next tab is already showing.
+      const state = this.buffers.get(path)
+      if (state) this.buffers.set(path, state.update({ effects: inspectEdit.of(null) }).state)
+    }
+  }
+
   /** Move the cursor to a line of the file that is showing, and bring it into view. */
   goto(line: number, focus = true): void {
     const view = this.view
@@ -412,6 +430,19 @@ export class EditorController {
   /** Hide the Comment button beside the selection, or show it again. */
   hideCommentButton(hidden: boolean): void {
     setCommentButtonHidden(hidden, this.view)
+  }
+
+  /** Preserve a selected passage. Without one, a secondary click targets the word under the pointer. */
+  commentRangeAt(x: number, y: number) {
+    const view = this.view
+    if (!view || !this.current || this.proposal) return null
+    const pos = view.posAtCoords({ x, y })
+    const selection = view.state.selection.main
+    const range = !selection.empty && (pos === null || (pos >= selection.from && pos <= selection.to))
+      ? selection
+      : pos === null ? null : view.state.wordAt(pos)
+    if (!range || !view.state.sliceDoc(range.from, range.to).trim()) return null
+    return { path: this.current, from: range.from, to: range.to, text: view.state.doc.toString() }
   }
 
   /** The selection of the showing file, as offsets into its text, with the text; null when nothing is selected. */

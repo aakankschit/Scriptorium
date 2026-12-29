@@ -928,6 +928,44 @@ input:focus-visible {
   color: var(--text);
 }
 
+.resolved-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 8px;
+  font-weight: 600;
+  width: 100%;
+  min-height: 26px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.side-heading-row { display: flex; align-items: center; }
+.side-heading-row .side-heading { flex: 1; }
+.refresh-issues { margin-right: 7px; }
+@media (prefers-reduced-motion: no-preference) {
+  .refresh-issues:disabled svg { animation: issue-refresh 1.3s linear infinite; }
+}
+@keyframes issue-refresh { to { transform: rotate(360deg); } }
+.refresh-issues svg, .resolved-toggle svg { width: 13px; height: 13px; }
+.resolved-reviews { margin-top: 5px; border-top: 1px solid var(--border); }
+
+.resolved-toggle:hover { background: var(--bg-hover); }
+.resolved-toggle .badge { margin-left: auto; }
+.resolved-section {
+  padding: 4px 10px 2px 24px;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.resolved-reviews .comment-row { padding-left: 30px; }
+.submit-context { margin: 4px 0; font-size: 12px; color: var(--text-dim); }
+.submit-context summary { cursor: pointer; }
+.submit-context div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.original-location { overflow-wrap: anywhere; }
+
 /* The rail and the full panel share one set of line positions. Only the
    full panel needs a splitter. A narrow-screen drawer floats over the dock. */
 .pane.chat-slot { min-width: 240px; }
@@ -4174,6 +4212,48 @@ section[aria-label='Preview'] > .dock-bar {
   margin-top: 2px;
   font-style: italic;
 }
+.card-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment-template {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.comment-template select { min-width: 0; flex: 1; font: inherit; color: var(--text); }
+.edit-count { font-size: 11.5px; font-weight: 600; }
+.edit-jump, .edit-unavailable, .edit-address {
+  display: block;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font: 11px/1.5 var(--font-mono);
+  margin-bottom: 4px;
+}
+.edit-jump { max-width: 100%; white-space: normal; }
+.edit-unavailable, .edit-address { color: var(--text-dim); }
+.edit-navigator {
+  flex: none;
+  background: var(--bg-raised);
+  padding: 5px 12px 9px;
+  border-bottom: 1px solid var(--border);
+  max-height: 34%;
+  overflow: auto;
+}
+.edit-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+.edit-comparison { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; line-height: 1.5; }
+.cm-editor .cm-inspected-edit,
+.cm-editor .cm-inspected-line {
+  background: color-mix(in srgb, var(--ok) 23%, var(--bg));
+  box-shadow: inset 0 -2px var(--ok);
+}
 .card-changes {
   margin-top: 6px;
 }
@@ -4951,6 +5031,8 @@ section[aria-label='Preview'] > .dock-bar {
   font: 600 11.5px var(--font-mono);
 }
 .submit-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   margin: 3px 0 0 22px;
   font-size: 12.5px;
 }

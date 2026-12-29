@@ -52,6 +52,7 @@ import sys
 import tempfile
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote as url_quote
 
 from . import config as _config
 from ._fs import rel_posix
@@ -380,8 +381,24 @@ def write_local(base: Path, local: dict) -> None:
     write_json(issues_store(base) / "local.json", local)
 
 
+def issue_target(slug: str, issue: dict) -> list:
+    """The issue number alone is only unique within one repository."""
+    meta = issue.get("meta")
+    key = meta.get("key") if isinstance(meta, dict) else None
+    # Keep arbitrary remote text out of tracked records, even for malformed keys.
+    return [slug.lower(), hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()]
+
+
+def cached_target(base: Path, number: int) -> list | None:
+    cache = read_cache(base)
+    issue = cache["issues"].get(str(number))
+    return issue_target(cache["slug"], issue) if issue and cache.get("slug") else None
+
+
 def set_local(base: Path, number: int, **fields) -> dict:
     """Change some of one issue's notes; a note left at nothing is not kept. Returns what is now noted."""
+    if "pending" in fields:
+        fields["target"] = cached_target(base, number) if fields["pending"] else None
     local = read_local(base)
     note = local.get(str(number)) if isinstance(local.get(str(number)), dict) else {}
     note.update(fields)
@@ -414,7 +431,12 @@ def update_tracked(reviews_dir: Path, number: int, changes: dict) -> bool:
     """Set fields of one issue's tracked file (`posted` too). A file whose fields are then all at their
     defaults does not exist: it is removed (`updated` alone does not keep one). True when a file remains."""
     t = read_tracked(reviews_dir, number)
+    target = cached_target(reviews_dir, number)
+    if t.get("target") and t["target"] != target:
+        raise SystemExit("This review record belongs to another GitHub issue. Check the paper’s remote.")
     full = {"schema": 1, "number": int(number), **{k: copy.deepcopy(t.get(k, d)) for k, d in TRACKED_DEFAULTS.items()}}
+    if target:
+        full["target"] = target
     full["posted"] = t.get("posted")
     full.update(copy.deepcopy(changes))
     path = tracked_path(reviews_dir, number)
@@ -460,7 +482,10 @@ def issue_meta(issue: dict, sources: set[str]) -> dict | None:
     if not isinstance(meta, dict) or type(meta.get("v")) is not int or meta["v"] != 1:
         return None
     file = meta.get("file")
-    return meta if isinstance(file, str) and rel_posix(file) in sources else None
+    if not isinstance(file, str):
+        return None
+    # Only the sync code can establish a historical source. The body alone cannot.
+    return meta if rel_posix(file) in sources or issue.get("verified_source") == file else None
 
 
 def issues_available(reviews_dir: Path) -> bool:
@@ -499,7 +524,16 @@ def _compose_issues(reviews_dir: Path) -> list[dict]:
             continue
         n = issue["number"]
         note = local.get(str(n)) if isinstance(local.get(str(n)), dict) else {}
-        out.append(_issue_comment(issue, meta, read_tracked(reviews_dir, n), note, slug))
+        tracked = read_tracked(reviews_dir, n)
+        target = issue_target(slug, issue)
+        if note.get("target") and note["target"] != target:
+            note = {}
+        if tracked.get("target") and tracked["target"] != target:
+            tracked = {}
+        comment = _issue_comment(issue, meta, tracked, note, slug)
+        if rel_posix(meta["file"]) not in sources:
+            comment["current"] = {"file": comment["anchor"]["file"], "line": comment["anchor"]["line"], "state": "gone"}
+        out.append(comment)
     out.sort(key=lambda c: c["seq"])
     _normalize_paths({"comments": out})
     return out
@@ -542,6 +576,12 @@ def _issue_comment(issue: dict, meta: dict, tracked: dict, note: dict, slug: str
                      "assignees": list(issue.get("assignees") or []), "pending": pending,
                      "pending_why": note.get("pending_why") if pending else None,
                      "trusted": issue.get("association") in TRUSTED, "edited": edited(issue.get("body") or "", meta, slug)}}
+    out["original_section"] = issue.get("original_section")
+    sha = text(meta.get("sha"))
+    if re.fullmatch(r"[0-9a-f]{40}", sha) and slug:
+        # A local-only commit has a SHA too. Only offer links actually published.
+        if f"/blob/{sha}/{file}#L{line}" in (issue.get("body") or ""):
+            out["original_url"] = f"https://github.com/{slug}/blob/{sha}/{url_quote(file)}#L{line}"
     sug = meta.get("suggestion")
     if isinstance(sug, dict) and isinstance(sug.get("old"), str) and isinstance(sug.get("new"), str):
         out["suggestion"] = {"old": sug["old"], "new": sug["new"], "file": file, "line": line}
@@ -724,6 +764,7 @@ def for_the_command_line(c: dict, include_untrusted: bool = False) -> dict:
     if issue.get("trusted") is not True:
         out.update(comment=untrusted_line(c), quote="", context="", replies=[])
         out.pop("suggestion", None)
+        out.pop("original_section", None)
         if isinstance(out.get("anchor"), dict):
             out["anchor"] = {**out["anchor"], "text": ""}
     return out

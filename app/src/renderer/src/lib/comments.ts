@@ -5,7 +5,8 @@ import { passesFilter, placeOf, type AppState } from '../store'
 
 /** Is this path (from the paper's folder) a round's ledger? */
 export function isLedgerFile(path: string, reviewsDir: string): boolean {
-  return path.startsWith(reviewsDir + '/') && path.endsWith('/comments.json')
+  if (!path.startsWith(reviewsDir + '/')) return false
+  return path.endsWith('/comments.json') || /^issues\/\d+\.json$/.test(path.slice(reviewsDir.length + 1))
 }
 
 export interface PlacedComment {

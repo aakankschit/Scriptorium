@@ -15,6 +15,7 @@ const api = window.api
 let relocateTimer: ReturnType<typeof setTimeout> | undefined
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 let relocateRun = 0
+let reviewsRun = 0
 
 import { beforeApplied, confirmApplied, refreshHistorySoon } from './history'
 
@@ -29,18 +30,26 @@ function message(e: unknown): string {
 
 export async function loadReviews(importedRound?: string): Promise<void> {
   const repo = get().info?.repo
+  const run = ++reviewsRun
   try {
     const [rounds, comments] = await Promise.all([
       api.backendCall<ReviewRound[]>('ledger.rounds'),
       api.backendCall<ReviewComment[]>('ledger.comments'),
     ])
-    if (get().phase !== 'ready' || get().info?.repo !== repo) return
+    if (run !== reviewsRun || get().phase !== 'ready' || get().info?.repo !== repo) return
+    relocateRun++
     const imported = comments.filter((c) => c.round === importedRound)
+    const anchors = new Map(comments.map((c) => [c.id, c.anchor]))
     imported.forEach((c) => { if (c.crop) crops.delete(c.crop) })
     set((s) => ({
       rounds,
       comments,
-      places: imported.length ? Object.fromEntries(Object.entries(s.places).filter(([id]) => !imported.some((c) => c.id === id))) : s.places,
+      // Preserve a relocated card during refresh, unless its anchor changed.
+      places: Object.fromEntries(s.comments.flatMap((c) => {
+        const next = anchors.get(c.id)
+        return s.places[c.id] && c.round !== importedRound && next && next.file === c.anchor?.file &&
+          next.line === c.anchor.line && next.text === c.anchor.text ? [[c.id, s.places[c.id]]] : []
+      })),
       selectedComment: comments.some((c) => c.id === s.selectedComment) ? s.selectedComment : null,
       commentFilter: rounds.some((r) => r.prefix === s.commentFilter.round) ? s.commentFilter : { ...s.commentFilter, round: null },
     }))
@@ -89,6 +98,7 @@ async function relocate(): Promise<void> {
 export function commentDisplay(s: AppState, width: number) {
   // Keep issue cards and drafts beside the editor when they fit. On a
   // narrow screen, only a user action should open a drawer over the paper.
+  if (s.editVisit && !s.composer) return commentMode(s.layout, width, false)
   const issues = s.commentDrafts.length > 0 || s.rounds.some((r) => r.source === 'github')
   if (issues && !s.issuesMinimized && commentMode(s.layout, width, true) === 'inline') return 'inline'
   return commentMode(s.layout, width, s.commentReveal)
@@ -138,9 +148,12 @@ export async function navigateToComment(id: string, expand = false): Promise<voi
   const comment = state.comments.find((c) => c.id === id)
   if (!comment) return
   // a comment the filter hides is shown by widening the filter, not left invisible
-  if (!passesFilter(comment, state.commentFilter)) set({ commentFilter: { round: null, status: 'all' } })
+  if (!passesFilter(comment, state.commentFilter)) {
+    const all = { ...state.commentFilter, status: 'all' as const }
+    set({ commentFilter: passesFilter(comment, all) ? all : { round: null, status: 'all' } })
+  }
   const place = placeOf(state, comment)
-  if (place && place.state !== 'gone') {
+  if (place && place.state !== 'gone' && place.file in state.texts) {
     // Re-opening the active file would dismiss a pending assistant edit preview.
     if (place.file === state.active) editor.goto(place.line)
     else await openFile(place.file, place.line)
@@ -149,7 +162,7 @@ export async function navigateToComment(id: string, expand = false): Promise<voi
   } else if (!get().active) await openFile(get().info?.documents[0]?.path ?? '') // its file is gone: any file lists it
   if (get().info?.repo !== state.info?.repo) return
   // Cursor changes may pick the first of several comments on one line.
-  set({ selectedComment: id, commentReveal: expand })
+  set({ selectedComment: id, commentReveal: expand, editVisit: null })
   if (!get().layout.marginOpen) setLayout({ marginOpen: true })
 }
 

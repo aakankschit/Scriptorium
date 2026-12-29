@@ -138,10 +138,10 @@ export function authorName(author: string | null | undefined, coauthors: { name:
 // ---------------------------------------------------------------------------
 
 /** The window that is regained looks for new versions at most this often. */
-export const CHECK_EVERY_MS = 5 * 60 * 1000
+export const CHECK_EVERY_MS = 60_000
 
 /** Whether to ask GitHub now whether coauthors have versions waiting. Opening the paper and asking always do (unless a
- * look is under way); coming back to the window only after five minutes. */
+ * look is under way); coming back to the window only after a minute. */
 export function checkDue(now: number, last: number | null, busy: boolean, why: 'open' | 'focus' | 'asked'): boolean {
   if (busy) return false
   if (why !== 'focus') return true

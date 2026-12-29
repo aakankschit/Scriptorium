@@ -264,6 +264,19 @@ def state(record: dict, text: str | None) -> dict:
     return nowhere
 
 
+def editor_position(st: dict, text: str | None) -> dict:
+    """CodeMirror uses UTF-16 offsets and a half-open range. Never persist these offsets."""
+    start, end = st["start"], st["end"]
+    if text is None or start is None or end is None:
+        return {"line": None, "end_line": None, "from": None, "to": None}
+    def units(value: str) -> int:
+        return len(value.encode("utf-16-le", errors="surrogatepass")) // 2
+
+    pos = units(text[:start])
+    return {"line": st["line"], "end_line": line_of(text, max(start, end - 1)),
+            "from": pos, "to": pos + units(text[start:end])}
+
+
 def _same_place(a: dict, b: dict) -> bool:
     """The text around two changes is the same passage."""
     return max(fuzz.partial_ratio(a.get("before") or "", b.get("before") or ""),
@@ -324,11 +337,15 @@ def add_records(reviews_dir: Path, cid: str, found: list[dict], *, by: str, turn
     """Record `found` (as `spans` gives them, each with its `file`) as changes made
     for comment `cid`. One the comment already has is not recorded twice."""
     rd, data, c = L.locate_id(reviews_dir, cid)
-    have = {(r["file"], squash(r["old"]), squash(r["new"])) for r in c.get("changes") or []}
+    def identity(r: dict) -> tuple:
+        return (rel_posix(r["file"]), squash(r.get("old")), squash(r.get("new")),
+                squash(r.get("before")), squash(r.get("after")))
+
+    have = {identity(r) for r in c.get("changes") or []}
     added = []
     for f in found:
         file = rel_posix(f["file"])
-        key = (file, squash(f.get("old")), squash(f.get("new")))
+        key = identity(f)
         if key in have or not (key[1] or key[2]):
             continue
         have.add(key)
@@ -402,7 +419,7 @@ def states(reviews_dir: Path, buffers: dict[str, str] | None = None) -> dict[str
                 hit = replaced_by(r, [r2 for c2, r2 in later if c2["id"] != c["id"]])
                 other = next((c2["id"] for c2, r2 in later if r2 is hit), None) if hit else None
         entry = out.setdefault(c["id"], {"state": "stands", "by": [], "records": []})
-        entry["records"].append({**r, "state": kind, "line": st["line"], "replaced_by": other})
+        entry["records"].append({**r, **editor_position(st, texts[r["file"]]), "state": kind, "replaced_by": other})
         if other and other not in entry["by"]:
             entry["by"].append(other)
     for entry in out.values():
@@ -711,7 +728,8 @@ def candidates(repo: Path, reviews_dir: Path, cid: str | None = None, buffers: d
             if explained or (sp["new"] and all(i in covered for i in range(sp["new_start"], sp["new_end"])
                                                if not is_now[i].isspace())):
                 continue
-            key = hashlib.sha1(f"{path}\0{squash(sp['old'])}\0{squash(sp['new'])}".encode()).hexdigest()[:12]
+            # Separate identical replacements in different passages on the checklist.
+            key = hashlib.sha1(f"{path}\0{sp['new_start']}\0{squash(sp['old'])}\0{squash(sp['new'])}".encode()).hexdigest()[:12]
             out.append({"key": key, "file": path, "line": sp["line"],
                         "old": layered if layered != squash(sp["old"]) else sp["old"], "new": sp["new"],
                         "before": sp["before"], "after": sp["after"],

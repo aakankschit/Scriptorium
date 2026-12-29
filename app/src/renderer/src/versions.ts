@@ -15,6 +15,7 @@ import { compareWith, refreshHistory } from './history'
 import { loadReviews } from './reviews'
 import { draftSummary, findNear, when } from './lib/versionText'
 import { mergeUnderWay } from './sync'
+import { syncIssues } from './issues'
 import { get, set } from './store'
 
 const api = window.api
@@ -182,6 +183,7 @@ export async function confirmPush(): Promise<void> {
     return
   }
   set({ pushing: null, remote: done.result })
+  void syncIssues('open')
   if (get().historyOpen) void loadTimeline()
   notify(`Pushed ${count(ahead, 'version')} to ${done.result.upstream ?? done.result.remote}.`, 'info')
 }

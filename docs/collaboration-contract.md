@@ -185,10 +185,10 @@ def drafts(repo: Path) -> list[dict]
 def save_draft(repo: Path, draft: dict) -> dict          # makes `key`, `created`, `sha` when absent
 def delete_draft(repo: Path, key: str) -> None
 def preview(repo: Path, keys: list[str]) -> dict
-    # {slug, url, private, visibility, has_issues, count, people: [{login, name, count}],
+    # {confirmation, author, slug, url, private, visibility, has_issues, count, people: [{login, name, count}],
     #  unassignable: [login], unlinked: int (drafts whose permalink will be left out),
     #  problems: [str]}   problems non-empty => submit refuses
-def submit(repo: Path, keys: list[str]) -> dict
+def submit(repo: Path, keys: list[str], *, lock=None, confirmation: str | None = None) -> dict
     # one issue per draft, in order. Before creating, lists the repo's issues and skips any
     # draft whose `key` is already in an issue (a retry never duplicates). Stops at the first
     # failure. A created draft leaves drafts.json and enters the cache at once.
@@ -366,7 +366,7 @@ def merge_ledger(base: dict | None, ours: dict, theirs: dict) -> dict
 | `issues.draft_save` | `draft` | `Draft` | create or update by `key` |
 | `issues.draft_delete` | `key` | `{}` | |
 | `issues.preview` | `keys` | preview | slow, unlocked |
-| `issues.submit` | `keys` | submit result | slow; takes WORK_LOCK only around its file writes |
+| `issues.submit` | `keys`, `confirmation` from preview | submit result | slow; takes WORK_LOCK only around its file writes |
 | `issues.sync` | | sync result | slow; same locking |
 | `issues.reply` | `id`, `text` | the comment view | |
 | `issues.assign` | `id`, `logins` | the comment view | |
@@ -414,8 +414,8 @@ export interface GitHubPeople { me: string | null; assignable: GitHubPerson[]; c
 export interface GitHubRepoChoice { slug: string; private: boolean; description: string | null; updated: string | null }
 export interface CommentDraft { key: string; file: string; line: number; end_line: number; quote: string; context: string; comment: string; suggestion: { old: string; new: string } | null; assignees: string[]; created: string; sha: string | null }
 export interface IssueInfo { number: number; url: string; state: 'open' | 'closed'; state_reason: string | null; author: string; assignees: string[]; pending: 'held' | 'retry' | null; pending_why: string | null; trusted: boolean; edited: boolean }
-// ReviewComment gains:  issue: IssueInfo | null
-export interface SubmitPreview { slug: string; url: string; private: boolean; visibility: string; has_issues: boolean; count: number; people: { login: string; name: string | null; count: number }[]; unassignable: string[]; unlinked: number; problems: string[] }
+// ReviewComment gains issue (IssueInfo | null), original_section and original_url (string | null).
+export interface SubmitPreview { confirmation: string; author: string; slug: string; url: string; private: boolean; visibility: string; has_issues: boolean; count: number; people: { login: string; name: string | null; count: number }[]; unassignable: string[]; unlinked: number; problems: string[] }
 export interface SubmitResult { created: { key: string; number: number; url: string; assignees: string[]; dropped: string[] }[]; failed: { key: string; why: string } | null; remaining: string[] }
 export interface IssueSync { synced: string | null; total: number; new: number[]; changed: number[]; pushed: number[]; why: string | null }
 export interface SyncStatus extends RemoteStatus /* what versions.remote gives today */ { state: 'idle' | 'merging'; incoming: VersionInfo[]; incoming_files: string[]; overlap: string[]; identity: { name: string; email: string } | null }
@@ -444,11 +444,17 @@ export type PullResult = { state: 'current' } | { state: 'needs_version'; files:
   response box, status buttons, suggestion Apply and change tracking work as for any comment.
 - The first time a status change would post to GitHub in a paper, a confirm names the
   repository and what will be posted, with "Do this from now on for this paper" (kept in the
-  app's settings by paper folder). Declining keeps the change in the ledger, held
+  app's settings by paper folder and GitHub repository). Declining keeps the change in the ledger, held
   (`ledger.set` with `post: false`), with a **Post to GitHub** button on the card.
 - Filters: the rounds list gains **GitHub issues**; a toggle **Assigned to me**.
-- Issues refresh when the paper opens, when the window regains focus (at most every 5 minutes),
-  and on the menu item. A failed refresh never blocks: the status bar says why.
+- Refresh on open, every 30 seconds while visible, on focus after 10 seconds, and on demand.
+  Coalesce overlapping requests. Preserve the last good cache on failure.
+- Store the lowercased repository name and a digest of the draft key together in the optional
+  `target` field of each new tracked issue record and pending note. Keep older records readable.
+- Group resolved threads by original section. Keep pending posts in view. Preserve known source paths
+  across renames and recover old passages from the reviewed Git version on a fresh clone.
+- The desktop must return the preview confirmation on submit. Check the posting account, repository, visibility and
+  draft contents again before writing. Retry only for the same repository and issue key.
 
 **GitHub**
 - Status bar item: `GitHub: @login`, or `Sign in to GitHub`. Its dialog shows the account, the
@@ -460,7 +466,7 @@ export type PullResult = { state: 'current' } | { state: 'needs_version'; files:
 **Versions between coauthors**
 - **Get the Latest…** saves open files first, then shows what is coming (versions, by whom,
   files) and brings them in. `needs_version` offers Save a Version, then continues. The status
-  bar shows `↓ n` when a fetch found versions (on open, on focus at most every 5 minutes).
+  bar shows `↓ n` when a fetch found versions (on open and about once a minute while visible).
 - **Conflict view**: the files in conflict; for a text file each conflicting passage shows
   mine and theirs with **Keep mine / Keep theirs / Keep both**, and the result can be edited;
   whole-file choice for binary and deleted files; **Finish** when none remain; **Cancel**
