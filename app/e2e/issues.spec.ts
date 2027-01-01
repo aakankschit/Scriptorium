@@ -156,6 +156,7 @@ test.describe('comments as GitHub issues', () => {
 
   test('right-clicking a selection or word opens a draft with an optional review template', { tag: '@installed' }, async () => {
     await open(seedRepo())
+    await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 700))
     await openFile('_introduction.qmd')
     // Exercise the real secondary click and IPC. Have the native menu choose its Add Comment item.
     await running.app.evaluate(({ Menu }) => {
@@ -198,7 +199,13 @@ test.describe('comments as GitHub issues', () => {
     expect(body).toContain('Requested change — Define the sampling strategy.\n\nWhy it matters — The prior affects the result.')
     expect(body).not.toContain('"form"')
     await dialog.getByRole('button', { name: 'Done' }).click()
+    // In a compact window the submitted draft becomes a marker beside its
+    // line. Open it as the reviewer would before checking the author.
+    const marker = page.getByRole('button', { name: 'Open comment ISSUE.1', exact: true })
+    await expect(marker).toBeInViewport()
+    await marker.click()
     await expect(card('ISSUE.1').locator('.card-author')).toHaveAttribute('title', 'Posted by @jsmith')
+    await shot(running, 'posted-comment')
   })
 
   test('a resolved thread jumps to its edits across files and back, leaving missing changes readable', { tag: '@installed' }, async () => {
