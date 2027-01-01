@@ -471,7 +471,7 @@ export function setZotero(running: Running, state: ZoteroState): void {
 }
 
 /** The python that runs the stand-ins written in Python: the packaged one when the tests run on a built app, else this checkout's. */
-function standInPython(): { program: string; args: string[] } {
+export function standInPython(): { program: string; args: string[] } {
   const packaged = process.env.SCRIPTORIUM_PACKAGED_PYTHON
   return packaged ? { program: packaged, args: ['-I', '-B'] } : { program: 'uv', args: ['run', '--project', REPO_DIR, 'python'] }
 }

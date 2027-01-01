@@ -52,6 +52,11 @@ jobs:
         shell: pwsh
         run: |
           $file = Get-Item 'app/dist/next/${{ matrix.glob }}'
+          # Branch builds can share a version with a release. Identify the tested commit.
+          if ($env:GITHUB_REF_TYPE -eq 'branch') {
+            $name = $file.Name -replace '^Scriptorium-', "Scriptorium-test-$($env:GITHUB_SHA.Substring(0, 7))-"
+            $file = Rename-Item -LiteralPath $file.FullName -NewName $name -PassThru
+          }
           $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$($file.Name) — $($file.Length) bytes — SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v7
@@ -130,6 +135,9 @@ jobs:
         run: |
           npm ci
           npx playwright test e2e/windows-smoke.spec.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:SCRIPTORIUM_PACKAGED_PYTHON = Join-Path (Split-Path $env:SCRIPTORIUM_PACKAGED) 'resources\toolchain\python\python.exe'
+          npx playwright test e2e/issues.spec.ts e2e/app.spec.ts --grep '@installed'
       - uses: actions/upload-artifact@v7
         if: always() && env.SCRIPTORIUM_SHOTS != ''
         with:

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { githubCalls, githubControl, githubState, gitStatus, launch, makePaper, menu, quit, REPO_DIR, shot, type GitHubSeed, type Running } from './helpers'
+import { githubCalls, githubControl, githubState, gitStatus, launch, makePaper, menu, quit, REPO_DIR, shot, standInPython, type GitHubSeed, type Running } from './helpers'
 
 /** Comments as GitHub issues, on the stand-in for GitHub (tests/fakegh.py): nothing here reaches GitHub. */
 
@@ -36,7 +36,8 @@ function githubPaper(reviews = false): { paper: string; bare: string; folders: s
 function issueBody(file: string, line: number, quote: string, context: string, comment: string, suggestion: { old: string; new: string } | null = null): string {
   const draft = { key: Math.random().toString(16).slice(2, 14).padEnd(12, '0'), file, line, end_line: line, quote, context, comment, suggestion, assignees: [], created: '2026-12-01T10:00:00Z', sha: null }
   const code = 'import json, sys\nfrom scriptorium.issues import render_body\nprint(render_body(json.loads(sys.argv[1]), sys.argv[2], link=False), end="")'
-  return sh('uv', ['run', '--project', REPO_DIR, 'python', '-c', code, JSON.stringify(draft), SLUG])
+  const python = standInPython()
+  return sh(python.program, [...python.args, '-X', 'utf8', '-c', code, JSON.stringify(draft), SLUG]).replaceAll('\r\n', '\n')
 }
 
 interface Seeded {
@@ -153,7 +154,7 @@ test.describe('comments as GitHub issues', () => {
     await expect(composer).toHaveCount(0)
   }
 
-  test('right-clicking a selection or word opens a draft with an optional review template', async () => {
+  test('right-clicking a selection or word opens a draft with an optional review template', { tag: '@installed' }, async () => {
     await open(seedRepo())
     await openFile('_introduction.qmd')
     // Exercise the real secondary click and IPC. Have the native menu choose its Add Comment item.
@@ -200,7 +201,7 @@ test.describe('comments as GitHub issues', () => {
     await expect(card('ISSUE.1').locator('.card-author')).toHaveAttribute('title', 'Posted by @jsmith')
   })
 
-  test('a resolved thread jumps to its edits across files and back, leaving missing changes readable', async () => {
+  test('a resolved thread jumps to its edits across files and back, leaving missing changes readable', { tag: '@installed' }, async () => {
     const record = (id: string, file: string, old: string, replacement: string, before: string, after: string) => ({
       id, file, old, new: replacement, before, after, at: '2026-12-01T10:00:00Z', by: 'hand', turn: null,
     })
