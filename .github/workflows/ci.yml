@@ -14,7 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, suite: all }
+          - { os: windows-latest, suite: history }
+          - { os: windows-latest, suite: sync }
+          - { os: windows-latest, suite: github }
+          - { os: windows-latest, suite: versions }
+          - { os: windows-latest, suite: remaining }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -22,7 +28,29 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.0
       - run: uv sync --locked
-      - run: uv run --locked pytest -m "not e2e"
+      - if: runner.os != 'Windows'
+        run: uv run --locked pytest -m "not e2e"
+      - name: Run Windows Python tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Git subprocesses are slow on Windows. Split out the longest groups
+          # and use normal discovery for everything else, including new tests.
+          $groups = @{
+            history = @('tests/test_history.py')
+            sync = @('tests/test_sync.py', 'tests/test_sync_contract.py')
+            github = @('tests/test_github.py', 'tests/test_amendments_contract.py', 'tests/test_server.py')
+            versions = @('tests/test_versions.py', 'tests/test_versions_impl.py', 'tests/test_scaffold.py')
+          }
+          $suite = '${{ matrix.suite }}'
+          if ($suite -eq 'remaining') {
+            $selection = foreach ($files in $groups.Values) {
+              foreach ($file in $files) { "--ignore=$file" }
+            }
+          } else {
+            $selection = $groups[$suite]
+          }
+          uv run --locked pytest -m "not e2e" @selection
 
   app:
     strategy:
