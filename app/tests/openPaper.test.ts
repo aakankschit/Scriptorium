@@ -8,6 +8,8 @@ import type { JournalsState } from '../src/renderer/src/journals'
 const api = vi.hoisted(() => {
   const api = {
     openPaper: vi.fn(),
+    backendTry: vi.fn(async (method: string, _params?: unknown) =>
+      method === 'versions.timeline' ? { ok: true, result: [] } : { ok: false }),
     read: vi.fn(async () => ({ text: '# A paper\n' })),
     setDirty: vi.fn(),
     render: vi.fn(async () => {}),
@@ -45,6 +47,7 @@ vi.mock('../src/renderer/src/reviews', () => ({ isLedgerFile: vi.fn(), loadRevie
 
 import { openPaper } from '../src/renderer/src/actions'
 import { get, set } from '../src/renderer/src/store'
+import { loadTimeline } from '../src/renderer/src/versions'
 
 const OTHER = {
   repo: '/Users/ada/papers/other-paper',
@@ -77,4 +80,13 @@ describe('opening another paper', () => {
     await first
     expect(get()).toMatchObject({ phase: 'ready', info: OTHER, openError: null })
   })
+})
+
+it('keeps the requested history page when a background refresh starts before it arrives', async () => {
+  set({ timelineScope: 'paper', timelineLimit: 80 })
+  const older = loadTimeline(160)
+  const refresh = loadTimeline()
+  await Promise.all([older, refresh])
+  expect(api.backendTry).toHaveBeenLastCalledWith('versions.timeline', { limit: 161 })
+  expect(get().timelineLimit).toBe(160)
 })

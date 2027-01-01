@@ -196,13 +196,15 @@ export async function loadTimeline(limit = get().timelineLimit): Promise<void> {
   const mine = ++timelineSeq
   const { timelineScope, active } = get()
   const path = timelineScope === 'file' ? active : null
-  set({ timelineLoading: true, timelineError: null })
+  // A Git refresh can arrive while "Load older activity" is in flight. Its
+  // request must keep the newly requested page even before the first reply.
+  set({ timelineLimit: limit, timelineLoading: true, timelineError: null })
   try {
     // One extra entry tells the sidebar whether another page exists.
     const got = await api.backendTry<TimelineEntry[]>('versions.timeline', { limit: limit + 1, ...(path ? { path } : {}) })
     if (mine !== timelineSeq) return
     if (!got.ok) throw new Error(got.message)
-    set({ timeline: got.result, timelineLimit: limit, timelineLoading: false })
+    set({ timeline: got.result, timelineLoading: false })
   } catch (error) {
     if (mine === timelineSeq) set({ timelineError: message(error), timelineLoading: false })
   }
