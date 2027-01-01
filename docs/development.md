@@ -42,6 +42,10 @@ gh workflow run ci.yml --ref <branch>
 
 Download the artifacts with `gh run download <run-id> -n installer-windows` or `-n installer-macos`. The run summary records installer hashes. Manual CI keeps installers and smoke evidence for seven days. Release workflow runs keep them for 30 days. Push and pull request CI runs execute the Python and app checks.
 
+For test downloads alone, run `gh workflow run release.yml --ref <branch>`. Branch builds include `test-<short-commit>` in the installer filenames and leave the published release unchanged. The Windows checks exercise the installed app with a simulated GitHub account, including right-click comments, navigation between edits and copying data paths.
+
+If Springer’s template server is unavailable, the build can recover the two required TeX files from the corresponding v0.4.0 installer. The builder verifies the installer and each file against the SHA-256 values in `app/toolchain.json`. A checksum mismatch stops the build.
+
 ## Build and run
 
 To try [custom agents](custom-agents.md) before the next release, use Git and Node.js 22 on the platform you want to build for. On Windows, make sure `7z` is on your PATH. The packaging commands fetch the bundled tools.

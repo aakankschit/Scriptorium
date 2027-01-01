@@ -57,16 +57,22 @@ const work = await mkdtemp(join(tmpdir(), 'scriptorium-build-'))
 function run(command, args, options = {}) {
   execFileSync(command, args, { stdio: 'inherit', ...options })
 }
-async function archive(pin) {
+async function archive(pin, { optional = false, dir = cache } = {}) {
   const name = decodeURIComponent(basename(new URL(pin.url).pathname))
-  const file = join(cache, name === 'Cargo.lock' ? pin.sha256 + '-' + name : name)
+  const file = join(dir, name === 'Cargo.lock' ? pin.sha256 + '-' + name : name)
   const cached = await exists(file)
-  const candidate = cached ? file : join(cache, '.download-' + randomUUID())
+  const candidate = cached ? file : join(dir, '.download-' + randomUUID())
   try {
     if (!cached) {
-      const response = await fetch(pin.url)
-      if (!response.ok) throw Error(pin.url + ' HTTP ' + response.status)
-      await pipeline(response.body, createWriteStream(candidate))
+      try {
+        const response = await fetch(pin.url, optional ? { signal: AbortSignal.timeout(30000) } : {})
+        if (!response.ok) throw Error(pin.url + ' HTTP ' + response.status)
+        await pipeline(response.body, createWriteStream(candidate))
+      } catch (error) {
+        if (!optional) throw error
+        console.warn('Download unavailable:', error.message)
+        return null
+      }
     }
     const hash = createHash('sha256')
     for await (const bytes of createReadStream(candidate)) hash.update(bytes)
@@ -75,6 +81,51 @@ async function archive(pin) {
     return file
   } finally {
     if (!cached) await rm(candidate, { force: true })
+  }
+}
+
+// Both v0.4.0 installers already contain the two original Springer files. If
+// the publisher is down, extract only those files from a verified release.
+async function springerFiles() {
+  const files = [
+    ['sn-jnl.cls', 'tex/latex/springer'],
+    ['bst/sn-basic.bst', 'bibtex/bst/springer'],
+  ]
+  const local = join(work, 'TinyTeX/texmf-local')
+  const springer = await archive(manifest.springer, { optional: true })
+  if (springer) {
+    for (const [member, folder] of files) {
+      const rel = 'sn-article-template/' + member
+      run('tar', ['-xf', springer, '-C', work, rel])
+      await mkdir(join(local, folder), { recursive: true })
+      await copyFile(join(work, rel), join(local, folder, basename(member)))
+    }
+  } else {
+    console.log('Recovering Springer files from Scriptorium v0.4.0')
+    const installer = await archive(manifest.springer.fallback[platform], { dir: work })
+    const members = files.map(([member, folder]) => 'TinyTeX/texmf-local/' + folder + '/' + basename(member))
+    const extract = tex => run('tar', ['-xzf', tex, '-C', work, ...members])
+    if (windows) {
+      run('7z', ['e', '-y', '-o' + work, installer, 'app-64.7z', '-r'])
+      run('7z', ['e', '-y', '-o' + work, join(work, 'app-64.7z'), 'TinyTeX.tar.gz', '-r'])
+      extract(join(work, 'TinyTeX.tar.gz'))
+    } else {
+      const mount = join(work, 'release')
+      await mkdir(mount)
+      run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, installer])
+      try {
+        extract(join(mount, 'Scriptorium.app/Contents/Resources/toolchain/TinyTeX.tar.gz'))
+      } finally {
+        run('hdiutil', ['detach', mount])
+      }
+    }
+  }
+  for (const [member, folder] of files) {
+    const name = basename(member)
+    const bytes = await readFile(join(local, folder, name))
+    if (createHash('sha256').update(bytes).digest('hex') !== manifest.springer.files[name]) {
+      throw Error('SHA-256 mismatch for ' + name)
+    }
   }
 }
 try {
@@ -121,18 +172,7 @@ try {
   } else {
     run(join(texBin, 'tlmgr'), tlArgs, { env: texEnv })
   }
-  // The two publisher files the built-in Journal of Cheminformatics layout uses.
-  const springer = await archive(manifest.springer)
-  const local = join(work, 'TinyTeX/texmf-local')
-  for (const [member, folder] of [
-    ['sn-jnl.cls', 'tex/latex/springer'],
-    ['bst/sn-basic.bst', 'bibtex/bst/springer'],
-  ]) {
-    const rel = 'sn-article-template/' + member
-    run('tar', ['-xf', springer, '-C', work, rel])
-    await mkdir(join(local, folder), { recursive: true })
-    await copyFile(join(work, rel), join(local, folder, basename(member)))
-  }
+  await springerFiles()
   if (windows) run('cmd.exe', ['/d', '/c', 'mktexlsr'], { env: texEnv })
   else run(join(texBin, 'mktexlsr'), [], { env: texEnv })
   run('tar', ['-czf', join(stage, 'TinyTeX.tar.gz'), '-C', work, 'TinyTeX'])

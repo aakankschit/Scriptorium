@@ -91,7 +91,21 @@
   "springer": {
     "version": "3.1 (v12)",
     "url": "https://cms-resources.apps.public.k8s.springernature.io/springer-cms/rest/v1/content/18782940/data/v12",
-    "sha256": "812e76dcaa9c28dc1bff1fb6065d51729b67d4ea140552a05088317414a3ecae"
+    "sha256": "812e76dcaa9c28dc1bff1fb6065d51729b67d4ea140552a05088317414a3ecae",
+    "files": {
+      "sn-jnl.cls": "36d0c3273a59d48dc6a9c7b080dfa1ec50dc10229d8751568d1f2e490ffa5ecc",
+      "sn-basic.bst": "4b368414cc5593169907933b417aacfdb0ce905866a39bdf55d21aad65e9d46c"
+    },
+    "fallback": {
+      "darwin-arm64": {
+        "url": "https://github.com/aakankschit/Scriptorium/releases/download/v0.4.0/Scriptorium-0.4.0-arm64.dmg",
+        "sha256": "bdd633fd801c5f563598c66189e2a047d8332d69d2b66612e5187ebc22053dcf"
+      },
+      "win32-x64": {
+        "url": "https://github.com/aakankschit/Scriptorium/releases/download/v0.4.0/Scriptorium-0.4.0-x64-Setup.exe",
+        "sha256": "23038211133c21b8812b73c04322bf334d8f4ef4ab5bcfa3f0a6306f87f3562a"
+      }
+    }
   },
   "uvCargoLock": {
     "url": "https://raw.githubusercontent.com/astral-sh/uv/0.13.12/Cargo.lock",
