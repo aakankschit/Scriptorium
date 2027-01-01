@@ -242,7 +242,9 @@ def api(method: str, path: str, body: dict | None = None, *, paginate: bool = Fa
     if paginate:
         args += ["--paginate", "--slurp"]
         if "per_page=" not in path:
-            path += ("&" if "?" in path else "?") + f"per_page={PER_PAGE}"
+            # With -X GET, gh adds this to the query itself. An '&' in the
+            # endpoint can become a command separator in a Windows batch wrapper.
+            args += ["--raw-field", f"per_page={PER_PAGE}"]
     data = None
     if body is not None:
         args += ["-H", "Content-Type: application/json", "--input", "-"]

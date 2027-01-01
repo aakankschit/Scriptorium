@@ -475,7 +475,8 @@ def test_a_rebase_under_way_is_refused(w):
 
 
 def test_fetch_failure_says_what_git_said(w):
-    shutil.rmtree(w.bare)
+    # Take the remote offline without deleting read-only Git objects on Windows.
+    w.bare.rename(w.root / "offline.git")
     before = snap(w.me)
     m = message(w.pull)
     assert "Could not reach the remote" in m

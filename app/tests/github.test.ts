@@ -190,13 +190,16 @@ describe('signing in', () => {
     expect(loginUnderWay()).toBe(false)
   })
 
-  it('is ended with a termination signal by Cancel, and then says it did not finish', async () => {
+  it('ends sign-in on Cancel and reports the result of stopping the backend', async () => {
     const codes: unknown[] = []
     const started = login(fakeBackend(), env('login-waits'), code => codes.push(code))
     await vi.waitFor(() => expect(codes).toHaveLength(1))
     expect(loginUnderWay()).toBe(true)
     started.cancel()
-    expect(await started.done).toMatchObject({ signed_in: false, why: 'Signing in did not finish.' })
+    // Windows taskkill /F ends the whole tree without a final line. On POSIX
+    // the backend handles SIGTERM and the app keeps its final account message.
+    const why = process.platform === 'win32' ? 'Signing in was cancelled.' : 'Signing in did not finish.'
+    expect(await started.done).toMatchObject({ signed_in: false, why })
     expect(loginUnderWay()).toBe(false)
   })
 

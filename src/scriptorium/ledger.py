@@ -111,7 +111,9 @@ def rounds(reviews_dir: Path) -> list[Path]:
     found = [p.parent for p in reviews_dir.glob("*/comments.json")]
     if issues_available(reviews_dir):
         found.append(reviews_dir / ISSUES_DIR)
-    return sorted(found)
+    # WindowsPath comparisons fold case. Sort the actual names so mixed PDF
+    # and GitHub rounds appear in the same order for every coauthor.
+    return sorted(found, key=lambda folder: folder.name)
 
 
 def load(round_dir: Path) -> dict:

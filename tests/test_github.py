@@ -197,7 +197,8 @@ def test_api_pagination_flattens_pages(gh):
     issues = github.api("GET", f"repos/{SLUG}/issues?state=all", paginate=True)
     assert len(issues) == 70 and len({i["number"] for i in issues}) == 70 and isinstance(issues[0], dict)
     req = gh.requests("GET", f"repos/{SLUG}/issues")[0]
-    assert req["paginate"] and req["slurp"] and req["query"]["per_page"] == "100"
+    assert req["paginate"] and req["slurp"] and req["query"] == {"state": "all", "per_page": "100"}
+    assert not any("&" in arg for arg in gh.calls()[0]["argv"])
     # what gh prints is a list of pages, which is what the flattening is for
     raw = subprocess.run([str(gh.launcher), "api", "--paginate", "--slurp", f"repos/{SLUG}/issues?state=all"],
                          capture_output=True, text=True, env={**os.environ, **gh.env()}).stdout
@@ -256,11 +257,9 @@ def test_api_timeout(gh):
         github.api("GET", "user", timeout=0.5)
 
 
-def test_api_answer_that_is_not_json(tmp_path, monkeypatch):
-    junk = tmp_path / "junk"
-    junk.write_text("#!/bin/sh\necho '<html>no</html>'\n", encoding="utf-8")
-    junk.chmod(0o755)
-    monkeypatch.setenv("SCRIPTORIUM_GH", str(junk))
+def test_api_answer_that_is_not_json(monkeypatch):
+    junk = subprocess.CompletedProcess(["gh", "api"], 0, stdout=b"<html>no</html>\n", stderr=b"")
+    monkeypatch.setattr(github, "run", Mock(return_value=junk))
     with pytest.raises(github.GitHubError, match="cannot read"):
         github.api("GET", "user")
 
