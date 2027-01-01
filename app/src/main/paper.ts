@@ -16,6 +16,7 @@ import {
   type ReplyRound,
 } from '@shared/types'
 import { Backend } from './backend'
+import { dataFiles } from './dataFiles'
 import { which } from './env'
 import { killProcessTree, spawnTool } from './proc'
 import { quartoRunner, type PreparedStyle } from './quarto'
@@ -58,6 +59,7 @@ export function figureCandidates(written: string, file: string): string[] {
 
 export interface PaperEvents {
   info: (info: PaperInfo) => void
+  dataFiles: (repo: string, paths: string[]) => void
   changes: (changes: FileChange[]) => void
   renderState: (state: RenderState) => void
   renderLog: (key: string, text: string, fresh: boolean) => void
@@ -151,9 +153,17 @@ export class PaperSession {
         },
       },
     )
+    let listed: string[] | undefined
     this.watcher = new PaperWatcher(this.repo, (changes) => {
       this.events.changes(changes)
       if (changes.some((c) => STRUCTURAL.test(c.path))) void this.refreshInfo()
+    }, {
+      onScan: (files) => {
+        const paths = dataFiles(this.info, files)
+        if (listed && listed.length === paths.length && listed.every((p, i) => p === paths[i])) return
+        listed = paths
+        this.events.dataFiles(this.repo, paths)
+      },
     })
     this.watcher.start()
     backend.on('status', (status) => this.events.backend(status))

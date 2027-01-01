@@ -26,6 +26,8 @@ export interface PaperInfo {
   work_dir: string
   documents: PaperDocument[]
   others: string[]
+  /** Figure helpers can search additional folders for data, relative to the paper. */
+  config?: { figures?: { data_dirs?: string[] } }
   /** The interpreter that runs the paper's code cells. */
   python: string | null
   /** That interpreter described from its files, nothing run: `env.current` adds what it lacks. */

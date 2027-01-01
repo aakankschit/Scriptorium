@@ -63,7 +63,7 @@ function isDenied(e: unknown): boolean {
  * that it cannot keep the first look from ever being done. So is a Python environment, whatever
  * its name (a venv holds pyvenv.cfg, a conda environment conda-meta/): its folders, relative to
  * the paper's, are added to `envs`. */
-export async function scan(repo: string, envs = new Set<string>()): Promise<Map<string, Stamp>> {
+export async function scan(repo: string, envs = new Set<string>(), files?: string[]): Promise<Map<string, Stamp>> {
   const seen = new Map<string, Stamp>()
   const walk = async (dir: string, rel: string): Promise<void> => {
     let entries: Dirent[]
@@ -83,7 +83,11 @@ export async function scan(repo: string, envs = new Set<string>()): Promise<Map<
       if (entry.isDirectory()) {
         if (NOT_ENTERED.has(entry.name) || (!rel && IGNORED_TOP.has(entry.name))) continue
         await walk(path.join(dir, entry.name), child)
-      } else if (isWatched(child)) {
+        continue
+      }
+      // Collect names for the sidebar without extra stats or following symlinks.
+      if (entry.isFile()) files?.push(child)
+      if (isWatched(child)) {
         const stamp = await stampOf(path.join(dir, entry.name))
         if (stamp) seen.set(child, stamp)
       }
@@ -127,6 +131,8 @@ export interface WatchOptions {
   every?: number
   /** Where file events come from (the system's, unless a test says otherwise). */
   listen?: Listen
+  /** Regular files from a complete sweep, including those whose contents we don't watch. */
+  onScan?: (files: string[]) => void
 }
 
 export class PaperWatcher {
@@ -144,6 +150,7 @@ export class PaperWatcher {
   private readonly delay: number
   private readonly every: number
   private readonly listen: Listen
+  private readonly onScan?: WatchOptions['onScan']
 
   constructor(
     private readonly repo: string,
@@ -153,6 +160,7 @@ export class PaperWatcher {
     this.delay = options.delay ?? 150
     this.every = options.every ?? 2000
     this.listen = options.listen ?? fileEvents
+    this.onScan = options.onScan
   }
 
   start(): void {
@@ -206,12 +214,14 @@ export class PaperWatcher {
     const started = Date.now()
     let now: Map<string, Stamp> | null = null
     const envs = new Set<string>()
+    const files: string[] | undefined = this.onScan ? [] : undefined
     try {
-      now = await scan(this.repo, envs)
+      now = await scan(this.repo, envs, files)
     } catch {
       // part of the folder could not be read this time: nothing is concluded, and the next look tries again
     }
     if (!this.running) return
+    if (now && files) this.onScan?.(files)
     if (now) this.envs = envs
     if (now && this.told) {
       // what was told from inside an environment before a look found it is forgotten, not told as gone

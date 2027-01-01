@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -167,6 +167,47 @@ test.describe('a paper in the window', () => {
     await expect(page.locator('.tab.active')).toContainText('_results.qmd', { timeout: 30_000 })
     await expect(page.locator('.tab')).toHaveCount(2)
   })
+})
+
+test('data files appear by folder, copy into code and follow changes outside the editor', { tag: '@installed' }, async () => {
+  const paper = makePaper({ reviews: true })
+  const table = 'data/processed/Summary 1.csv'
+  const raw = 'measurements/run_01.spc'
+  appendFileSync(path.join(paper, 'scriptorium.toml'), '\n[figures]\ndata_dirs = ["measurements"]\n')
+  for (const file of [table, raw, 'data/raw/trace.npy', 'scores.parquet', '_output/ignore.csv']) {
+    mkdirSync(path.dirname(path.join(paper, file)), { recursive: true })
+    writeFileSync(path.join(paper, file), file === table ? 'sample,value\n1,7\n' : Buffer.from([0, 255, 0]))
+  }
+  const running = await launch(paper)
+  const { page } = running
+  try {
+    const rows = page.locator('.data-file')
+    await expect(rows).toHaveText(['Summary 1.csv', 'trace.npy', 'run_01.spc', 'scores.parquet'])
+    await expect(page.locator('.tab.active')).toContainText('manuscript.qmd')
+    await page.locator('.cm-content').click()
+    const folder = page.locator('.data-toggle').filter({ hasText: 'processed' })
+    await folder.click()
+    await expect(rows.filter({ hasText: 'Summary 1.csv' })).toHaveCount(0)
+    await folder.click()
+    await page.getByRole('button', { name: 'Copy path for ' + table }).click()
+    await expect(page.locator('.statusbar')).toContainText('Copied ' + table)
+    expect(await running.app.evaluate(() => (globalThis as { scriptoriumCopied?: string }).scriptoriumCopied)).toBe(table)
+    await expect(page.locator('.cm-content')).toBeFocused()
+    await expect(page.locator('.tab')).toHaveCount(1)
+    await shot(running, 'data-files')
+    await menu(running.app, 'quick-open')
+    await expect(page.getByRole('dialog', { name: 'Go to file' })).toBeVisible()
+    await expect(page.getByRole('option', { name: /Summary 1|trace\.npy|scores\.parquet/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+
+    renameSync(path.join(paper, table), path.join(paper, 'data/processed/renamed.csv'))
+    rmSync(path.join(paper, raw))
+    writeFileSync(path.join(paper, 'sample.tsv'), 'x\ty\n')
+    await expect(rows).toHaveText(['renamed.csv', 'trace.npy', 'sample.tsv', 'scores.parquet'])
+    await expect(page.locator('.tab.active')).toContainText('manuscript.qmd')
+  } finally {
+    await quit(running)
+  }
 })
 
 test('a backend with a different version identifies both versions and opens Setup', async () => {

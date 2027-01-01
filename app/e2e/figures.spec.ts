@@ -365,6 +365,7 @@ test('with a real Python: the preview runs the paper’s cells and a cell runs a
     const page = running.page
     // Jupyter starts a kernel and runs the cells: slower than a paper of prose
     await expect(page.locator('.status-render')).toContainText('Preview rendered', { timeout: 180_000 })
+    await expect(page.getByRole('button', { name: 'Copy path for data/summary.csv' })).toBeVisible()
     await expect(page.locator('.status-env')).toHaveAttribute('data-tone', 'ok', { timeout: 30_000 })
     await expect(page.locator('.status-env')).toHaveText(/^Python 3\.\d+ · \S/)
     // the cell ran in the render, and its figure is in the page

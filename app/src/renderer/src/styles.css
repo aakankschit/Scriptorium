@@ -351,6 +351,18 @@ input:focus-visible {
 .file-row.active {
   background: var(--bg-selected);
 }
+.data-folder .file-row {
+  gap: 4px;
+}
+.data-toggle {
+  color: var(--text-dim);
+}
+.data-file svg {
+  color: var(--text-faint);
+}
+.data-file:hover svg, .data-file:focus-visible svg {
+  color: var(--accent);
+}
 .file-name {
   flex: 1;
   overflow: hidden;

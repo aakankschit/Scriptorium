@@ -78,6 +78,19 @@ Choosing one writes the `python` key into `scriptorium.toml` in a portable form 
 - **Choose another interpreter…** lets you pick any `python` executable by file.
 - **Check again** re-checks everything afresh.
 
+## Data files
+
+In the sidebar, expand **Files › Data files** and click a filename to copy its path relative to the paper folder. The cursor stays in your code cell. Paste the path between quotes, as in `df = load("data/processed/summary.csv")` with the template's figure helpers.
+
+The tree shows common formats such as CSV, Excel, JSON, Parquet and NumPy arrays throughout the paper folder. For instrument files and other formats, use `data/` or list your input folders under `[figures]` in `scriptorium.toml`.
+
+```toml
+[figures]
+data_dirs = ["data/processed", "measurements"]
+```
+
+The sidebar lists local files by name, including data that Git ignores. It refreshes automatically when files are added, renamed or removed. Copying a path leaves the dataset on disk and the current editor tab open.
+
 ## Figure cells
 
 In a `.qmd`, each Python cell that can be run by itself has a **Run** button on its opening line:

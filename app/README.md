@@ -18,6 +18,7 @@ Details: [Starting a paper in the desktop app](../docs/app-papers.md).
 ## Editor and preview
 
 - **Files and outline.** The sidebar lists the manuscript and included files in document order, followed by Supporting Information and other sources. The outline lists all headings; click one to jump there.
+- **Data files.** In **Files › Data files**, click a filename to copy its path relative to the paper folder. Paste it straight into a code cell. The list updates when files are added, renamed or removed.
 - **Editor.** CodeMirror with Markdown, YAML front matter, Python cells, and maths highlighting. External file changes reload automatically, or ask which version to keep if you were editing.
 - **Preview and scroll sync.** Every save renders HTML in place (keeping the last good preview on error) and follows your cursor; double-click a sentence in the preview to jump to its source line.
 - **PDF.** **Render › Render PDF** builds the PDF with the paper's own settings in the PDF tab. Renders run in a cache shadow so Quarto never writes generated files into the paper folder.

@@ -658,6 +658,7 @@ async function openPaper(contents: WebContents, folder: string): Promise<PaperSe
   const tools = await toolsNow()
   const session = await PaperSession.open(folder, tools.argv, tools.env, shadowFor, {
     info: (info) => send(contents, 'paper:info', info),
+    dataFiles: (repo, paths) => send(contents, 'paper:data-files', repo, paths),
     changes: (changes) => send(contents, 'fs:changed', changes),
     renderState: (state) => send(contents, 'render:state', state),
     renderLog: (key, text, fresh) => send(contents, 'render:log', key, text, fresh),

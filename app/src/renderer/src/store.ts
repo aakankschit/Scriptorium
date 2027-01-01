@@ -141,6 +141,8 @@ export interface AppState {
   /** Why the last attempt to open a paper failed. */
   openError: string | null
   info: PaperInfo | null
+  /** Names only, kept separate from the sources read into editor buffers. */
+  dataFiles: { repo: string; paths: string[] } | null
   appVersion: string
   backend: BackendStatus
   settings: Settings | null
@@ -406,6 +408,7 @@ export const useStore = create<AppState>(() => ({
   platform: 'darwin',
   openError: null,
   info: null,
+  dataFiles: null,
   appVersion: '',
   backend: { state: 'starting' },
   settings: null,

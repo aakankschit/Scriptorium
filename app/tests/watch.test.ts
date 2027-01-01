@@ -58,6 +58,17 @@ async function watching(listen: Listen): Promise<FileChange[][]> {
 }
 
 describe('looking through the paper’s folder', () => {
+  it('collects dataset names without adding binary files to the source watch list', async () => {
+    for (const rel of ['data/raw/a.npy', '_output/out.csv', 'tools/env/pyvenv.cfg', 'tools/env/package/data.csv', 'node_modules/a/a.csv']) {
+      mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true })
+      writeFileSync(path.join(repo, rel), Buffer.from([0, 255]))
+    }
+    const files: string[] = []
+    const seen = await scan(repo, new Set(), files)
+    expect(files.sort()).toEqual(['data/raw/a.npy', 'manuscript.qmd', 'sections/_results.qmd'])
+    expect([...seen.keys()].sort()).toEqual(['manuscript.qmd', 'sections/_results.qmd'])
+  })
+
   it('lists the watched files, and stays out of outputs and tool folders', async () => {
     mkdirSync(path.join(repo, '.git'))
     writeFileSync(path.join(repo, '.git', 'config.json'), '{}')

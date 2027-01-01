@@ -59,6 +59,7 @@ export async function boot(): Promise<void> {
   stopListening.forEach((stop) => stop())
   stopListening = [
     api.onInfo((info) => void onInfo(info)),
+    api.onDataFiles((repo, paths) => set({ dataFiles: { repo, paths } })),
     api.onChanges((changes) => void onChanges(changes)),
     api.onRenderState((state) => {
       set((s) => ({ renders: { ...s.renders, [renderKey(state)]: state } }))

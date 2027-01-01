@@ -3,11 +3,11 @@ import { commentLabel } from '../lib/issues'
 import { setHistoryOpen } from '../versions'
 import { HistorySection } from './VersionParts'
 import { useMemo, useState, type ReactNode } from 'react'
-import { currentDocument, openFile } from '../actions'
+import { currentDocument, notify, openFile } from '../actions'
 import { revealComment, setCommentFilter } from '../reviews'
 import { headings } from '../lib/outline'
 import { passesFilter, placeOf, set, useStore } from '../store'
-import { CheckIcon, ChevronIcon, RefreshIcon } from './icons'
+import { CheckIcon, ChevronIcon, CopyIcon, RefreshIcon } from './icons'
 import { syncIssues } from '../issues'
 import type { CommentPlace, ReviewComment } from '@shared/types'
 
@@ -61,8 +61,72 @@ function FileRow({ path, depth, label }: { path: string; depth: number; label?: 
   )
 }
 
+async function copyDataPath(path: string) {
+  try {
+    await window.api.copy(path)
+    notify(`Copied ${path}`, 'info')
+  } catch {
+    notify(`Could not copy the path to ${path}.`)
+  }
+}
+
+/** Build just the visible branches. Large collections start folded. */
+function DataFolder({ paths, prefix = '', depth = 0 }: { paths: string[]; prefix?: string; depth?: number }) {
+  const [open, setOpen] = useState(paths.length <= 50)
+  const { folders, files } = useMemo(() => {
+    const folders = new Map<string, string[]>()
+    const files: string[] = []
+    if (!open) return { folders, files }
+    for (const path of paths) {
+      const slash = path.indexOf('/', prefix.length)
+      if (slash === -1) files.push(path)
+      else {
+        const dir = path.slice(0, slash + 1)
+        if (!folders.has(dir)) folders.set(dir, [])
+        folders.get(dir)!.push(path)
+      }
+    }
+    return { folders, files }
+  }, [paths, prefix, open])
+  const paddingLeft = 10 + Math.min(depth, 6) * 12
+  return (
+    <div className="data-folder">
+      <button
+        className={'file-row data-toggle' + (prefix ? '' : ' file-group-title')}
+        style={{ paddingLeft }}
+        title={prefix || 'Click a file to copy its path relative to the paper folder'}
+        aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen(!open)}
+      >
+        <ChevronIcon open={open} />
+        <span className="file-name">{prefix ? baseName(prefix.slice(0, -1)) : 'Data files'}</span>
+        <span className="badge quiet">{paths.length}</span>
+      </button>
+      {Array.from(folders, ([dir, children]) => (
+        <DataFolder key={dir} paths={children} prefix={dir} depth={depth + 1} />
+      ))}
+      {files.map((path) => (
+        <button
+          key={path}
+          className="file-row data-file"
+          style={{ paddingLeft: paddingLeft + 16 }}
+          aria-label={`Copy path for ${path}`}
+          title={`Copy relative path · ${path}`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void copyDataPath(path)}
+        >
+          <span className="file-name">{baseName(path)}</span>
+          <CopyIcon />
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function Files() {
   const info = useStore((s) => s.info)
+  const data = useStore((s) => s.dataFiles)
   if (!info) return null
   return (
     <>
@@ -74,6 +138,7 @@ function Files() {
           ))}
         </div>
       ))}
+      {data?.repo === info.repo && data.paths.length > 0 && <DataFolder key={info.repo} paths={data.paths} />}
       {info.others.length > 0 && (
         <div className="file-group">
           <div className="file-group-title">Other files</div>

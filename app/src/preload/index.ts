@@ -174,6 +174,7 @@ const api = {
   newWindow: (folder: string | null): void => ipcRenderer.send('window:new', folder),
 
   onInfo: (fn: (info: PaperInfo) => void) => on('paper:info', fn),
+  onDataFiles: (fn: (repo: string, paths: string[]) => void) => on('paper:data-files', fn),
   onChanges: (fn: (changes: FileChange[]) => void) => on('fs:changed', fn),
   onRenderState: (fn: (state: RenderState) => void) => on('render:state', fn),
   onRenderLog: (fn: (key: string, text: string, fresh: boolean) => void) => on('render:log', fn),

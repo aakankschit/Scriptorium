@@ -73,6 +73,13 @@ export const CloseIcon = () => (
   </Icon>
 )
 
+export const CopyIcon = () => (
+  <Icon width="13" height="13">
+    <rect x="5.5" y="5.5" width="8.5" height="9" rx="1.5" />
+    <path d="M3 10.5H2.5A1 1 0 0 1 1.5 9.5v-7a1 1 0 0 1 1-1H9a1 1 0 0 1 1 1V3" />
+  </Icon>
+)
+
 export const RefreshIcon = () => (
   <Icon>
     <path d="M13 8a5 5 0 1 1-1.5-3.6" />
