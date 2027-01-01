@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { _electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -94,7 +94,45 @@ async function saveShot(app: ElectronApplication, name: string): Promise<void> {
   writeFileSync(path.join(dir, `${name}.png`), Buffer.from(png, 'base64'))
 }
 
+// The welcome screen appears while TinyTeX is still unpacking. Closing the app
+// here interrupts extraction and makes the next launch start over.
+async function waitForBundledTex(page: Page): Promise<void> {
+  const started = Date.now()
+  await expect.poll(async () => {
+    const state = await page.evaluate(() => window.api.setup())
+    if (state.error) throw new Error(`Bundled LaTeX setup failed: ${state.error}`)
+    return state.progress
+  }, { message: 'Waiting for first-launch TinyTeX setup', timeout: 300_000, intervals: [500, 1000, 2000] }).toBeNull()
+  const tex = (await page.evaluate(() => window.api.setup())).rows.find(row => row.key === 'texBin')
+  if (tex?.source !== 'bundled') throw new Error('Expected LaTeX from the installed app')
+  expect(existsSync(path.join(tex.path, 'lualatex.exe'))).toBe(true)
+  console.log(`Bundled LaTeX ready after ${Date.now() - started} ms`)
+}
+
+async function renderFirstPdf(app: ElectronApplication, page: Page, output: string): Promise<void> {
+  const status = page.locator('.status-render')
+  try {
+    await menu(app, 'render-pdf')
+    // A cold LuaTeX font cache can take several minutes on a busy Windows VM.
+    // Stop on either terminal state so a real failure is reported immediately.
+    await expect(status).toContainText(/PDF rendered|PDF render failed/, { timeout: 480_000 })
+    const result = await status.innerText()
+    console.log(result)
+    expect(result).toContain('PDF rendered')
+    const pdf = readFileSync(path.join(output, 'manuscript.pdf'))
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-')
+    expect(pdf.subarray(-1024).toString()).toContain('%%EOF')
+    await expect(page.locator('.segmented button.on', { hasText: 'PDF' })).toBeVisible()
+  } catch (error) {
+    const log = await page.evaluate(() => window.api.renderLog('manuscript.qmd:pdf')).catch(() => '')
+    console.error('Quarto PDF log:', log.slice(-8000) || 'No Quarto output received.')
+    await saveShot(app, '03-pdf-failure-win').catch(() => {})
+    throw error
+  }
+}
+
 test('installed Windows welcome screen, native menu, and bundled claude.exe', async () => {
+  test.setTimeout(360_000)
   await withInstalledApp(null, async (app, page) => {
     await expect(page.locator('.welcome h1')).toHaveText('Scriptorium')
     expect(await page.evaluate(() => document.documentElement.dataset.platform)).toBe('win32')
@@ -114,11 +152,12 @@ test('installed Windows welcome screen, native menu, and bundled claude.exe', as
     })
     expect(native).toEqual({ firstMenu: 'File', fileHasQuit: true, sidebarShortcut: 'CmdOrCtrl+B', bundledClaude: true })
     await saveShot(app, '01-welcome-win')
+    await waitForBundledTex(page)
   })
 })
 
 test('packaged Scriptorium.exe opens a paper, renders HTML & PDF via real Quarto/TinyTeX, edits/saves, and shows Windows assistant UI', async () => {
-  test.setTimeout(450_000)
+  test.setTimeout(780_000)
   const paper = makeSmokePaper()
   await withInstalledApp(paper, async (app, page, userData) => {
     const backend = page.locator('.status-item', { hasText: 'Backend ready' })
@@ -161,10 +200,7 @@ test('packaged Scriptorium.exe opens a paper, renders HTML & PDF via real Quarto
     expect(readFileSync(path.join(paper, 'sections', '_results.qmd'), 'utf8')).toContain(sentence)
     await expect.poll(() => existsSync(htmlFile) ? readFileSync(htmlFile, 'utf8') : '', { timeout: 90_000 })
       .toContain(sentence)
-    await menu(app, 'render-pdf')
-    await expect(status).toContainText('PDF rendered', { timeout: 180_000 })
-    expect(statSync(path.join(output, 'manuscript.pdf')).size).toBeGreaterThan(0)
-    await expect(page.locator('.segmented button.on', { hasText: 'PDF' })).toBeVisible()
+    await renderFirstPdf(app, page, output)
     await saveShot(app, '03-pdf-win')
 
     const assistant = page.locator('aside.dock.assistant')
